@@ -10,7 +10,6 @@ the Streamlit UI under `supervisord`. This is the configuration used for deploym
 docker build -t blue-horizon .
 docker run -p 7860:7860 \
   -e OPENAI_API_KEY=... \
-  -e REDIS_URL=... \
   -e PGSQL_RW_DB_URL=... \
   -e PGSQL_RO_DB_URL=... \
   blue-horizon
@@ -83,8 +82,8 @@ block, which exists only for local runs.
 
 Point Horizon's requirements setting at `mcp_server/requirements.txt`. Left to itself,
 Horizon runs `uv sync` on `uv.lock`, which installs every project dependency, including
-`ml-dtypes` 0.4.1 (pulled in by `redisvl`). That version has no Python 3.13 wheel and
-Horizon's image has no compiler, so the build fails. The requirements file is exported
+any package without a Python 3.13 wheel, and Horizon's image has no compiler, so such
+a build fails. The requirements file is exported
 from the `mcp` dependency group alone, which names `fastmcp` plus the project
 dependencies the server imports. Importing `blue_horizon.agents.booking` also imports its
 LangChain modules, so those are in the group even though the server never calls them.
@@ -100,11 +99,9 @@ Set these environment variables on Horizon:
 |---|---|
 | `PGSQL_RO_DB_URL` | The read-only (`bh_agent_ro`) URL |
 | `PGSQL_RW_DB_URL` | The same read-only URL |
-| `REDIS_URL` | Any non-blank placeholder |
 | `AXIOM_API_KEY`, `AXIOM_DATASET` | Optional, to ship logs as service `blue-horizon-mcp` |
 
-`load_app_config()` requires `PGSQL_RW_DB_URL` and `REDIS_URL`, but the server uses
-neither. Giving it the read-only URL in place of the read-write one keeps every
+`load_app_config()` requires `PGSQL_RW_DB_URL`, but the server does not use it. Giving it the read-only URL in place of the read-write one keeps every
 credential that can write to the database off a third-party host.
 
 To check the server loads before pushing, run `fastmcp inspect
@@ -177,7 +174,6 @@ Secrets, set on the `CI` environment:
 | `PGSQL_RW_EVAL_DB_URL` | Development branch, read-write role |
 | `PGSQL_RO_EVAL_DB_URL` | Development branch, read-only role |
 | `PGSQL_ROOT_EVAL_DB_URL` | Development branch, schema owner. Optional; the one test needing it skips gracefully |
-| `REDIS_URL` | Agent cache |
 | `HF_TOKEN` | HuggingFace write token |
 
 Variables: `LANGSMITH_TRACING`, `LANGCHAIN_PROJECT`, `HF_SPACE`.

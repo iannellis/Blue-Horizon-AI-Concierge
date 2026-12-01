@@ -13,8 +13,6 @@ class Source(StrEnum):
     """Enumeration of knowledge sources.
 
     Values correspond to:
-        - Redis index names
-        - Redis key prefixes
         - Values of the ``info_docs`` table's ``source`` column
         - The ``source`` field in retrieval results
 
@@ -49,7 +47,7 @@ class ParsedQuery(BaseModel):
     """Structured interpretation of a user request for retrieval tools.
 
     This model captures one or more atomic search strings plus optional constraints
-    that map directly to the amenity/service metadata filters in Redis.
+    that map directly to the amenity/service filter columns of ``info_docs``.
     """
 
     queries: list[str] = Field(

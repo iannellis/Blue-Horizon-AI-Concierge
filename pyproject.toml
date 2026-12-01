@@ -8,9 +8,6 @@ authors = [
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
-    "llama-index (>=0.14.6,<1.0.0)",
-    "llama-index-vector-stores-redis (>=0.6.1,<1.0.0)",
-    "redisvl (>=0.4.1,<1.0.0)",
     "python-dotenv (>=1.2.1,<2.0.0)",
     "psycopg[binary, pool] (>=3.2.12,<4.0.0)",
     "langchain (>=1.1.0,<2.0.0)",
@@ -28,8 +25,7 @@ dependencies = [
 
 [dependency-groups]
 # Exported alone to mcp_server/requirements.txt, which Prefect Horizon installs, so it
-# also names the project dependencies the server imports. Exporting them all pulls
-# ml-dtypes 0.4.1 (via redisvl), which has no Python 3.13 wheel and needs a compiler.
+# also names the project dependencies the server imports.
 mcp = [
     "fastmcp (>=4.2.3,<5.0.0)",
     "httpx2",
@@ -70,7 +66,6 @@ eval = [
 notebook = [
     "ipykernel (>=7.1.0,<8.0.0)",
     "openai (>=2.7.2,<4.0.0)",
-    "llama-index-llms-openai (>=0.6.6,<1.0.0)",
 ]
 lint = [
     "pyright>=1.1.411",
@@ -108,5 +103,5 @@ ignore = [
 
 [tool.pytest.ini_options]
 markers = [
-    "db_integration: needs a real Postgres reachable via PGSQL_RW_DB_URL/PGSQL_RO_DB_URL with the bh_agent_rw/bh_agent_ro roles granted (see blue_horizon/load_data/regrant_booking_agent_role.sql); tests/api/test_app.py additionally needs REDIS_URL and OPENAI_API_KEY to start the real app. Excluded from the default run; see .github/workflows/ci.yml's db-integration-tests job.",
+    "db_integration: needs a real Postgres reachable via PGSQL_RW_DB_URL/PGSQL_RO_DB_URL with the bh_agent_rw/bh_agent_ro roles granted (see blue_horizon/load_data/regrant_booking_agent_role.sql); tests/api/test_app.py additionally needs OPENAI_API_KEY to start the real app. Excluded from the default run; see .github/workflows/ci.yml's db-integration-tests job.",
 ]

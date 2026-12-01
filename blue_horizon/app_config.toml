@@ -88,13 +88,11 @@ top_k = 4
 max_context_items = 20
 # Most topics searched from one message; the rest are named to the guest
 max_queries = 4
-# Embedding dimensionality; must match info_docs.embedding and the Redis index schema
+# Embedding dimensionality; must match info_docs.embedding
 vector_dims = 1536
-# Maximum cached amenity/service retrievers per process
-retriever_cache_max = 64
 
 [info.embeddings]
-# OpenAI embedding model used by LlamaIndex
+# OpenAI embedding model for info_docs rows and queries
 model = "text-embedding-3-small"
 # Batch size for embedding calls
 batch_size = 64
@@ -115,23 +113,22 @@ max_retries = 2
 # Most tokens one response may generate, reasoning tokens included
 max_output_tokens = 8000
 
-[info.redis]
-# Redis connection timeout
-connect_timeout_s = 2.0
-# Redis socket timeout
-socket_timeout_s = 4.0
-# Redis client health check interval
-health_check_interval_s = 30
-# Retry count for transient Redis failures
-retry_max_retries = 2
-# Base backoff for Redis retries
-retry_backoff_base_s = 0.1
-# Maximum backoff for Redis retries
-retry_backoff_max_s = 1.0
-# Most connections this process opens; the free tier allows 30 in total
-max_connections = 15
-# Seconds a command waits for a free pooled connection before failing
-pool_timeout_s = 5.0
+[info.db.pool]
+# Connections opened on demand only (min) and the pool ceiling (max)
+min_size = 0
+max_size = 10
+# Seconds to wait when acquiring a pooled connection before failing
+timeout_s = 10.0
+# Close idle connections before Neon suspends compute
+max_idle_s = 240.0
+# Seconds a failed background connect keeps retrying before the pool gives up
+reconnect_timeout_s = 30.0
+
+[info.db.retry]
+# Retries for transient connection errors on info_docs searches
+max_transient_retries = 3
+# Backoff before each retry
+transient_retry_backoff_s = 0.15
 
 [info.prompts]
 # Folder (relative to blue_horizon package root) containing prompt files

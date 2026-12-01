@@ -1,229 +1,112 @@
 """Shared async resources for the information RAG agent.
 
-Owns the Redis client, LlamaIndex vector indexes, and retriever cache.
-Intended to be created once per process and reused across requests.
+Owns the read-only PostgreSQL pool and the embedding client used to search
+the pgvector `info_docs` table. Intended to be created once per process and
+reused across requests.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
-from dataclasses import dataclass
-from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
-from llama_index.core import Settings, StorageContext, VectorStoreIndex
-from llama_index.core.retrievers import BaseRetriever, VectorIndexRetriever
-from llama_index.embeddings.openai import OpenAIEmbedding
-from llama_index.vector_stores.redis import RedisVectorStore
-from redis.asyncio import BlockingConnectionPool
-from redis.asyncio import Redis as AsyncRedis
-from redis.backoff import ExponentialBackoff
-from redis.exceptions import AuthenticationError as RedisAuthenticationError
-from redis.exceptions import BusyLoadingError
-from redis.exceptions import ConnectionError as RedisConnectionError
-from redis.exceptions import TimeoutError as RedisTimeoutError
-from redis.retry import Retry
-from redisvl.index import AsyncSearchIndex
-from redisvl.redis.connection import convert_index_info_to_schema
+import psycopg
+from langchain_openai import OpenAIEmbeddings
+from psycopg import sql
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
+from tenacity import (
+    AsyncRetrying,
+    before_sleep_log,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 from blue_horizon.agents._lifecycle import require
+from blue_horizon.agents.booking.db_utils import (
+    check_credentials,
+    is_transient_conn_error,
+)
 from blue_horizon.agents.exceptions import ConfigurationError, OperationalError
 from blue_horizon.agents.information.config import build_system_prompt
 from blue_horizon.agents.information.models import RetrievalItem, Source
-from blue_horizon.agents.information.retrieval import build_information_index_schemas
 from blue_horizon.agents.prompt_utils import load_packaged_text, prompt_resource_path
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from blue_horizon.config import InfoRagConfig
 
-    from llama_index.core.vector_stores.types import MetadataFilters
-    from redisvl.schema import IndexSchema
+logger = logging.getLogger(__name__)
 
-    from blue_horizon.config import InfoEmbeddingsConfig, InfoRagConfig, InfoRedisConfig
+_RO_LABEL = "read-only (bh_agent_ro)"
 
+# Connection-level failures; retried only when `is_transient_conn_error` agrees.
+_CONN_ERRORS = (
+    psycopg.OperationalError,
+    psycopg.InterfaceError,
+    PoolTimeout,
+    TimeoutError,
+)
 
-@dataclass(frozen=True)
-class VectorIndexes:
-    """Container for the three VectorStoreIndex instances.
+# Score is 1 - cosine distance: higher is more similar.
+_SEARCH_SQL = sql.SQL(
+    "SELECT text, metadata, 1 - (embedding <=> %(q)s::vector) AS score "
+    "FROM info_docs WHERE source = %(source)s AND {filters} "
+    "ORDER BY embedding <=> %(q)s::vector LIMIT %(k)s",
+)
 
-    Attributes:
-        faq: Vector index for FAQs.
-        amenities: Vector index for amenities.
-        services: Vector index for services.
+# A vector column's type modifier is its dimension count.
+_VECTOR_DIMS_SQL = (
+    "SELECT atttypmod FROM pg_attribute "
+    "WHERE attrelid = to_regclass('public.info_docs') AND attname = 'embedding'"
+)
 
-    """
-
-    faq: VectorStoreIndex
-    amenities: VectorStoreIndex
-    services: VectorStoreIndex
-
-
-class _FiltersKey:
-    """Hashable stand-in for `MetadataFilters` used as an `lru_cache` key.
-
-    `MetadataFilters` is a plain (non-frozen) Pydantic model and therefore
-    unhashable, but `functools.lru_cache` hashes every argument it is called
-    with. Two `_FiltersKey` instances compare and hash equal whenever their
-    order-independent `signature` does, so a cache hit is driven entirely by
-    that signature -- the same key the retriever cache has always used --
-    while the real `filters` object is still available on a miss, to build
-    the retriever with.
-
-    Attributes:
-        filters: The actual filters object, read only on a cache miss.
-        signature: Order-independent signature; the actual hash/equality key.
-
-    """
-
-    __slots__ = ("filters", "signature")
-
-    def __init__(
-        self,
-        filters: MetadataFilters | None,
-        signature: tuple[tuple[str, str, str], ...],
-    ) -> None:
-        """Store the filters object and its cache signature.
-
-        Args:
-            filters: The actual filters object, read only on a cache miss.
-            signature: Order-independent signature for equality/hash.
-
-        """
-        self.filters = filters
-        self.signature = signature
-
-    def __hash__(self) -> int:
-        """Hash by signature only, ignoring the (possibly unhashable) filters.
-
-        Returns:
-            int: Hash of `signature`.
-
-        """
-        return hash(self.signature)
-
-    def __eq__(self, other: object) -> bool:
-        """Compare by signature only, ignoring the (possibly unhashable) filters.
-
-        Args:
-            other: Object to compare against.
-
-        Returns:
-            bool: True if `other` is a `_FiltersKey` with an equal signature.
-
-        """
-        if not isinstance(other, _FiltersKey):
-            return NotImplemented
-        return self.signature == other.signature
-
-
-def _build_catalog_retriever(
-    index: VectorStoreIndex,
-    top_k: int,
-    filters_key: _FiltersKey,
-) -> VectorIndexRetriever:
-    """Build a `VectorIndexRetriever` for one (index, top_k, filters) combination.
-
-    Args:
-        index: Vector index to retrieve against.
-        top_k: Number of results to retrieve.
-        filters_key: Hashable envelope carrying the actual filters to apply.
-
-    Returns:
-        VectorIndexRetriever: Newly-built retriever.
-
-    Raises:
-        OperationalError: If the retriever does not support async retrieval.
-
-    """
-    retriever = VectorIndexRetriever(
-        index=index,
-        similarity_top_k=top_k,
-        filters=filters_key.filters,
-    )
-    if not hasattr(retriever, "aretrieve"):
-        msg = "VectorIndexRetriever does not support aretrieve()"
-        raise OperationalError(msg)
-    return retriever
+_CATALOG_CATEGORIES_SQL = (
+    "SELECT metadata ->> 'category' FROM info_docs WHERE source = 'amenities' "
+    "UNION "
+    "SELECT metadata ->> 'service_type' FROM info_docs WHERE source = 'services'"
+)
 
 
 class InfoRagResources:
-    """Shared, async-first resources used by retrieval tools.
+    """Shared, async-first resources used by the information agent's retrievers.
 
     This class owns:
-        - the async Redis client
-        - LlamaIndex vector indexes + retrievers
-        - a bounded cache of per-filter retrievers
+        - an async connection pool authenticating as `bh_agent_ro`
+        - the OpenAI embedding client used to embed queries
 
     It is intended to be created once per process and reused across requests.
 
+    Attributes:
+        top_k: Rows retrieved per query.
+        pool: The read-only pool, or None until `startup_check` opens it.
+        system_prompt: Rendered system prompt, or None until startup.
+        parser_prompt: Parser system prompt, or None until startup.
+
     """
 
-    _config: InfoRagConfig
-    top_k: int
-    _vector_dims: int
-    _embed_batch_size: int
-    _retriever_cache_max: int
-    _index_schemas: dict[Source, IndexSchema]
-    redis_async: AsyncRedis
-    indexes: VectorIndexes
-    _faq_retriever: BaseRetriever
-    _get_catalog_retriever_cached: Callable[
-        [VectorStoreIndex, int, _FiltersKey],
-        VectorIndexRetriever,
-    ]
-    _system_prompt_resource: str
-    _parser_prompt_resource: str
-    system_prompt: str | None
-    parser_prompt: str | None
+    def __init__(self, *, pgsql_ro_db_url: str, config: InfoRagConfig) -> None:
+        """Store configuration and build the embedding client.
 
-    def __init__(
-        self,
-        *,
-        redis_url: str,
-        config: InfoRagConfig,
-    ) -> None:
-        """Initialize embedding settings, Redis client, and indexes.
-
-        Note: This constructor is synchronous; call ``await startup_check()`` during
-        FastAPI startup to validate connectivity and index schema.
+        Opens no connections. Call ``await startup_check()`` during startup to
+        open the pool and validate the `info_docs` table.
 
         Args:
-            redis_url: Redis connection URL.
+            pgsql_ro_db_url: Database URL authenticating as `bh_agent_ro`.
             config: Parsed TOML configuration.
 
         """
         self._config = config
+        self._pgsql_ro_db_url = pgsql_ro_db_url
         self.top_k = config.retrieval.top_k
-        self._vector_dims = config.retrieval.vector_dims
-        self._embed_batch_size = config.embeddings.batch_size
-        self._retriever_cache_max = max(1, config.retrieval.retriever_cache_max)
-
-        self._init_llamaindex(config.embeddings)
-
-        self.redis_async: AsyncRedis = self._build_redis_client(
-            redis_url, config.redis,
+        self._embeddings = OpenAIEmbeddings(
+            model=config.embeddings.model,
+            chunk_size=config.embeddings.batch_size,
+            timeout=config.embeddings.timeout_s,
+            max_retries=config.embeddings.max_retries,
         )
-
-        self._index_schemas = build_information_index_schemas(
-            vector_dims=self._vector_dims,
-        )
-        self.indexes = self._build_indexes(
-            self.redis_async,
-            schemas=self._index_schemas,
-        )
-
-        self._faq_retriever = self.indexes.faq.as_retriever(
-            similarity_top_k=self.top_k,
-        )
-
-        # Bound per this instance's retriever_cache_max, not a module-wide
-        # constant -- a fresh cache per InfoRagResources instance, same as
-        # the OrderedDict it replaces.
-        self._get_catalog_retriever_cached = lru_cache(
-            maxsize=self._retriever_cache_max,
-        )(_build_catalog_retriever)
-
+        self.pool: AsyncConnectionPool[Any] | None = None
         self._system_prompt_resource = prompt_resource_path(
             config.prompts.folder, config.prompts.system_prompt_filename,
         )
@@ -233,147 +116,110 @@ class InfoRagResources:
         self.system_prompt: str | None = None
         self.parser_prompt: str | None = None
 
-    @staticmethod
-    def _build_redis_client(redis_url: str, config: InfoRedisConfig) -> AsyncRedis:
-        """Build the async Redis client on a bounded, blocking connection pool.
-
-        The pool opens at most `config.max_connections` connections. A
-        command that finds them all busy waits up to `config.pool_timeout_s`
-        for one to be released, rather than opening another, so a burst of
-        parallel retrievals cannot exceed the Redis plan's client limit.
-
-        Args:
-            redis_url: Redis connection URL.
-            config: Redis configuration section.
-
-        Returns:
-            AsyncRedis: Client that owns, and closes, its pool.
-
-        """
-        pool = BlockingConnectionPool.from_url(
-            redis_url,
-            max_connections=config.max_connections,
-            timeout=config.pool_timeout_s,
-            decode_responses=True,
-            socket_connect_timeout=config.connect_timeout_s,
-            socket_timeout=config.socket_timeout_s,
-            health_check_interval=config.health_check_interval_s,
-            retry=InfoRagResources._build_redis_retry(config),
-        )
-        return AsyncRedis.from_pool(pool)
-
-    @staticmethod
-    def _build_redis_retry(config: InfoRedisConfig) -> Retry:
-        """Build a Redis retry policy from configuration.
-
-        Args:
-            config: Redis configuration section.
-
-        Returns:
-            Retry: Configured retry policy for transient Redis errors.
-
-        """
-        backoff = ExponentialBackoff(
-            base=config.retry_backoff_base_s,
-            cap=config.retry_backoff_max_s,
-        )
-        return Retry(
-            backoff=backoff,
-            retries=config.retry_max_retries,
-            supported_errors=(
-                RedisConnectionError,
-                RedisTimeoutError,
-                TimeoutError,
-                BusyLoadingError,
-            ),
-        )
-
     async def startup_check(self) -> None:
-        """Validate Redis connectivity, retriever capability, and index schema.
+        """Open the pool, validate `info_docs`, and render the prompts.
 
         Raises:
-            ConfigurationError: If Redis rejects the credentials in
-                `REDIS_URL`. Kept out of `OperationalError` because a wrong
-                password does not fix itself by retrying, so the guest must
-                not be told the system is merely starting up.
-            OperationalError: If Redis is unreachable, retrievers do not support
-                async retrieval, or the index schema does not match configuration.
+            ConfigurationError: If the database rejects the read-only URL's
+                password. A wrong password does not fix itself by retrying.
+            OperationalError: If the database is unreachable, `info_docs` is
+                missing, its vector dimensions differ from configuration, a
+                source has no rows, or a prompt cannot be loaded.
 
         """
         try:
-            await self.redis_async.ping()
-        except RedisAuthenticationError as exc:
-            # Checked before the generic branch: redis-py makes
-            # AuthenticationError a subclass of ConnectionError.
-            msg = "Redis rejected the credentials in REDIS_URL"
-            raise ConfigurationError(msg) from exc
-        except Exception as exc:
-            msg = "Redis ping failed"
-            raise OperationalError(msg) from exc
-
-        if not hasattr(self._faq_retriever, "aretrieve"):
-            msg = "FAQ retriever does not support aretrieve()"
-            raise OperationalError(msg)
-
-        _ = self._get_catalog_retriever(source=Source.AMENITIES, filters=None)
-        await self._validate_vector_dims()
-
-        catalog_categories = await self._fetch_catalog_categories()
-        try:
+            await check_credentials(
+                self._pgsql_ro_db_url,
+                _RO_LABEL,
+                timeout_s=self._config.db.pool.timeout_s,
+            )
+            await self._open_pool()
+            await self._validate_table()
+            catalog_categories = await self._fetch_catalog_categories()
             self.system_prompt = await asyncio.to_thread(
                 self._render_system_prompt, catalog_categories,
             )
-        except Exception as exc:
-            msg = "Failed to render system prompt"
-            raise OperationalError(msg) from exc
-
-        try:
             self.parser_prompt = await asyncio.to_thread(self._load_parser_prompt)
+        except (ConfigurationError, OperationalError):
+            raise
         except Exception as exc:
-            msg = "Failed to load parser prompt"
+            msg = "Information agent resources failed during startup"
             raise OperationalError(msg) from exc
 
-    async def aclose(self) -> None:
-        """Close network resources owned by this instance.
+    async def _open_pool(self) -> None:
+        """Open the read-only pool if it is not open yet.
 
-        This method should be called during FastAPI shutdown to ensure Redis
-        connections are properly released.
+        Built like the booking agent's pools: ``check_connection`` health-checks
+        each checkout and ``max_idle`` retires connections before Neon
+        suspends compute, so a dropped connection never reaches a query.
 
         """
-        try:
-            await self.redis_async.aclose()
-        finally:
-            await self.redis_async.connection_pool.disconnect()  # type: ignore[misc]
+        if self.pool is not None:
+            return
+
+        async def configure_connection(conn: psycopg.AsyncConnection[Any]) -> None:
+            """Enable autocommit on each new connection.
+
+            Args:
+                conn: Newly created async psycopg connection.
+
+            """
+            await conn.set_autocommit(True)
+
+        pool_cfg = self._config.db.pool
+        pool = AsyncConnectionPool(
+            conninfo=self._pgsql_ro_db_url,
+            min_size=pool_cfg.min_size,
+            max_size=pool_cfg.max_size,
+            timeout=pool_cfg.timeout_s,
+            max_idle=pool_cfg.max_idle_s,
+            reconnect_timeout=pool_cfg.reconnect_timeout_s,
+            configure=configure_connection,
+            check=AsyncConnectionPool.check_connection,
+            open=False,
+        )
+        await pool.open()
+        self.pool = pool
+
+    async def _validate_table(self) -> None:
+        """Check `info_docs` exists, matches the vector dims, and has every source.
+
+        Raises:
+            OperationalError: If the table is missing, its embedding dimensions
+                differ from configuration, or a source has no rows.
+
+        """
+        pool = require(self.pool, "Information DB pool")
+        async with pool.connection() as conn:
+            row = await (await conn.execute(_VECTOR_DIMS_SQL)).fetchone()
+            if row is None:
+                msg = "Table info_docs (or its embedding column) is missing"
+                raise OperationalError(msg)
+            cur = await conn.execute("SELECT DISTINCT source FROM info_docs")
+            sources = {r[0] for r in await cur.fetchall()}
+        expected = self._config.retrieval.vector_dims
+        if row[0] != expected:
+            msg = f"info_docs vector dims mismatch: expected={expected} actual={row[0]}"
+            raise OperationalError(msg)
+        missing = sorted(s.value for s in Source if s.value not in sources)
+        if missing:
+            msg = f"info_docs has no rows for: {', '.join(missing)}"
+            raise OperationalError(msg)
 
     async def _fetch_catalog_categories(self) -> list[str]:
-        """Read every amenity category and service type from the Redis indexes.
+        """Read every amenity category and service type from `info_docs`.
 
         Top-k retrieval can never enumerate the whole catalog, so these names
         are what lets a "what do you offer?" question get a complete answer.
-        `FT.AGGREGATE` is used over `FT.TAGVALS` because it keeps the case.
 
         Returns:
             list[str]: Sorted, deduplicated category and service type names.
 
-        Raises:
-            OperationalError: If either aggregation fails.
-
         """
-        names: set[str] = set()
-        for source, field in (
-            (Source.AMENITIES, "category"),
-            (Source.SERVICES, "service_type"),
-        ):
-            try:
-                reply = await self.redis_async.execute_command(
-                    "FT.AGGREGATE", source.value, "*", "GROUPBY", "1", f"@{field}",
-                )
-            except Exception as exc:
-                msg = f"Catalog category lookup failed for index '{source.value}'"
-                raise OperationalError(msg) from exc
-            # Reply is [count, [field, value], ...]; a row lacking the field has none.
-            names.update(row[1] for row in (reply or [])[1:] if len(row) > 1 and row[1])
-        return sorted(names)
+        pool = require(self.pool, "Information DB pool")
+        async with pool.connection() as conn:
+            rows = await (await conn.execute(_CATALOG_CATEGORIES_SQL)).fetchall()
+        return sorted(r[0] for r in rows if r[0])
 
     def _render_system_prompt(self, catalog_categories: list[str]) -> str:
         """Render and return the system prompt string.
@@ -406,127 +252,14 @@ class InfoRagResources:
         """
         return load_packaged_text(self._parser_prompt_resource)
 
-    async def _validate_vector_dims(self) -> None:
-        """Validate that Redis vector index dimensions match the configured value.
-
-        Raises:
-            OperationalError: If any index reports a vector dimension that does not
-                match the configured value.
-
-        """
-        for src in (Source.FAQ, Source.AMENITIES, Source.SERVICES):
-            expected = self._vector_dims
-            actual = await self._get_index_vector_dims(src)
-            if actual != expected:
-                msg = (
-                    f"Index '{src.value}' vector dims mismatch: "
-                    f"expected={expected} actual={actual}"
-                )
-                raise OperationalError(msg)
-
-    async def _get_index_vector_dims(self, source: Source) -> int:
-        """Extract vector dims for the ``vector`` field via RedisVL index info.
-
-        Args:
-            source: Information source whose Redis index should be inspected.
-
-        Returns:
-            int: Vector dimensionality for the "vector" field.
-
-        Raises:
-            OperationalError: If RedisVL cannot load the live index schema or the
-                schema is missing vector dimensions.
-
-        """
-        index_name = source.value
-        index = AsyncSearchIndex(
-            schema=self._index_schemas[source],
-            redis_client=self.redis_async,
-        )
-        try:
-            info = await index.info()
-        except Exception as exc:
-            msg = f"RedisVL info lookup failed for index '{index_name}'"
-            raise OperationalError(msg) from exc
-
-        try:
-            live_schema_dict = convert_index_info_to_schema(info)
-            for field in live_schema_dict.get("fields", []):
-                if not isinstance(field, dict) or field.get("name") != "vector":
-                    continue
-
-                attrs = field.get("attrs")
-                if not isinstance(attrs, dict):
-                    break
-
-                return int(attrs["dims"])
-        except (KeyError, TypeError, ValueError) as exc:
-            msg = f"RedisVL schema for index '{index_name}' is missing vector dims"
-            raise OperationalError(msg) from exc
-
-        msg = f"RedisVL schema for index '{index_name}' is missing vector dims"
-        raise OperationalError(msg)
-
-    @staticmethod
-    def _init_llamaindex(cfg: InfoEmbeddingsConfig) -> None:
-        """Configure LlamaIndex global embedding settings.
-
-        Side Effects:
-            Updates the global ``llama_index.core.Settings.embed_model`` for the
-            current process.
-
-        Args:
-            cfg: Embedding configuration.
-
-        """
-        Settings.embed_model = OpenAIEmbedding(
-            model=cfg.model,
-            embed_batch_size=cfg.batch_size,
-            timeout=cfg.timeout_s,
-            max_retries=cfg.max_retries,
-        )
-
-    @staticmethod
-    def _build_indexes(
-        redis_client_async: AsyncRedis,
-        *,
-        schemas: dict[Source, IndexSchema],
-    ) -> VectorIndexes:
-        """Build VectorStoreIndex instances backed by RedisVectorStore.
-
-        Args:
-            redis_client_async: Async Redis client used by RedisVectorStore.
-            schemas: Shared RedisVL schemas keyed by information source.
-
-        Returns:
-            VectorIndexes: Container with all three indexes.
-
-        """
-        built_indexes: dict[Source, VectorStoreIndex] = {}
-        for source, schema in schemas.items():
-            vector_store = RedisVectorStore(
-                schema=schema,
-                redis_client_async=redis_client_async,
-                overwrite=False,
-            )
-            storage_context = StorageContext.from_defaults(vector_store=vector_store)
-            built_indexes[source] = VectorStoreIndex.from_vector_store(
-                vector_store=vector_store,
-                storage_context=storage_context,
-            )
-
-        return VectorIndexes(
-            faq=built_indexes[Source.FAQ],
-            amenities=built_indexes[Source.AMENITIES],
-            services=built_indexes[Source.SERVICES],
-        )
+    async def aclose(self) -> None:
+        """Close the pool. Safe to call more than once."""
+        if self.pool is not None:
+            await self.pool.close()
+            self.pool = None
 
     def get_system_prompt(self) -> str:
-        """Return the rendered system prompt.
-
-        The system prompt is rendered during ``startup_check()`` and cached on the
-        instance. Callers should use this getter rather than accessing the internal
-        attribute directly.
+        """Return the system prompt rendered by ``startup_check()``.
 
         Returns:
             str: Rendered system prompt.
@@ -538,11 +271,7 @@ class InfoRagResources:
         return require(self.system_prompt, "System prompt")
 
     def get_parser_prompt(self) -> str:
-        """Return the parser system prompt.
-
-        The parser prompt is loaded during ``startup_check()`` and cached on the
-        instance. Callers should use this getter rather than accessing the internal
-        attribute directly.
+        """Return the parser prompt loaded by ``startup_check()``.
 
         Returns:
             str: Parser system prompt text.
@@ -554,7 +283,7 @@ class InfoRagResources:
         return require(self.parser_prompt, "Parser prompt")
 
     async def retrieve_faq(self, query: str) -> list[RetrievalItem]:
-        """Retrieve FAQ nodes relevant to a query.
+        """Retrieve the FAQ rows most similar to a query.
 
         Args:
             query: Natural-language query.
@@ -563,140 +292,115 @@ class InfoRagResources:
             list[RetrievalItem]: FAQ matches with text and metadata.
 
         Raises:
-            OperationalError: If retrieval fails.
+            OperationalError: If embedding or the search fails.
 
         """
-        try:
-            nodes = await self._faq_retriever.aretrieve(query)
-        except Exception as exc:
-            msg = "FAQ retrieval failed"
-            raise OperationalError(msg) from exc
-
-        return self._to_items(nodes, Source.FAQ)
+        return await self._retrieve(Source.FAQ, query, sql.SQL("TRUE"))
 
     async def retrieve_filtered_catalog_items(
         self,
         *,
         source: Source,
         query: str,
-        filters: MetadataFilters | None,
+        filters: sql.Composable,
     ) -> list[RetrievalItem]:
-        """Retrieve amenity/service nodes for a query with optional metadata filters.
+        """Retrieve amenity/service rows for a query, restricted by filters.
 
         Args:
             source: Source.AMENITIES or Source.SERVICES.
             query: Natural-language query.
-            filters: Optional metadata filters.
+            filters: SQL condition from `build_filters`.
 
         Returns:
-            list[RetrievalItem]: Matches with text and metadata for the given source.
+            list[RetrievalItem]: Matches with text and metadata for the source.
 
         Raises:
-            OperationalError: If retrieval fails.
+            OperationalError: If embedding or the search fails.
 
         """
-        retriever = self._get_catalog_retriever(source=source, filters=filters)
+        return await self._retrieve(source, query, filters)
+
+    async def _retrieve(
+        self, source: Source, query: str, filters: sql.Composable,
+    ) -> list[RetrievalItem]:
+        """Embed a query and return the nearest rows of one source.
+
+        Args:
+            source: Source whose rows are searched.
+            query: Natural-language query.
+            filters: SQL condition the rows must satisfy.
+
+        Returns:
+            list[RetrievalItem]: Up to `top_k` matches, most similar first.
+
+        Raises:
+            OperationalError: If embedding or the search fails.
+
+        """
         try:
-            nodes = await retriever.aretrieve(query)
+            # Newlines become spaces, as they did for the embedded rows.
+            vector = await self._embeddings.aembed_query(query.replace("\n", " "))
+            params = {"q": str(vector), "source": source.value, "k": self.top_k}
+            query_sql = _SEARCH_SQL.format(filters=filters)
+            rows = await self._search_with_retry(query_sql, params)
         except Exception as exc:
             msg = f"{source} retrieval failed"
             raise OperationalError(msg) from exc
-
-        return self._to_items(nodes, source)
-
-    @staticmethod
-    def _to_items(nodes: list[Any], source: Source) -> list[RetrievalItem]:
-        """Convert nodes returned by a LlamaIndex retriever into RetrievalItems.
-
-        Args:
-            nodes: Nodes returned by `BaseRetriever.aretrieve`.
-            source: Information source the nodes were retrieved from.
-
-        Returns:
-            list[RetrievalItem]: One item per node, with a safe float score.
-
-        """
         return [
             RetrievalItem(
-                source=source,
-                metadata=getattr(n.node, "metadata", None) or {},
-                text=getattr(n.node, "text", "") or "",
-                score=InfoRagResources._coerce_score(n),
+                source=source, text=text, metadata=metadata, score=_finite(score),
             )
-            for n in nodes
+            for text, metadata, score in rows
         ]
 
-    def _get_catalog_retriever(
-        self,
-        *,
-        source: Source,
-        filters: MetadataFilters | None,
-    ) -> VectorIndexRetriever:
-        """Return a cached VectorIndexRetriever for amenities/services.
+    async def _search_with_retry(
+        self, query: sql.Composed, params: dict[str, Any],
+    ) -> list[tuple[Any, ...]]:
+        """Run a read-only search, retrying transient connection errors.
 
         Args:
-            source: Source.AMENITIES or Source.SERVICES.
-            filters: Optional metadata filters.
+            query: The composed search statement.
+            params: Its bound parameters.
 
         Returns:
-            VectorIndexRetriever: Cached or newly-created retriever.
-
-        Raises:
-            OperationalError: If the retriever does not support async retrieval.
+            list[tuple[Any, ...]]: The result rows.
 
         """
-        index = {
-            Source.AMENITIES: self.indexes.amenities,
-            Source.SERVICES: self.indexes.services,
-        }[source]
-        filters_key = _FiltersKey(filters, self._filters_signature(filters))
-        return self._get_catalog_retriever_cached(index, self.top_k, filters_key)
+        pool = require(self.pool, "Information DB pool")
+        retry = self._config.db.retry
+        async for attempt in AsyncRetrying(
+            retry=retry_if_exception(
+                lambda e: isinstance(e, _CONN_ERRORS) and is_transient_conn_error(e),
+            ),
+            stop=stop_after_attempt(retry.max_transient_retries + 1),
+            wait=wait_exponential(multiplier=retry.transient_retry_backoff_s),
+            before_sleep=before_sleep_log(logger, logging.WARNING),
+            reraise=True,
+        ):
+            with attempt:
+                async with (
+                    pool.connection(timeout=self._config.db.pool.timeout_s) as conn,
+                    conn.transaction(),
+                ):
+                    await conn.execute("SET TRANSACTION READ ONLY")
+                    return await (await conn.execute(query, params)).fetchall()
+        # Unreachable: AsyncRetrying returns from the body or reraises.
+        msg = "search retry loop exited without a result"
+        raise OperationalError(msg)
 
-    @staticmethod
-    def _filters_signature(
-        filters: MetadataFilters | None,
-    ) -> tuple[tuple[str, str, str], ...]:
-        """Create a stable cache key for metadata filters.
 
-        Args:
-            filters: Optional metadata filters.
+def _finite(score: float | None) -> float:
+    """Map a missing or non-finite score to 0.0.
 
-        Returns:
-            tuple[tuple[str, str, str], ...]: Order-independent signature for caching.
+    A zero query vector makes cosine distance NaN.
 
-        """
-        if not filters:
-            return ()
+    Args:
+        score: Similarity from the database.
 
-        signature: list[tuple[str, str, str]] = []
-        for f in getattr(filters, "filters", []) or []:
-            key = str(getattr(f, "key", ""))
-            op = str(getattr(f, "operator", ""))
-            val = str(getattr(f, "value", ""))
-            signature.append((key, op, val))
+    Returns:
+        float: The score, or 0.0 when it is None, NaN, or infinite.
 
-        signature.sort()
-        return tuple(signature)
-
-    @staticmethod
-    def _coerce_score(node: Any) -> float:  # noqa: ANN401
-        """Convert a retrieved node score to a safe float.
-
-        Args:
-            node: Retrieved node object (may or may not define a score).
-
-        Returns:
-            float: A finite float score; returns 0.0 for missing, invalid, NaN, or
-            infinite scores.
-
-        """
-        raw = getattr(node, "score", None)
-        if raw is None:
-            return 0.0
-        try:
-            score = float(raw)
-        except (TypeError, ValueError):
-            return 0.0
-        if math.isnan(score) or math.isinf(score):
-            return 0.0
-        return score
+    """
+    if score is None or not math.isfinite(score):
+        return 0.0
+    return float(score)

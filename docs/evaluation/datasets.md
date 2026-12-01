@@ -236,7 +236,7 @@ a second. Neither has a deterministic check; only the judge grades the reply. Bo
 the full set only.
 
 `case_0246` asks what the hotel offers in general, phrased without the words "services"
-or "amenities". The reply should list every catalog category, read from Redis at
+or "amenities". The reply should list every catalog category, read from `info_docs` at
 startup, rather than cards for a few nearest neighbours. The reference is that list, so
 the judge can tell a complete overview from a partial one. Its turn sets
 `reference_in_reply`, so `eval_info_reference_subset` also fails any reply that drops a

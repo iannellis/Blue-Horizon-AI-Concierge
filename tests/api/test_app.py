@@ -1,7 +1,7 @@
 """`TestClient` coverage of the FastAPI app against the real live stack.
 
 Triggers the real `lifespan` startup, so this needs a reachable Postgres
-(`PGSQL_RW_DB_URL`/`PGSQL_RO_DB_URL`), Redis (`REDIS_URL`), and an
+(`PGSQL_RW_DB_URL`/`PGSQL_RO_DB_URL`) and an
 `OPENAI_API_KEY` -- every agent in `blue_horizon/app_config.toml` runs on
 OpenAI models, so no other provider key is required. A handful of tests
 drive one real chat turn each; everything else (proposal creation for the
@@ -74,7 +74,7 @@ def client() -> Iterator[TestClient]:
         A `TestClient` with the app's `lifespan` startup already complete.
 
     """
-    for name in ("REDIS_URL", "PGSQL_RW_DB_URL", "PGSQL_RO_DB_URL", "OPENAI_API_KEY"):
+    for name in ("PGSQL_RW_DB_URL", "PGSQL_RO_DB_URL", "OPENAI_API_KEY"):
         _require_env(name)
 
     from fastapi.testclient import TestClient as _TestClient  # noqa: PLC0415

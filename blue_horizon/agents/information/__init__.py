@@ -14,8 +14,8 @@ from blue_horizon.agents.information.models import (
     RetrievalItem,
     Source,
 )
-from blue_horizon.agents.information.resources import InfoRagResources, VectorIndexes
-from blue_horizon.agents.information.retrieval import build_filters, build_index_schema
+from blue_horizon.agents.information.resources import InfoRagResources
+from blue_horizon.agents.information.retrieval import build_filters
 
 __all__ = [
     "InfoRagResources",
@@ -24,9 +24,7 @@ __all__ = [
     "ParsedState",
     "RetrievalItem",
     "Source",
-    "VectorIndexes",
     "build_filters",
-    "build_index_schema",
     "build_info_agent",
     "load_info_config",
 ]

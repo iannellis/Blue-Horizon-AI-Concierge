@@ -1,83 +1,179 @@
-"""Tests for `InfoRagResources.startup_check`: Redis ping and catalog lookup.
+"""Tests for `InfoRagResources` startup validation and retrieval error wrapping.
 
-No Redis is needed: the resources object is built without `__init__` and
-given a mocked async client.
+No database or embedding service is needed: the resources object is built
+without `__init__` and its pool and embedding client are replaced by mocks.
 """
 
-# ruff: noqa: S101
+# ruff: noqa: S101, SLF001
+
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from redis.exceptions import AuthenticationError as RedisAuthenticationError
-from redis.exceptions import ConnectionError as RedisConnectionError
+from psycopg import sql
 
 from blue_horizon.agents.exceptions import ConfigurationError, OperationalError
-from blue_horizon.agents.information.resources import InfoRagResources
+from blue_horizon.agents.information.models import Source
+from blue_horizon.agents.information.resources import InfoRagResources, _finite
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+_DIMS = 1536
+_SCORE = 0.7
 
 
-def _resources_whose_ping_raises(exc: BaseException) -> InfoRagResources:
-    """Build an `InfoRagResources` whose Redis ping raises `exc`.
+def _make_resources(
+    *,
+    dims_row: tuple[int] | None,
+    sources: list[str],
+    categories: list[str | None] | None = None,
+) -> InfoRagResources:
+    """Build resources whose pool answers the validation queries.
 
     Args:
-        exc: The exception the ping should raise.
+        dims_row: Row returned for the vector-dimension query.
+        sources: Source names present in `info_docs`.
+        categories: Category values returned by the catalog query.
 
     Returns:
-        InfoRagResources: An instance with only `redis_async` set.
+        InfoRagResources: An instance with a fake pool and config.
 
     """
     resources = InfoRagResources.__new__(InfoRagResources)
-    client = MagicMock()
-    client.ping = AsyncMock(side_effect=exc)
-    resources.redis_async = client
+    config = MagicMock()
+    config.retrieval.vector_dims = _DIMS
+    config.db.pool.timeout_s = 1.0
+    resources._config = config
+    resources._pgsql_ro_db_url = "postgresql://unused"
+    resources.top_k = 3
+
+    async def execute(query: str) -> MagicMock:
+        """Return a cursor answering one of the three startup queries.
+
+        Args:
+            query: SQL text being executed.
+
+        Returns:
+            MagicMock: A cursor with async fetch methods.
+
+        """
+        cursor = MagicMock()
+        if "pg_attribute" in query:
+            cursor.fetchone = AsyncMock(return_value=dims_row)
+        elif "DISTINCT source" in query:
+            cursor.fetchall = AsyncMock(return_value=[(s,) for s in sources])
+        else:
+            cursor.fetchall = AsyncMock(
+                return_value=[(c,) for c in categories or []],
+            )
+        return cursor
+
+    conn = MagicMock()
+    conn.execute = execute
+
+    @asynccontextmanager
+    async def connection() -> AsyncIterator[MagicMock]:
+        """Yield the fake connection.
+
+        Yields:
+            MagicMock: The fake connection.
+
+        """
+        yield conn
+
+    pool = MagicMock()
+    pool.connection = connection
+    resources.pool = pool
     return resources
 
 
-class TestStartupCheckRedisPing:
-    """A rejected password is permanent; an unreachable Redis is transient."""
+class TestStartupCheck:
+    """startup_check classifies configuration problems."""
 
-    def test_authentication_error_raises_configuration_error(self) -> None:
-        """Wrong credentials are not reported as the system starting up."""
-        resources = _resources_whose_ping_raises(
-            RedisAuthenticationError("invalid username-password pair"),
-        )
-        with pytest.raises(ConfigurationError) as exc_info:
-            asyncio.run(resources.startup_check())
-        assert isinstance(exc_info.value.__cause__, RedisAuthenticationError)
-
-    def test_connection_error_raises_operational_error(self) -> None:
-        """An unreachable Redis stays transient, so startup keeps saying so."""
-        resources = _resources_whose_ping_raises(
-            RedisConnectionError("Error 10061 connecting to redis"),
-        )
-        with pytest.raises(OperationalError):
+    def test_credential_error_passes_through(self) -> None:
+        """A rejected password stays a ConfigurationError."""
+        resources = _make_resources(dims_row=(_DIMS,), sources=[])
+        with (
+            patch(
+                "blue_horizon.agents.information.resources.check_credentials",
+                AsyncMock(side_effect=ConfigurationError("bad password")),
+            ),
+            pytest.raises(ConfigurationError),
+        ):
             asyncio.run(resources.startup_check())
 
 
-class TestFetchCatalogCategories:
-    """Overview answers depend on reading every category name from Redis."""
+class TestValidateTable:
+    """_validate_table rejects a missing, mis-sized, or incomplete table."""
 
-    def test_merges_dedupes_and_sorts_both_indexes(self) -> None:
-        """Rows from both aggregations are merged; a row without a value is skipped."""
-        resources = InfoRagResources.__new__(InfoRagResources)
-        client = MagicMock()
-        client.execute_command = AsyncMock(
-            side_effect=[
-                [2, ["category", "Spa Services"], ["category", "Room Service"]],
-                [2, ["service_type", "Spa Services"], ["service_type"]],
-            ],
+    def test_missing_table(self) -> None:
+        """No dimension row means info_docs does not exist."""
+        resources = _make_resources(dims_row=None, sources=[])
+        with pytest.raises(OperationalError, match="missing"):
+            asyncio.run(resources._validate_table())
+
+    def test_dims_mismatch(self) -> None:
+        """A different vector size is reported."""
+        resources = _make_resources(
+            dims_row=(8,), sources=[s.value for s in Source],
         )
-        resources.redis_async = client
-        names = asyncio.run(resources._fetch_catalog_categories())  # noqa: SLF001
-        assert names == ["Room Service", "Spa Services"]
+        with pytest.raises(OperationalError, match="dims mismatch"):
+            asyncio.run(resources._validate_table())
 
-    def test_aggregation_failure_raises_operational_error(self) -> None:
-        """A failed lookup keeps startup retrying rather than serving a gap."""
-        resources = InfoRagResources.__new__(InfoRagResources)
-        client = MagicMock()
-        client.execute_command = AsyncMock(side_effect=RedisConnectionError("down"))
-        resources.redis_async = client
+    def test_missing_source(self) -> None:
+        """A source with no rows is reported by name."""
+        present = [s.value for s in Source][1:]
+        resources = _make_resources(dims_row=(_DIMS,), sources=present)
+        with pytest.raises(OperationalError, match="no rows"):
+            asyncio.run(resources._validate_table())
+
+    def test_valid_table(self) -> None:
+        """A complete table passes."""
+        resources = _make_resources(
+            dims_row=(_DIMS,), sources=[s.value for s in Source],
+        )
+        asyncio.run(resources._validate_table())
+
+
+class TestCatalogCategories:
+    """_fetch_catalog_categories sorts and drops empty values."""
+
+    def test_sorted_without_empty(self) -> None:
+        """Categories come back sorted with None and empty strings dropped."""
+        resources = _make_resources(
+            dims_row=(_DIMS,), sources=[], categories=["spa", None, "", "bar"],
+        )
+        assert asyncio.run(resources._fetch_catalog_categories()) == ["bar", "spa"]
+
+
+class TestFinite:
+    """_finite maps missing and non-finite scores to zero."""
+
+    @pytest.mark.parametrize(
+        "value", [None, float("nan"), float("inf"), float("-inf")],
+    )
+    def test_non_finite_is_zero(self, value: float | None) -> None:
+        """None, NaN, and infinities become 0.0."""
+        assert _finite(value) == 0.0
+
+    def test_finite_unchanged(self) -> None:
+        """An ordinary score is returned as is."""
+        assert _finite(_SCORE) == _SCORE
+
+
+class TestRetrieveErrors:
+    """_retrieve wraps failures in OperationalError."""
+
+    def test_embedding_failure_wrapped(self) -> None:
+        """An embedding error surfaces as OperationalError."""
+        resources = _make_resources(dims_row=(_DIMS,), sources=[])
+        embeddings: Any = MagicMock()
+        embeddings.aembed_query = AsyncMock(side_effect=RuntimeError("boom"))
+        resources._embeddings = embeddings
         with pytest.raises(OperationalError):
-            asyncio.run(resources._fetch_catalog_categories())  # noqa: SLF001
+            asyncio.run(resources._retrieve(Source.FAQ, "hi", sql.SQL("TRUE")))

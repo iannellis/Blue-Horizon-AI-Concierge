@@ -1,8 +1,7 @@
 """Tests for the information pgvector loader helpers.
 
 These tests stay pure with respect to PostgreSQL and embeddings. They cover
-schema validation, record normalization, the embedded text layout, and the
-Redis loader's node wrapper.
+schema validation, record normalization, and the embedded text layout.
 """
 
 # ruff: noqa: S101
@@ -22,7 +21,6 @@ from blue_horizon.load_data.information_pgsql import (
     get_services_docs,
     load_dataframe,
 )
-from blue_horizon.load_data.information_redis import to_text_node
 
 
 def _amenities_frame(index: list[object]) -> pd.DataFrame:
@@ -208,22 +206,3 @@ class TestEmbeddingText:
         )
 
         assert embedding_text(doc) == "a: x b: 1.0  Q: hi"
-
-
-class TestToTextNode:
-    """to_text_node wraps an InfoDoc for the Redis loader."""
-
-    def test_maps_text_id_and_metadata(self) -> None:
-        """The node carries the doc's text, id, and metadata."""
-        doc = InfoDoc(
-            source=Source.SERVICES,
-            doc_id="9",
-            text="Name:Spa",
-            metadata={"price": 1.0},
-        )
-
-        node = to_text_node(doc)
-
-        assert node.text == "Name:Spa"
-        assert node.id_ == "9"
-        assert node.metadata == {"price": 1.0}

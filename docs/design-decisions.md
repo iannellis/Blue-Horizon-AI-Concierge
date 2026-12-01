@@ -1439,6 +1439,45 @@ EDA notebook's pickle, then `blue_horizon.load_data.information_redis`. Indexing
 `recommendations_knowledge_base.csv`, which covers local dining off site, is a separate
 decision and was not taken.
 
+### Information retrieval moved from Redis to pgvector
+
+**Status:** adopted.
+
+The information agent searched three Redis vector indices through LlamaIndex, while
+everything else lived in one Neon database. That meant a second external service to
+keep alive and a second secret (`REDIS_URL`). It also meant a second client pool with
+its own retry code, held under the free Redis Cloud tier's limit of 30 clients, shared
+by the deployed API, any eval run, and the loader. A Neon branch reset restored the
+bookings and left the information data wherever it was. LlamaIndex was used only as a
+thin wrapper around the index, and it mutated process-global `Settings` to do so.
+
+**Retrieval is now one pgvector table, `info_docs`, in the same database.** The search
+is an exact cosine scan, `ORDER BY embedding <=> query LIMIT top_k`, scored as
+`1 - cosine distance`, which is the score Redis reported, so scores stay comparable
+with the earlier eval baselines. The parsed constraints become a SQL filter over `STORED`
+generated columns (`price`, `duration`, `min_notice_hours`, `booking_required`), so
+the filtering is plain SQL the database checks, not a client-side post-filter. There
+is no HNSW index: with 80 rows an exact scan is instant and an index would only add
+approximation error.
+
+**It reuses the existing least-privilege role.** Retrieval connects as `bh_agent_ro`,
+which gained `SELECT` on `info_docs` and nothing else. The table holds hotel
+information and no guest data, so the guarantee that guest data cannot reach a
+third-party inference provider through a search is unchanged. The information agent
+has its own `psycopg` pool, a `tenacity` retry on transient connection errors, and
+`SET TRANSACTION READ ONLY` per search. Because it shares the booking agent's URL, an
+eval override of the read-only URL now covers both.
+
+Retrieval no longer needs Redis, `redisvl`, or LlamaIndex, so `REDIS_URL`,
+`[info.redis]`, `retriever_cache_max`, and the Redis loader are gone. The loader is
+`python -m blue_horizon.load_data.information_pgsql`, run after the booking loader on
+the Parent branch, so every branch reset now restores the information data too.
+
+The decision also puts database-side vector search with SQL filters in the project,
+which was one of the skills it set out to show. The cost is that information turns
+now compete with booking searches for the same Neon compute, which the separate
+pools and the 80-row scan keep small.
+
 ### Tooling choices
 
 | Choice | Replaced | Reason |

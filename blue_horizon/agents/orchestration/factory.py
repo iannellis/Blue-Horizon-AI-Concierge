@@ -48,7 +48,7 @@ logger = logging.getLogger(__name__)
 
 # Exceptions that mean a network dependency could not be reached. `OSError`
 # covers a failed DNS lookup or refused connect at the root of any client
-# library's chain, including embeddings and Redis calls inside a sub-agent.
+# library's chain, including embedding and database calls inside a sub-agent.
 _NETWORK_ERRORS = (ModelConnectionError, ModelTimeoutError, OSError)
 
 # Marks an OpenAI 429 that no retry will cure: a project or organization
@@ -743,8 +743,8 @@ def _quota_error(chain: Sequence[BaseException]) -> openai.APIError | None:
     """Find the OpenAI error, if any, that reports a spent budget or credit.
 
     Matches `openai.APIError` rather than `RateLimitError` alone because
-    `langchain_openai` re-raises its own subclass, and LlamaIndex embedding
-    calls raise the SDK's class directly. Both keep `type` and `code` from
+    `langchain_openai` re-raises its own subclass, and embedding calls
+    raise the SDK's class directly. Both keep `type` and `code` from
     the body.
 
     Args:

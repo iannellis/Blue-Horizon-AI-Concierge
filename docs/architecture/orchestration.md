@@ -174,7 +174,7 @@ injection check's, information agent's, and booking agent's `llm` sections. See
 [Configuration](../guides/configuration.md).
 
 Initialization uses `tenacity` with exponential backoff between `init_retry_base_s` and
-`init_retry_max_s`, so a cold Redis or a suspended Neon compute delays startup instead
+`init_retry_max_s`, so a suspended Neon compute delays startup instead
 of failing it. A pending wait is not cut short when a dependency comes back, so
 `init_retry_max_s` (10 seconds) is also the worst-case delay between a dependency
 recovering and the API becoming ready. A dependency that stays down logs its traceback
@@ -302,9 +302,9 @@ init attempt raised:
   `except OperationalError` handlers do not swallow it) marks the failure permanent and
   sets `FAILED`. Raised only from genuinely unrecoverable sites: `startup_check`'s
   read-only-role guard (see [Booking agent](booking-agent.md#1-two-database-roles)),
-  a missing packaged prompt file, Redis rejecting the credentials in `REDIS_URL`, and
-  Postgres rejecting the password in either database URL. A missing or blank
-  `REDIS_URL`, `PGSQL_RW_DB_URL`, or `PGSQL_RO_DB_URL` never gets this far:
+  a missing packaged prompt file and Postgres rejecting the password in either database
+  URL, including the read-only one the information agent's retrieval uses. A missing or
+  blank `PGSQL_RW_DB_URL` or `PGSQL_RO_DB_URL` never gets this far:
   `AppConfig` rejects it when configuration loads, and the eval overrides likewise
   reject a blank value rather than treating it as unset, which would otherwise fall
   back to the application URL. The Postgres check opens one direct connection per URL before

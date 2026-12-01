@@ -9,7 +9,7 @@ The file is structured into sections that map to the Pydantic models in
 |---------|----------|
 | `[orchestration]` | Router and injection check LLMs, moderation model, timeouts, retry backoff, concurrency limit, history length |
 | `[chat]` | The longest message a guest may send, and how many messages one visitor may send per hour |
-| `[info]` | Information agent LLM, embeddings model, Redis tuning, retrieval `top_k` |
+| `[info]` | Information agent LLM, embeddings model, database pool and retry, retrieval `top_k` |
 | `[booking]` | Booking agent LLM, search bounds, DB pool settings |
 | `[booking.proposals]` | `ttl_s`, how long an unconfirmed proposal stays in the in-process store before it is purged |
 | `[booking.limits]` | How many room-nights one guest may book in a rolling window |
@@ -126,7 +126,7 @@ serverless compute suspends at roughly 300 seconds, so the pool does not hand ou
 connections the server has already killed.
 
 **`[orchestration.orchestration].init_retry_max_s`** (default 10) caps the wait between
-startup attempts while a dependency such as Redis or Postgres is unreachable. A pending
+startup attempts while a dependency such as Postgres is unreachable. A pending
 wait is not cut short when the dependency returns, so this is also the worst-case delay
 before the API becomes ready. An attempt is cheap, so a short cap costs little.
 
@@ -172,24 +172,21 @@ them and asks the guest to ask about them separately. It matches `top_k`, since 
 with more listing topics than that cannot give each one a card anyway.
 
 **`[info.retrieval].vector_dims`** (default 1536) must match the dimensionality of the
-vector field in the Redis index schema and of the `info_docs.embedding` column, both
-fixed by the embedding model. Startup
-reads each index's schema from Redis and refuses to become ready on a mismatch.
+`info_docs.embedding` column, which is fixed by the embedding model. Startup reads the
+column's type and refuses to become ready on a mismatch.
 
-**`[info.retrieval].retriever_cache_max`** (default 64) bounds the per-process cache of
-amenity and service retrievers. One retriever is built per distinct filter combination,
-so without a bound the cache would grow with every new combination guests ask for.
+**`[info.embeddings].model`** embeds both the `info_docs` rows (at load time) and each
+query (at serve time). Change it only together with a reload of `info_docs` and
+`vector_dims`, since vectors from two models are not comparable.
 
-**`[info.redis].max_connections`** (default 15) caps the Redis client's connection pool,
-and **`[info.redis].pool_timeout_s`** (default 5) is how long a command waits for a
-connection when all of them are busy. The free Redis Cloud tier allows 30 clients in
-total, shared by the deployed API, any local eval run, the data loader, and Redis
-Insight. Without a cap, the pool opened a new connection whenever every existing one was
-busy, and each information turn runs three retrievals in parallel, so a burst of
-information turns could pass the limit and fail. A retrieval holds a connection for one
-round trip, so a command that waits for one waits milliseconds. Each process has its own
-pool, so the deployed API and a local eval run together can reach 30; avoid running the
-eval while the demo has traffic.
+**`[info.db.pool]`** and **`[info.db.retry]`** have the same shape and meaning as their
+`[booking.db.*]` counterparts, with defaults of `max_size = 10`, `max_idle_s = 240`, and
+`reconnect_timeout_s = 30`. The information agent's retrieval opens its own pool through
+`PGSQL_RO_DB_URL`, as `bh_agent_ro`, so it shares the booking agent's database and
+credentials but not its connections. `[info.db.retry]` bounds the retries of a search
+that hit a transient connection error (`max_transient_retries`, default 3, with
+`transient_retry_backoff_s` between them). Each search is an exact cosine scan of at
+most 80 rows, so a connection is held for one short read-only transaction.
 
 **Prompt filenames** under each `[*.prompts]` section are bare names, never paths. Every
 prompt lives in the one folder named by that section's `folder`, relative to the
@@ -197,7 +194,7 @@ prompt lives in the one folder named by that section's `folder`, relative to the
 
 **`[load_data.*].data_path`** is relative to the repository root, the directory that
 contains the `blue_horizon` package. The `[load_data.information]` section is read by
-both information loaders, the Redis one and the pgvector one.
+the pgvector information loader.
 
 **`[load_data.booking_pgsql].seeded_customer_count`** (default 100) sets how many source
 customers get the dense low `customer_id` block that the UI's guest assignment and the
@@ -280,7 +277,7 @@ per-connection `SET` would not reliably survive. It bounds every statement the b
 agent issues, including the room searches that `search_rooms` runs as `bh_agent_ro`. It is
 applied by `blue_horizon/load_data/regrant_booking_agent_role.sql`, which the data loader
 runs on Parent, and a branch reset carries it to every child branch along with the
-grants. See [Running Locally](running-locally.md#2-create-the-database-roles).
+grants. See [Running Locally](running-locally.md#1-create-the-database-roles).
 
 **`search_path` is not set at the role level.** The agent roles use the PostgreSQL
 default of `"$user", public`, which resolves to `public` because no schema is named after
@@ -298,7 +295,6 @@ covers both processes when running locally.
 | Variable | Description |
 |----------|-------------|
 | `OPENAI_API_KEY` | OpenAI API key |
-| `REDIS_URL` | Redis connection URL |
 | `PGSQL_RW_DB_URL` | PostgreSQL URL authenticated as the read-write `bh_agent_rw` role. Backs `write_ops` (booking commits), `/v1/customers`, and `/v1/bookings`. Never reachable from the model. |
 | `PGSQL_RO_DB_URL` | PostgreSQL URL authenticated as the read-only `bh_agent_ro` role. The *only* database connection the model's `search_rooms` tool can use; Postgres itself refuses any write attempted through it. |
 
@@ -306,7 +302,7 @@ covers both processes when running locally.
     `bh_agent_rw` and `bh_agent_ro` must already exist in the database with passwords
     set before these URLs will work, and on Neon they must exist on **every branch**
     these URLs point at, since a role belongs to a branch rather than to the project.
-    See [Running Locally](running-locally.md#2-create-the-database-roles) for the
+    See [Running Locally](running-locally.md#1-create-the-database-roles) for the
     creation step and the per-branch trap.
 
     Pointing both URLs at the same role silently defeats the read-only guarantee, which

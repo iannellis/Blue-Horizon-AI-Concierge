@@ -46,7 +46,6 @@
 #                          booking_pgsql.reload_sql_tables reads and which
 #                          must only ever point at the Parent branch, never
 #                          Development.
-#   REDIS_URL            - Redis connection URL for the agent's cache.
 #
 # Production environment, read by the deploy job only:
 #   HF_TOKEN - HuggingFace write token (Settings > Access Tokens).
@@ -141,7 +140,6 @@ jobs:
 
       - name: Run unit tests
         env:
-          REDIS_URL: redis://localhost:6379
           PGSQL_RW_DB_URL: postgresql://user:pass@localhost/db
           PGSQL_RO_DB_URL: postgresql://user:pass@localhost/db
           OPENAI_API_KEY: sk-test-not-a-real-key
@@ -181,7 +179,6 @@ jobs:
 
       - name: Run DB-backed tests
         env:
-          REDIS_URL: ${{ secrets.REDIS_URL }}
           PGSQL_RW_DB_URL: ${{ secrets.PGSQL_RW_EVAL_DB_URL }}
           PGSQL_RO_DB_URL: ${{ secrets.PGSQL_RO_EVAL_DB_URL }}
           PGSQL_ROOT_DB_URL: ${{ secrets.PGSQL_ROOT_EVAL_DB_URL }}
@@ -228,7 +225,6 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PGSQL_RW_EVAL_DB_URL: ${{ secrets.PGSQL_RW_EVAL_DB_URL }}
           PGSQL_RO_EVAL_DB_URL: ${{ secrets.PGSQL_RO_EVAL_DB_URL }}
-          REDIS_URL: ${{ secrets.REDIS_URL }}
         run: python -m eval.run_experiment --config eval/eval_config_smoke.toml
 
       - name: Check results against baseline

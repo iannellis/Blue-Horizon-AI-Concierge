@@ -72,9 +72,7 @@ class InfoRetrievalConfig(FrozenModel):
             against runaway context growth when many sub-queries are parsed.
         max_queries: Most sub-queries searched for one message. Any beyond it
             are not searched, and the reply names them to the guest.
-        vector_dims: Dimensionality of the `info_docs` embedding column and the
-            Redis vector index schema.
-        retriever_cache_max: Maximum cached retrievers kept per process.
+        vector_dims: Dimensionality of the `info_docs` embedding column.
 
     """
 
@@ -82,7 +80,6 @@ class InfoRetrievalConfig(FrozenModel):
     max_context_items: int
     max_queries: int
     vector_dims: int
-    retriever_cache_max: int
 
 
 class InfoEmbeddingsConfig(FrozenModel):
@@ -122,34 +119,6 @@ class InfoLlmConfig(FrozenModel):
     max_output_tokens: int = Field(ge=1)
 
 
-class InfoRedisConfig(FrozenModel):
-    """Redis connectivity configuration.
-
-    Attributes:
-        connect_timeout_s: Timeout for establishing new Redis connections.
-        socket_timeout_s: Socket read/write timeout in seconds.
-        health_check_interval_s: Interval between health checks on idle connections.
-        retry_max_retries: Retry count for transient Redis failures.
-        retry_backoff_base_s: Base backoff (seconds) for Redis retries.
-        retry_backoff_max_s: Maximum backoff (seconds) for Redis retries.
-        max_connections: Most connections the client's pool opens. Kept
-            below the Redis plan's client limit, which every process using
-            the same database shares.
-        pool_timeout_s: Seconds a command waits for a pooled connection to
-            be released when all of them are busy, before failing.
-
-    """
-
-    connect_timeout_s: float
-    socket_timeout_s: float
-    health_check_interval_s: int
-    retry_max_retries: int
-    retry_backoff_base_s: float
-    retry_backoff_max_s: float
-    max_connections: int = Field(ge=1)
-    pool_timeout_s: float = Field(gt=0)
-
-
 class InfoPromptsConfig(FrozenModel):
     """Prompt template location configuration.
 
@@ -165,6 +134,69 @@ class InfoPromptsConfig(FrozenModel):
     parser_prompt_filename: str
 
 
+class DbPoolConfig(FrozenModel):
+    """Client-side connection pool tuning.
+
+    Attributes:
+        min_size: Minimum pool connections maintained.  Use ``0`` for
+            on-demand-only connections (recommended for Neon serverless so
+            the pool does not proactively open connections that will idle
+            and be dropped by the server).
+        max_size: Maximum pool connections allowed.
+        timeout_s: Timeout in seconds when acquiring a pooled connection.
+        max_idle_s: Seconds after which an idle connection is closed and
+            discarded.  Set below the hosting provider's compute-suspend
+            threshold (e.g. ``240`` for Neon's 300-second window) so stale
+            connections are removed before the server drops them.
+        reconnect_timeout_s: Seconds the pool keeps retrying a failed
+            background connect, with doubling delays, before giving up. The
+            next checkout then starts a fresh attempt immediately. Kept short
+            so that after an outage the pool is never sitting out a long
+            backoff delay once the database is reachable again.
+
+    """
+
+    min_size: int
+    max_size: int
+    timeout_s: float
+    max_idle_s: float
+    reconnect_timeout_s: float
+
+
+class DbRetryConfig(FrozenModel):
+    """Transient retry configuration for DB operations.
+
+    Attributes:
+        max_transient_retries: Retry count after the initial attempt.
+        transient_retry_backoff_s: Base backoff (seconds) per retry.
+
+    """
+
+    max_transient_retries: int
+    transient_retry_backoff_s: float
+
+
+class DbConfig(FrozenModel):
+    """Database pool and retry configuration for one agent's connections.
+
+    Note:
+        ``statement_timeout`` is set at the database role level
+        (``ALTER ROLE ... SET ...``) rather than in code, so it applies
+        consistently under connection pooling, where a per-connection ``SET``
+        would not reliably survive. ``search_path`` is not: it is left at the
+        PostgreSQL default of ``"$user", public``, and the paths that depend
+        on it set it on their own connections.
+
+    Attributes:
+        pool: Client-side pool settings.
+        retry: Transient retry policy.
+
+    """
+
+    pool: DbPoolConfig
+    retry: DbRetryConfig
+
+
 class InfoRagConfig(FrozenModel):
     """Top-level configuration for the information RAG agent.
 
@@ -172,7 +204,7 @@ class InfoRagConfig(FrozenModel):
         retrieval: Retrieval configuration section.
         embeddings: Embedding generation settings.
         llm: Chat completion configuration.
-        redis: Redis connection tuning.
+        db: Read-only pool and retry settings for `info_docs` searches.
         prompts: Prompt template metadata.
 
     """
@@ -180,7 +212,7 @@ class InfoRagConfig(FrozenModel):
     retrieval: InfoRetrievalConfig
     embeddings: InfoEmbeddingsConfig
     llm: InfoLlmConfig
-    redis: InfoRedisConfig
+    db: DbConfig
     prompts: InfoPromptsConfig
 
 
@@ -266,48 +298,6 @@ class BookingPromptsConfig(FrozenModel):
     system_prompt_filename: str
 
 
-class DbPoolConfig(FrozenModel):
-    """Client-side connection pool tuning.
-
-    Attributes:
-        min_size: Minimum pool connections maintained.  Use ``0`` for
-            on-demand-only connections (recommended for Neon serverless so
-            the pool does not proactively open connections that will idle
-            and be dropped by the server).
-        max_size: Maximum pool connections allowed.
-        timeout_s: Timeout in seconds when acquiring a pooled connection.
-        max_idle_s: Seconds after which an idle connection is closed and
-            discarded.  Set below the hosting provider's compute-suspend
-            threshold (e.g. ``240`` for Neon's 300-second window) so stale
-            connections are removed before the server drops them.
-        reconnect_timeout_s: Seconds the pool keeps retrying a failed
-            background connect, with doubling delays, before giving up. The
-            next checkout then starts a fresh attempt immediately. Kept short
-            so that after an outage the pool is never sitting out a long
-            backoff delay once the database is reachable again.
-
-    """
-
-    min_size: int
-    max_size: int
-    timeout_s: float
-    max_idle_s: float
-    reconnect_timeout_s: float
-
-
-class DbRetryConfig(FrozenModel):
-    """Transient retry configuration for DB operations.
-
-    Attributes:
-        max_transient_retries: Retry count after the initial attempt.
-        transient_retry_backoff_s: Base backoff (seconds) per retry.
-
-    """
-
-    max_transient_retries: int
-    transient_retry_backoff_s: float
-
-
 class BookingProposalsConfig(FrozenModel):
     """Configuration for the human-in-the-loop proposal store.
 
@@ -337,27 +327,6 @@ class BookingLimitsConfig(FrozenModel):
     room_night_window_hours: int = Field(ge=1)
 
 
-class BookingDbConfig(FrozenModel):
-    """Combined database configuration for the booking agent.
-
-    Note:
-        ``statement_timeout`` is set at the database role level
-        (``ALTER ROLE ... SET ...``) rather than in code, so it applies
-        consistently under connection pooling, where a per-connection ``SET``
-        would not reliably survive. ``search_path`` is not: it is left at the
-        PostgreSQL default of ``"$user", public``, and the paths that depend
-        on it set it on their own connections.
-
-    Attributes:
-        pool: Client-side pool settings.
-        retry: Transient retry policy.
-
-    """
-
-    pool: DbPoolConfig
-    retry: DbRetryConfig
-
-
 class BookingSqlConfig(FrozenModel):
     """Top-level configuration for the booking agent.
 
@@ -374,13 +343,13 @@ class BookingSqlConfig(FrozenModel):
     llm: BookingLlmConfig
     agent: BookingAgentConfig
     prompts: BookingPromptsConfig
-    db: BookingDbConfig
+    db: DbConfig
     proposals: BookingProposalsConfig
     limits: BookingLimitsConfig
 
 
 class LoadDataInfoConfig(FrozenModel):
-    """Data ingestion configuration for the information loaders (pgvector and Redis).
+    """Data ingestion configuration for the information loader.
 
     Attributes:
         data_path: Relative path to the information pickle dataset folder.
@@ -678,10 +647,6 @@ class AppConfig(BaseSettings):
         load_data: Data ingestion settings for local loaders.
         logging: Log level and third-party loggers to quiet.
         mcp_server: Settings for the MCP server only.
-        redis_url: Redis connection URL from environment. This and both
-            booking database URLs are required and must be non-blank, so a
-            missing or empty one fails configuration loading rather than a
-            later connection attempt.
         pgsql_root_parent_db_url: PostgreSQL connection URL from environment
             (``PGSQL_ROOT_PARENT_DB_URL``), authenticated with schema-owner
             privileges against the Parent branch specifically -- the only
@@ -696,9 +661,13 @@ class AppConfig(BaseSettings):
             (``PGSQL_RW_DB_URL``) for branch DB, authenticated as the
             read-write booking agent role (``bh_agent_rw``). Used by
             write_ops, list_bookings, and the customers/bookings endpoints.
+            Required and non-blank, like `pgsql_ro_db_url`, so a missing or
+            empty one fails configuration loading rather than a later
+            connection attempt.
         pgsql_ro_db_url: PostgreSQL connection URL from environment,
-            authenticated as the read-only booking agent role (``bh_agent_ro``).
-            Used exclusively by the `search_rooms` tool the model can reach.
+            authenticated as the read-only role (``bh_agent_ro``). Used by
+            the `search_rooms` tool the model can reach and by the
+            information agent's `info_docs` searches.
         axiom_api_key: Axiom API token with ingest permission, from
             ``AXIOM_API_KEY``. Logs are shipped to Axiom only when this and
             `axiom_dataset` are both non-empty.
@@ -721,7 +690,6 @@ class AppConfig(BaseSettings):
     load_data: LoadDataConfig
     logging: LoggingConfig
     mcp_server: McpServerConfig
-    redis_url: NonBlankStr = Field(validation_alias="REDIS_URL")
     pgsql_root_parent_db_url: str | None = Field(
         default=None, validation_alias="PGSQL_ROOT_PARENT_DB_URL",
     )

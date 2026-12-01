@@ -6,7 +6,7 @@ that the language model can propose a reservation but never commit one.**
 [**Live demo**](#live-demo) · [**Documentation**](#documentation) · [**Results**](#results)
 
 Built with [LangGraph](https://github.com/langchain-ai/langgraph),
-[FastAPI](https://fastapi.tiangolo.com), [Streamlit](https://streamlit.io), PostgreSQL, and Redis.
+[FastAPI](https://fastapi.tiangolo.com), [Streamlit](https://streamlit.io), and PostgreSQL (with pgvector).
 
 ---
 
@@ -16,7 +16,7 @@ A guest chats in natural language. A router LLM classifies each message and disp
 it to one or both of two specialised sub-agents:
 
 - **Information agent** answers questions about services, amenities, and policies using
-  RAG over a Redis vector store.
+  RAG over a pgvector table in the same PostgreSQL database.
 - **Booking agent** searches room availability with a typed, **read-only** search tool,
   and proposes bookings, cancellations, and modifications for the guest to confirm.
 
@@ -148,7 +148,7 @@ Full documentation is at
 
 ## Quick start
 
-Requires Python 3.13, Redis, and a PostgreSQL database with the `bh_agent_rw` and
+Requires Python 3.13 and a PostgreSQL database with the `bh_agent_rw` and
 `bh_agent_ro` roles created and the `vector` extension available (Neon has it).
 
 Before running anything below, set the environment variables described in
@@ -159,8 +159,7 @@ and each fails without it.
 ```bash
 uv sync --group ui
 
-# Load the vector store and the relational data
-python -m blue_horizon.load_data.information_redis
+# Load the relational data, then the vector table (run in this order)
 python -m blue_horizon.load_data.booking_pgsql
 python -m blue_horizon.load_data.information_pgsql
 

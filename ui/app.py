@@ -1136,7 +1136,7 @@ def _render_sidebar() -> None:
         st.divider()
 
         # This reports readiness (`/v1/health`: startup finished), not
-        # whether the model provider, Redis, or Postgres are reachable right
+        # whether the model provider or Postgres are reachable right
         # now; a failure during a turn shows up in the chat's own failure
         # block instead. Hence "Running", which it can honestly claim.
         if online:

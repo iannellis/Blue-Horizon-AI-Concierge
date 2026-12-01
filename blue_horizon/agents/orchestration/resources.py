@@ -105,7 +105,8 @@ class OrchestrationResources:
                 so that reconciliation queries see the changes.
             pgsql_ro_db_url: Optional read-only database URL override for the
                 booking agent (`bh_agent_ro`), used exclusively by
-                `search_rooms`.  When provided, takes precedence over the
+                `search_rooms` and the information agent's searches.  When
+                provided, takes precedence over the
                 ``PGSQL_RO_DB_URL`` application configuration value.  Must be
                 overridden together with `pgsql_rw_db_url`: the two must point
                 at the same database, just different roles.
@@ -130,7 +131,7 @@ class OrchestrationResources:
 
         self._info_config = app_config.info
         self.info_resources = InfoRagResources(
-            redis_url=app_config.redis_url,
+            pgsql_ro_db_url=pgsql_ro_db_url or app_config.pgsql_ro_db_url,
             config=self._info_config,
         )
         self._info_agent = None

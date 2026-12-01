@@ -2,7 +2,7 @@
 
 Drives the real compiled graph from `build_orchestration_agent` against a fake
 `OrchestrationResources`: a stubbed router and sub-agent, a real `MemorySaver`,
-and short timeouts. No model provider, Redis, or Postgres is involved.
+and short timeouts. No model provider or Postgres is involved.
 """
 
 # ruff: noqa: S101

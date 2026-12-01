@@ -119,7 +119,7 @@ def build_info_agent(  # noqa: C901, PLR0915
     in a fixed DAG.
 
     Args:
-        resources: Shared async resources (Redis client, indexes, retrievers).
+        resources: Shared async resources (read-only pool, embedding client).
         config: Parsed TOML configuration.
 
     Returns:

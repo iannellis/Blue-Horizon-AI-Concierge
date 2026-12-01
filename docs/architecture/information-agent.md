@@ -3,9 +3,9 @@
 ![Information agent diagram](../images/information_agent.png)
 
 The information agent answers questions about hotel services, amenities, and policies
-using RAG over three Redis vector indices. It is a **fixed workflow, not a tool-calling
-agent**: the graph below runs the same six nodes in the same order on every info-routed
-turn, with no loop and no LLM decision about which retriever to call.
+using RAG over one pgvector table, `info_docs`. It is a **fixed workflow, not a
+tool-calling agent**: the graph below runs the same six nodes in the same order on every
+info-routed turn, with no loop and no LLM decision about which retriever to call.
 
 ## Pipeline
 
@@ -20,15 +20,17 @@ START -> parse -> +-- query_faq -------+
 1. A **parse** node extracts one or more sub-queries from the user message, along with
    any constraints: price bounds, duration bounds, booking requirements, and notice
    time.
-2. Three **retrieval** nodes run in parallel against separate Redis vector indices
-   (FAQ, amenities, services).
+2. Three **retrieval** nodes run in parallel, one per source (FAQ, amenities,
+   services), each a cosine search over the rows of `info_docs` with that `source`.
 3. A **merge** node merges and deduplicates the retrieved context.
 4. A **respond** node generates the final answer from the merged context.
 
-Embeddings are produced with OpenAI (`text-embedding-3-small`) and stored in Redis via
-LlamaIndex. Retrieval is capped by `[info.retrieval].top_k` per source and
-`max_context_items` overall, so a question that parses into many sub-queries cannot grow
-the context without bound. At most `[info.retrieval].max_queries` sub-queries are
+Embeddings are produced with OpenAI (`text-embedding-3-small`) and stored in the
+`embedding` column of `info_docs`, a pgvector column in the same Neon database as the
+bookings. A query is embedded through `langchain_openai`'s `OpenAIEmbeddings`, with
+newlines replaced by spaces to match how the rows were embedded. Retrieval is capped by
+`[info.retrieval].top_k` per source and `max_context_items` overall, so a question that
+parses into many sub-queries cannot grow the context without bound. At most `[info.retrieval].max_queries` sub-queries are
 searched. Any past it are named on a `Not searched:` line at the end of the context, so
 the reply tells the guest to ask about them separately instead of reading the missing
 results as the hotel not offering them.
@@ -37,21 +39,45 @@ When a message asks for listings on several topics, the respond prompt gives eac
 with a relevant result one card before any topic gets a second, and names the topics
 that did not fit in `top_k` cards.
 
+Each search is one SQL statement of the form `WHERE source = ... AND <filters> ORDER BY
+embedding <=> query LIMIT top_k`. The score is `1 - cosine distance`. The parsed
+constraints become the filter clause: `build_filters` turns price bounds, duration
+bounds, the booking requirement, and the notice time into plain SQL over `STORED`
+generated columns of `info_docs` (`price`, `duration`, `min_notice_hours`,
+`booking_required`), so filtering happens in the database rather than on fetched
+results. There is no approximate-nearest-neighbour index: the table holds about 80
+rows, an exact scan is effectively instant, and an index would only add recall error.
+
 An overview question such as "what services do you offer?" names no topic, so top-k
 retrieval can only return a few arbitrary items. To answer it in full, `startup_check`
-reads every amenity `category` and service `service_type` from the Redis indexes
-(`FT.AGGREGATE ... GROUPBY`) and renders them into the respond prompt as
-`$catalog_categories`. For an overview question the prompt lists those names instead of
-cards. They are read once per process, so a catalog reload takes effect on the next
+reads every amenity `category` and service `service_type` from `info_docs` (the two
+`SELECT DISTINCT` lists, combined with `UNION`) and renders them into the respond prompt
+as `$catalog_categories`. For an overview question the prompt lists those names instead
+of cards. They are read once per process, so a catalog reload takes effect on the next
 restart. The prompt also names the on-site facilities from the FAQ (fitness center,
 pools, restaurants), which are not catalog items. That line is fixed text, so it must be
 edited by hand if those FAQ answers change.
 
-Every retrieval goes through one Redis client per process, on a blocking connection
-pool capped at `[info.redis].max_connections`. When every connection is busy, a
-retrieval waits for one to be released rather than opening another, so parallel
-retrievals across concurrent turns stay under the Redis plan's client limit. See
+## Database access
+
+Retrieval connects through `PGSQL_RO_DB_URL` as `bh_agent_ro`, the same read-only role
+the booking agent's `search_rooms` uses. That role holds `SELECT` on `rooms`,
+`room_availability`, and `info_docs` and nothing else, and `info_docs` carries no guest
+data. The agent has its own `psycopg` `AsyncConnectionPool` (sized by
+`[info.db.pool]`, with `check_connection` and `max_idle_s` so a connection Neon has
+suspended is not handed out), and each search runs under `SET TRANSACTION READ ONLY`.
+Transient connection errors are retried with `tenacity` per `[info.db.retry]`. Eval
+overrides of the read-only URL apply to retrieval as well. See
 [Configuration](../guides/configuration.md).
+
+At startup the agent checks the credentials on the read-only URL, opens the pool, and
+validates that `info_docs` exists, that its `embedding` column has `[info.retrieval]
+vector_dims` dimensions, and that every source has rows. It refuses to become ready
+otherwise.
+
+Loading is separate: `python -m blue_horizon.load_data.information_pgsql` builds and
+embeds the rows, and it runs on the Parent branch after the booking loader, so a Neon
+branch reset restores the information data together with the bookings.
 
 ## Why a workflow instead of an agent
 

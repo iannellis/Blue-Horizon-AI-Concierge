@@ -3,7 +3,7 @@
 The system is composed of an **orchestration layer** that routes between two agents:
 
 - **[Information agent](information-agent.md)** answers questions about hotel services,
-  amenities, and policies using RAG over a Redis vector store.
+  amenities, and policies using RAG over a pgvector table in PostgreSQL.
 - **[Booking agent](booking-agent.md)** searches availability with a typed, read-only
   search that runs fixed parameterized queries against a PostgreSQL database (the model
   supplies filter values, never SQL), and proposes bookings, cancellations,
@@ -23,7 +23,7 @@ same read-only role, without the router, the information agent, or any write pat
 | Agent backend | LangGraph + FastAPI | Routing, RAG, typed room search, proposal lifecycle |
 | Chat UI | Streamlit | Guest session, stage indicator, confirmation dialog |
 | MCP server | FastMCP on Prefect Horizon | Read-only `search_rooms` for MCP clients |
-| Vector store | Redis (via LlamaIndex) | FAQ, amenities, and services indices |
+| Vector store | pgvector (`info_docs` table in the same Neon database) | FAQ, amenities, and services rows |
 | Relational store | PostgreSQL on [Neon](https://neon.tech) | Rooms, availability, customers, bookings |
 | Embeddings and chat | OpenAI | `text-embedding-3-small`, `gpt-5.6-luna` |
 | Judge and RAG scoring | Google Gemini | Evaluation only, never in the serving path |
@@ -49,7 +49,6 @@ blue_horizon/          # Main application package
   api/
     app.py             # FastAPI application
   load_data/
-    information_redis.py  # Loads FAQ/services/amenities into Redis
     information_pgsql.py  # Builds the shared info records and loads them, embedded,
                           # into the pgvector info_docs table
     booking_pgsql.py      # Loads room/availability/customer/booking data and rebuilds

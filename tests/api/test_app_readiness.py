@@ -3,7 +3,7 @@
 Unlike `tests/api/test_app.py` (`db_integration`-marked, drives the real
 stack), the gates covered here are pure: `chat()`, `list_customers()`, and
 `list_bookings()` each check readiness before doing any I/O, so a mocked
-`orchestrator` is sufficient and no real Postgres/Redis/OpenAI is needed.
+`orchestrator` is sufficient and no real Postgres/OpenAI is needed.
 The same mocked orchestrator also covers how `/v1/chat` reports a turn the
 orchestrator says failed.
 """

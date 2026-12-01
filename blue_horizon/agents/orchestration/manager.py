@@ -691,7 +691,7 @@ def _log_turn_finished(
             semaphore.
         admitted: `time.perf_counter` reading when the semaphore let it run.
         usage: The callback that counted every model call's tokens this
-            turn. Embedding calls made through LlamaIndex are not counted.
+            turn. Embedding calls are not counted.
 
     """
     finished = time.perf_counter()

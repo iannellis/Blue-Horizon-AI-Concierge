@@ -575,7 +575,7 @@ class TestInitLoopLogging:
         manager = _make_uninitialized_manager(
             startup_check_side_effect=[
                 OperationalError("db unreachable"),
-                OperationalError("redis unreachable"),
+                OperationalError("embeddings unreachable"),
                 None,
             ],
         )

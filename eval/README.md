@@ -21,7 +21,7 @@ Running elsewhere means replacing `booking_db_manager.reset_branch` with an equi
 baseline restore.
 
 Also required: LangSmith (datasets and tracing), an OpenAI key for the agents and
-embeddings, a Gemini key for the judge and Ragas metrics, and Redis. Full table in the
+embeddings, and a Gemini key for the judge and Ragas metrics. Full table in the
 [harness prerequisites](https://iannellis.github.io/Blue-Horizon-AI-Concierge/evaluation/harness/#prerequisites).
 
 ## Documentation

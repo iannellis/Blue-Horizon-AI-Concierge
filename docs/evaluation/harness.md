@@ -89,7 +89,6 @@ eval/
 | `PGSQL_RW_EVAL_DB_URL` | Yes | Read-write (`bh_agent_rw`) connection string for the eval DB |
 | `PGSQL_RO_EVAL_DB_URL` | Yes | Read-only (`bh_agent_ro`) connection string for the eval DB, used exclusively by `search_rooms` |
 | `NEON_API_KEY` | Yes | Neon management API key (branch reset) |
-| `REDIS_URL` | Yes | Redis connection URL (agent cache) |
 
 CI installs the pinned list with pip. Locally, use uv instead:
 
@@ -227,8 +226,8 @@ run_experiment.py
 
 A single `OrchestrationManager` is started once at the beginning of the run and shared
 across all concurrent `run_example` calls via an async lock. This matches how the agent
-runs in production and avoids re-initializing the LangGraph graph, database pool, and
-Redis cache for every example.
+runs in production and avoids re-initializing the LangGraph graph, database pools, and
+embeddings client for every example.
 
 Each case gets a fresh UUID `thread_id`, which isolates its LangGraph conversation state
 from all other concurrent cases.

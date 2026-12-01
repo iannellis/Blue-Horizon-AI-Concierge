@@ -16,7 +16,7 @@ other tools support imports.
 ## What this project is
 
 An AI hotel concierge. A router LLM classifies each guest message and dispatches it to
-one or both of two sub-agents: an **information agent** (RAG over three Redis vector indices)
+one or both of two sub-agents: an **information agent** (RAG over one pgvector table, `info_docs`)
 and a **booking agent** (a typed, read-only room search against PostgreSQL on Neon,
 plus proposals the guest confirms). Anything outside those two jobs is refused.
 
@@ -119,7 +119,7 @@ is dismantling a guarantee.
 | `mcp_server/mcp_booking.py` | FastMCP server exposing only `search_rooms` over `PGSQL_RO_DB_URL`, deployed on Prefect Horizon |
 | `blue_horizon/api/app.py` | FastAPI app, SSE streaming, the confirm and dismiss endpoints |
 | `blue_horizon/logging_setup.py` | `configure_logging()` and `log_context()`, which puts `thread_id` and `customer_id` on every log line in a turn; ships records to Axiom when `AXIOM_API_KEY` and `AXIOM_DATASET` are set |
-| `blue_horizon/load_data/` | Redis and PostgreSQL loaders (including `information_pgsql.py`, which builds the pgvector `info_docs` table), plus `schema.sql`, `maintenance_booking_guard.sql`, and `regrant_booking_agent_role.sql` |
+| `blue_horizon/load_data/` | PostgreSQL loaders (`booking_pgsql.py`, and `information_pgsql.py`, which builds the pgvector `info_docs` table and runs after it), plus `schema.sql`, `maintenance_booking_guard.sql`, and `regrant_booking_agent_role.sql` |
 | `eval/` | LangSmith harness, evaluators, full and smoke datasets, concurrency stress test |
 | `eval/neon.py` | Neon branch reset utility, used by `eval/booking_db_manager.py` and CI; not imported anywhere under `blue_horizon/` |
 | `eval/models.py` | Typed eval wire format (`TurnOutput`, `ToolSummaryEntry`, `ExampleTurn`), parsed once per evaluator |

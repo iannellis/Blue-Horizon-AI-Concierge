@@ -16,7 +16,7 @@ without the setup below.
 - A real Postgres reachable via `PGSQL_RW_DB_URL` and `PGSQL_RO_DB_URL`, with the
   `bh_agent_rw` and `bh_agent_ro` roles granted (see
   [`regrant_booking_agent_role.sql`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/blue_horizon/load_data/regrant_booking_agent_role.sql)).
-- `tests/api/test_app.py` additionally needs `REDIS_URL` and `OPENAI_API_KEY` to start
+- `tests/api/test_app.py` additionally needs `OPENAI_API_KEY` to start
   the real application.
 - One test in `test_db_invariants.py` wants `PGSQL_ROOT_DB_URL`, with schema-owner
   privilege against whichever branch the rest of the run targets, so it can temporarily

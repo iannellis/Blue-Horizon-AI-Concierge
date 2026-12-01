@@ -172,7 +172,8 @@ them and asks the guest to ask about them separately. It matches `top_k`, since 
 with more listing topics than that cannot give each one a card anyway.
 
 **`[info.retrieval].vector_dims`** (default 1536) must match the dimensionality of the
-vector field in the Redis index schema, which is fixed by the embedding model. Startup
+vector field in the Redis index schema and of the `info_docs.embedding` column, both
+fixed by the embedding model. Startup
 reads each index's schema from Redis and refuses to become ready on a mismatch.
 
 **`[info.retrieval].retriever_cache_max`** (default 64) bounds the per-process cache of
@@ -195,7 +196,8 @@ prompt lives in the one folder named by that section's `folder`, relative to the
 `blue_horizon` package root.
 
 **`[load_data.*].data_path`** is relative to the repository root, the directory that
-contains the `blue_horizon` package.
+contains the `blue_horizon` package. The `[load_data.information]` section is read by
+both information loaders, the Redis one and the pgvector one.
 
 **`[load_data.booking_pgsql].seeded_customer_count`** (default 100) sets how many source
 customers get the dense low `customer_id` block that the UI's guest assignment and the

@@ -15,7 +15,7 @@ Two roles enforce read-only access at the database level, not just in applicatio
 
 | Role | Grants | Used by |
 |---|---|---|
-| `bh_agent_ro` | `SELECT` only, on `rooms` and `room_availability` | The model's `search_rooms` tool, exclusively |
+| `bh_agent_ro` | `SELECT` only, on `rooms`, `room_availability`, and `info_docs` (hotel information, no guest data) | The model's `search_rooms` tool, exclusively |
 | `bh_agent_rw` | Read-write | Server-side write functions, `/v1/customers`, `/v1/bookings` |
 
 `customers`, `bookings`, and `booking_rooms` are off the read-only role's grants

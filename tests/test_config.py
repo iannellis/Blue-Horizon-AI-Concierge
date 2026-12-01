@@ -166,7 +166,7 @@ SAMPLE_APP_CONFIG: dict[str, object] = {
         },
     },
     "load_data": {
-        "information_redis": {"data_path": str(EXPECTED_DATA_PATH)},
+        "information": {"data_path": str(EXPECTED_DATA_PATH)},
         "booking_pgsql": {
             "data_path": str(EXPECTED_DATA_PATH),
             "seeded_customer_count": EXPECTED_SEEDED_CUSTOMER_COUNT,
@@ -203,7 +203,7 @@ def test_parse_app_config_from_dict() -> None:
     assert (
         cfg.booking.limits.max_room_nights_per_guest == EXPECTED_MAX_ROOM_NIGHTS
     )
-    assert cfg.load_data.information_redis.data_path == EXPECTED_DATA_PATH
+    assert cfg.load_data.information.data_path == EXPECTED_DATA_PATH
     assert (
         cfg.load_data.booking_pgsql.seeded_customer_count
         == EXPECTED_SEEDED_CUSTOMER_COUNT

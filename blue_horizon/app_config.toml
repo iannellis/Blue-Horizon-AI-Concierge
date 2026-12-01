@@ -88,7 +88,7 @@ top_k = 4
 max_context_items = 20
 # Most topics searched from one message; the rest are named to the guest
 max_queries = 4
-# Embedding dimensionality; must match the Redis index schema
+# Embedding dimensionality; must match info_docs.embedding and the Redis index schema
 vector_dims = 1536
 # Maximum cached amenity/service retrievers per process
 retriever_cache_max = 64
@@ -197,8 +197,8 @@ max_room_nights_per_guest = 60
 # Rolling window, in hours, whose bookings count toward the limit
 room_night_window_hours = 24
 
-[load_data.information_redis]
-# Folder with the Redis ingestion pickles, relative to the repo root
+[load_data.information]
+# Folder with the FAQ, amenities, and services pickles, relative to the repo root
 data_path = "data/pandas"
 
 [load_data.booking_pgsql]

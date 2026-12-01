@@ -15,6 +15,7 @@ class Source(StrEnum):
     Values correspond to:
         - Redis index names
         - Redis key prefixes
+        - Values of the ``info_docs`` table's ``source`` column
         - The ``source`` field in retrieval results
 
     """

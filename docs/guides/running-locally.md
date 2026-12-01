@@ -141,6 +141,18 @@ kept, in either direction, so the loader reconciles it against the loaded
 trigger on `booking_rooms`, refusing any insert or update that would cover a night
 `room_availability` marks `Maintenance`.
 
+Then load the pgvector information table:
+
+```bash
+python -m blue_horizon.load_data.information_pgsql
+```
+
+Run it after the booking loader. Its final step reapplies the agent role grants, on the
+booking tables as well as on `info_docs`, so on a branch without the booking tables it
+fails and rolls back. The booking loader's own regrant also covers `info_docs` when the
+table exists, so later booking reloads keep it readable. It needs the `vector` extension,
+which Neon provides.
+
 ## 4. Reapply the grants by hand (not normally needed)
 
 Step 3 already reapplies the grants as its last step, in the same transaction, so this

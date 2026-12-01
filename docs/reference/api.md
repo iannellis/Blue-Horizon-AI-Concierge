@@ -16,4 +16,6 @@
 
 ::: blue_horizon.load_data.information_redis
 
+::: blue_horizon.load_data.information_pgsql
+
 ::: blue_horizon.load_data.booking_pgsql

@@ -1,13 +1,15 @@
--- Reapply least-privilege grants for the booking agent roles after
+-- Reapply least-privilege grants for the agent roles after
 -- `blue_horizon/load_data/booking_pgsql.py` recreates the `rooms`,
 -- `room_availability`, `customers`, `bookings`, `booking_rooms`, and
--- enum-type objects.
+-- enum-type objects, or `blue_horizon/load_data/information_pgsql.py`
+-- recreates `info_docs`.
 --
 -- Two roles, not one. This is the enforcement boundary: `bh_agent_ro` is the
--- only role the model's free-text `run_sql` tool ever connects as, and its
--- grants are exactly the guardrail's table allowlist (`rooms`,
--- `room_availability`, SELECT only). `bh_agent_rw` is used only by
--- server-side write_ops functions the model never touches directly.
+-- only role the model-driven reads connect as (the booking agent's
+-- `search_rooms` tool and the information agent's retrieval), and it can read
+-- only tables that hold no guest data (`rooms`, `room_availability`,
+-- `info_docs`, SELECT only). `bh_agent_rw` is used only by server-side
+-- write_ops functions the model never touches directly.
 --
 -- What it does:
 -- 1. Ensures both target roles can use the `public` schema.
@@ -17,6 +19,9 @@
 --      bh_agent_ro:
 --        - SELECT on `public.rooms`
 --        - SELECT on `public.room_availability`
+--        - SELECT on `public.info_docs`, when that table exists. Each loader
+--          runs this whole script, so it must not fail on a branch where the
+--          information loader has not run yet.
 --      bh_agent_rw:
 --        - SELECT on `public.rooms`, `public.customers`
 --        - SELECT, UPDATE on `public.room_availability`
@@ -29,16 +34,18 @@
 -- 5. Sets a role-level `statement_timeout` of 10s on both roles. A role
 --    default rather than a per-connection SET, so it survives PgBouncer
 --    transaction pooling. It bounds every statement either role issues,
---    including the model-authored SQL `run_sql` executes as `bh_agent_ro`.
+--    including every search the model drives as `bh_agent_ro`.
 --    Like the grants, it lives in the branch's catalog, so a branch reset
 --    carries it from Parent down to every child branch. It takes effect on
 --    newly established connections only.
 --
 -- Usage:
--- - `blue_horizon/load_data/booking_pgsql.py`'s `reload_sql_tables()` now runs
---   this automatically, as its last step, against the same connection it
+-- - `blue_horizon/load_data/booking_pgsql.py`'s `reload_sql_tables()` and
+--   `blue_horizon/load_data/information_pgsql.py`'s `main()` both run this
+--   automatically, as their last step, against the same connection they
 --   used to reload the data -- so a normal data reload can no longer leave
---   the booking-agent roles without grants. Run it by hand only for an
+--   the agent roles without grants. The information loader needs the
+--   booking tables to exist already, since this script grants on them too. Run it by hand only for an
 --   out-of-band fix (e.g. a branch that somehow lost its grants without a
 --   reload) or while debugging.
 -- - Run this on the branch whose permissions you want to fix, typically
@@ -81,7 +88,7 @@ BEGIN
         rw_role
     );
 
-    -- --- bh_agent_ro: read-only, rooms/room_availability only ------------
+    -- --- bh_agent_ro: read-only, rooms/room_availability/info_docs -------
     EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE public.rooms FROM %I', ro_role);
     EXECUTE format(
         'REVOKE ALL PRIVILEGES ON TABLE public.room_availability FROM %I', ro_role
@@ -97,6 +104,9 @@ BEGIN
     EXECUTE format(
         'GRANT SELECT ON TABLE public.room_availability TO %I', ro_role
     );
+    IF to_regclass('public.info_docs') IS NOT NULL THEN
+        EXECUTE format('GRANT SELECT ON TABLE public.info_docs TO %I', ro_role);
+    END IF;
 
     -- --- bh_agent_rw: search + booking writes -----------------------------
     EXECUTE format(

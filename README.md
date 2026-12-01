@@ -34,12 +34,12 @@ fields, never from the assistant's prose, and only a guest clicking **Confirm** 
 the server-side commit. The application, not the model, authors the confirmation number.
 
 **Safety is structural, not instructed.** That guarantee is enforced in four independent
-places: two PostgreSQL roles (`bh_agent_ro` has `SELECT` on two tables and nothing
-else), a search tool that runs fixed queries and never accepts SQL from the model, the
-propose/confirm split itself, and a startup check that refuses to boot if a trial write
-through the read-only connection succeeds. Double booking is prevented by a GiST
-exclusion constraint that makes overlapping reservations impossible to insert, not by a
-check that runs afterward.
+places: two PostgreSQL roles (`bh_agent_ro` has `SELECT` on two booking tables plus the
+guest-data-free `info_docs` table, and nothing else), a search tool that runs fixed
+queries and never accepts SQL from the model, the propose/confirm split itself, and a
+startup check that refuses to boot if a trial write through the read-only connection
+succeeds. Double booking is prevented by a GiST exclusion constraint that makes
+overlapping reservations impossible to insert, not by a check that runs afterward.
 
 **A workflow where an agent would be worse.** The information agent was originally built
 with LangChain's `create_agent`. Its RAG tools apply user constraints as filters, so a
@@ -149,7 +149,7 @@ Full documentation is at
 ## Quick start
 
 Requires Python 3.13, Redis, and a PostgreSQL database with the `bh_agent_rw` and
-`bh_agent_ro` roles created.
+`bh_agent_ro` roles created and the `vector` extension available (Neon has it).
 
 Before running anything below, set the environment variables described in
 [Configuration](https://iannellis.github.io/Blue-Horizon-AI-Concierge/guides/configuration/)
@@ -162,6 +162,7 @@ uv sync --group ui
 # Load the vector store and the relational data
 python -m blue_horizon.load_data.information_redis
 python -m blue_horizon.load_data.booking_pgsql
+python -m blue_horizon.load_data.information_pgsql
 
 # Run both processes
 fastapi run blue_horizon/api/app.py --port 8000

@@ -72,7 +72,8 @@ class InfoRetrievalConfig(FrozenModel):
             against runaway context growth when many sub-queries are parsed.
         max_queries: Most sub-queries searched for one message. Any beyond it
             are not searched, and the reply names them to the guest.
-        vector_dims: Dimensionality expected by the Redis vector index schema.
+        vector_dims: Dimensionality of the `info_docs` embedding column and the
+            Redis vector index schema.
         retriever_cache_max: Maximum cached retrievers kept per process.
 
     """
@@ -379,7 +380,7 @@ class BookingSqlConfig(FrozenModel):
 
 
 class LoadDataInfoConfig(FrozenModel):
-    """Data ingestion configuration for Redis loaders.
+    """Data ingestion configuration for the information loaders (pgvector and Redis).
 
     Attributes:
         data_path: Relative path to the information pickle dataset folder.
@@ -417,12 +418,12 @@ class LoadDataConfig(FrozenModel):
     """Grouped data ingestion configuration.
 
     Attributes:
-        information_redis: Redis data loader configuration.
+        information: Information (FAQ, amenities, services) loader configuration.
         booking_pgsql: PostgreSQL data loader configuration.
 
     """
 
-    information_redis: LoadDataInfoConfig
+    information: LoadDataInfoConfig
     booking_pgsql: LoadDataBookingConfig
 
 

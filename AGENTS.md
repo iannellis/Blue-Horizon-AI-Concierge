@@ -31,8 +31,9 @@ works. Each says why, so you can tell when a change is genuinely adjacent versus
 is dismantling a guarantee.
 
 1. **The model never writes to the database.** Its `search_rooms` tool connects as
-   `bh_agent_ro`, which holds `SELECT` on `rooms` and `room_availability` and nothing
-   else. `customers`, `bookings`, and `booking_rooms` are off that role entirely, so
+   `bh_agent_ro`, which holds `SELECT` on `rooms`, `room_availability`, and `info_docs` and
+   nothing else. `info_docs` is hotel information with no guest data, so it adds no
+   exposure. `customers`, `bookings`, and `booking_rooms` are off that role entirely, so
    guest data cannot reach a third-party inference provider through a search.
 2. **`blue_horizon/agents/booking/write_ops.py` is the only module that writes bookings,
    and `POST /v1/booking/confirm` is its only caller.** Do not add a second write path.
@@ -118,7 +119,7 @@ is dismantling a guarantee.
 | `mcp_server/mcp_booking.py` | FastMCP server exposing only `search_rooms` over `PGSQL_RO_DB_URL`, deployed on Prefect Horizon |
 | `blue_horizon/api/app.py` | FastAPI app, SSE streaming, the confirm and dismiss endpoints |
 | `blue_horizon/logging_setup.py` | `configure_logging()` and `log_context()`, which puts `thread_id` and `customer_id` on every log line in a turn; ships records to Axiom when `AXIOM_API_KEY` and `AXIOM_DATASET` are set |
-| `blue_horizon/load_data/` | Redis and PostgreSQL loaders, plus `schema.sql`, `maintenance_booking_guard.sql`, and `regrant_booking_agent_role.sql` |
+| `blue_horizon/load_data/` | Redis and PostgreSQL loaders (including `information_pgsql.py`, which builds the pgvector `info_docs` table), plus `schema.sql`, `maintenance_booking_guard.sql`, and `regrant_booking_agent_role.sql` |
 | `eval/` | LangSmith harness, evaluators, full and smoke datasets, concurrency stress test |
 | `eval/neon.py` | Neon branch reset utility, used by `eval/booking_db_manager.py` and CI; not imported anywhere under `blue_horizon/` |
 | `eval/models.py` | Typed eval wire format (`TurnOutput`, `ToolSummaryEntry`, `ExampleTurn`), parsed once per evaluator |

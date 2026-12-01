@@ -50,6 +50,8 @@ blue_horizon/          # Main application package
     app.py             # FastAPI application
   load_data/
     information_redis.py  # Loads FAQ/services/amenities into Redis
+    information_pgsql.py  # Builds the shared info records and loads them, embedded,
+                          # into the pgvector info_docs table
     booking_pgsql.py      # Loads room/availability/customer/booking data and rebuilds
                           # booking tables in PostgreSQL
   system_prompts/      # System prompt templates (.txt)

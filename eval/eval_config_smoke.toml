@@ -22,7 +22,7 @@ context_max_chars = 1200
 # Maximum number of context snippets passed to the judge LLM per turn.
 context_max_items = 20
 # Maximum characters from assistant messages passed to the judge LLM.
-assistant_max_chars = 2000
+assistant_max_chars = 4000
 # Maximum characters from user messages passed to the judge LLM.
 user_max_chars = 1200
 # Max stored failures included in evaluator outputs for info expected filters.
@@ -74,7 +74,7 @@ context_chars = 1200
 # Maximum characters for the user query.
 query_chars = 1200
 # Maximum characters for the assistant response.
-response_chars = 2000
+response_chars = 4000
 # Maximum characters for reference answers.
 reference_chars = 2000
 # Gemini model used for Ragas LLM scoring.

@@ -50,7 +50,8 @@ Duration rules, per item:
 - An item the user calls a 'snack' or a 'bite', with a duration ('10-min bite',
   '15-minute snack'): the duration is how long the user has for it, so it is a cap:
   max = that value, min = null. Only those two words trigger this; a meal or dining
-  option is not a snack.
+  option is not a snack. It applies only to a duration attached to the snack or bite
+  itself; a shared duration or range covering it applies unchanged.
 - An exact duration on any other item ('60-min massage', '30-minute breakfast',
   '15-minute dining option', '2h movie'): min = max = that value.
 - A floor ('at least X minutes', 'minimum X minutes'): min = X, max = null.

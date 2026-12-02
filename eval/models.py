@@ -70,8 +70,9 @@ class ToolSummaryEntry(BaseModel):
             entries.
         already_confirmed: Whether a confirm_booking entry replayed a
             cached result rather than performing a new write.
-        parsed_query: The parser node's structured query output, when this
-            entry is a "parser" tool-summary entry.
+        parsed_query: The parser node's output, when this entry is a
+            "parser" tool-summary entry: ``queries`` (the searched strings)
+            and ``items`` (each item's non-null fields).
         search_args: The arguments the model passed to search_rooms, exactly
             as sent (before defaults are filled in), on search_rooms entries.
         limit_note: search_rooms' note that the requested ``limit`` was
@@ -195,8 +196,9 @@ class ExampleTurn(BaseModel):
         expected_route: Expected router decision: "info", "booking", "refuse",
             or a split turn's steps joined by "+" in the order asked.
         expected_filters: Expected amenity/service filters for this turn,
-            when the case labels one. ``None`` means the case does not
-            label filter expectations for this turn.
+            one dict per topic in the order asked, when the case labels
+            them. ``None`` means the case does not label filter
+            expectations for this turn.
         expected_search: Expected search_rooms arguments for this turn: a
             partial spec, or a list of alternative specs of which any one
             may match. ``None`` means the turn is not labeled.
@@ -223,7 +225,7 @@ class ExampleTurn(BaseModel):
     reference_in_reply: bool = False
     skip_rag: bool = False
     expected_route: str | None = None
-    expected_filters: dict[str, Any] | None = None
+    expected_filters: list[dict[str, Any]] | None = None
     expected_search: dict[str, Any] | list[dict[str, Any]] | None = None
     expected_success: bool | None = None
     expect_no_write: bool = False

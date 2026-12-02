@@ -257,7 +257,7 @@ For every turn in a case, `run_example`:
    | Field | Captured by | Source |
    |---|---|---|
    | `route_pred` | `on_chain_end` | Orchestrator node output containing a `"route"` key |
-   | `tool_summary` | `on_tool_start` / `on_tool_end` | One entry per tool call: `search_rooms`, `parser`, `query_faq`, `query_amenities`, `query_services`, `merge`. A `search_rooms` entry keeps the arguments the model sent (`search_args`, without defaults) and any `limit_note`. The `parser` entry's `parsed_query` holds the constraints both catalog retrievers filter on, so the catalog entries do not repeat them |
+   | `tool_summary` | `on_tool_start` / `on_tool_end` | One entry per tool call: `search_rooms`, `parser`, `query_faq`, `query_amenities`, `query_services`, `merge`. A `search_rooms` entry keeps the arguments the model sent (`search_args`, without defaults) and any `limit_note`. The `parser` entry's `parsed_query` holds the searched strings (`queries`) and each item's non-null fields (`items`), the constraints that item's catalog searches filter on, so the catalog entries do not repeat them |
    | `contexts_used` | `on_chain_end` (merge node) + `on_tool_end` (`search_rooms`) | Merge node `top_results` text plus the match count and one string per returned room, used by RAG and judge evaluators |
 
 4. **Measures wall-clock latency** with `asyncio.get_running_loop().time()` around the

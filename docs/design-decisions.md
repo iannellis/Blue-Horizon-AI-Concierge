@@ -1545,17 +1545,26 @@ cap; no per-item rule can satisfy both.
 
 **Status:** adopted.
 
-With one filter set for the whole request, a constraint on one topic had to be
-dropped or loosened for every other: a '$20 snack and a spa treatment' request lost
-the snack's price cap because the spa had none, and the guest got snacks over budget.
-Now that the parser reports constraints per topic, the catalog retrievers search each
-topic's vector with that topic's own filters, and the cap applies to the snack alone.
+With one filter set for the whole request, a constraint on one topic leaked into or
+was dropped from every other. 'A 90-minute facial, plus a fitness class of at least 45
+minutes' searched both topics with only 'at least 45 minutes', so a 45-minute facial
+could get through; a '$20 snack and a spa treatment' lost the snack's price cap because
+the spa had none. Now that the parser reports constraints per topic, the catalog
+retrievers search each topic's vector with that topic's own filters, and `merge_items`
+is gone.
 
-`merge_items` still folds the topics into one summary. Nothing retrieves with it any
-more; it is what the filter metric compares with its labels, so the labels and the
-metric stayed unchanged. That metric now scores the parser's output rather than the
-exact filters a search used. A label written per topic would close the gap, at the
-cost of relabelling every multi-topic turn.
+The filter metric had compared one merged filter set per turn, so all 43 labelled
+turns were rewritten as one constraint object per topic, in the local datasets and the
+hosted ones. Each new label merges back to the old one under the old rules, so no
+expectation changed meaning. The metric compares the set of distinct constraint sets,
+ignoring search strings and order: whether the parser makes 'a yoga or pilates class'
+one item or two is not what it measures, and matching topics by their search strings
+would make it score wording. The cost is that two topics with swapped constraints
+would still pass, which no labelled turn has shown.
+
+On the 43 turns over 10 runs the parser scored 420 of 430 against the new labels,
+the same as against the merged ones; the one failure is the 'I only have 30-minute'
+turn already described above.
 
 ### Tooling choices
 

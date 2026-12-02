@@ -161,11 +161,11 @@ class TestExampleTurn:
         assert turn.expected_filters is None
 
     def test_expected_filters_present(self) -> None:
-        """A turn with expected_filters keeps the raw dict for later canonicalizing."""
+        """A turn with expected_filters keeps the raw per-topic dicts."""
         turn = ExampleTurn.model_validate(
-            {"user": "hi", "expected_filters": {"max_price": 150}},
+            {"user": "hi", "expected_filters": [{"max_price": 150}, {}]},
         )
-        assert turn.expected_filters == {"max_price": 150}
+        assert turn.expected_filters == [{"max_price": 150}, {}]
 
     def test_expected_search_absent_is_none(self) -> None:
         """A turn without expected_search parses to None."""

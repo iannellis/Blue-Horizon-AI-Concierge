@@ -252,7 +252,7 @@ class EvalCaptureCallback(AsyncCallbackHandler):
             outputs: State-patch dict returned by one info DAG node.
 
         """
-        if "parsed" in outputs:
+        if "items" in outputs:
             self._capture_parse_node(outputs)
         elif "faq_results" in outputs:
             self._capture_faq_node(outputs)
@@ -262,24 +262,34 @@ class EvalCaptureCallback(AsyncCallbackHandler):
             self._capture_merge_node(outputs)
 
     def _capture_parse_node(self, outputs: dict[str, Any]) -> None:
-        """Append a parser tool-summary entry carrying the parsed query.
+        """Append a parser tool-summary entry carrying the parsed items.
+
+        ``parsed_query`` holds the searched strings under ``queries`` and each
+        item's non-null fields under ``items``: the constraints that item's
+        catalog searches filter on.
 
         Args:
-            outputs: Parse-node output containing ``"parsed"``.
+            outputs: Parse-node output containing ``"items"``.
 
         """
-        parsed_raw = outputs["parsed"]
-        if hasattr(parsed_raw, "model_dump"):
-            parsed_dict: dict[str, Any] = parsed_raw.model_dump()
-        elif isinstance(parsed_raw, dict):
-            parsed_dict = parsed_raw
-        else:
+        raw_items = outputs["items"]
+        if not isinstance(raw_items, list):
             return
+        items = [
+            item.model_dump() if hasattr(item, "model_dump") else dict(item)
+            for item in raw_items
+        ]
         self.tool_summary.append(
             {
                 "tool": "parser",
                 "status": "ok",
-                "parsed_query": {k: v for k, v in parsed_dict.items() if v is not None},
+                "parsed_query": {
+                    "queries": [item.get("query") for item in items],
+                    "items": [
+                        {k: v for k, v in item.items() if v is not None}
+                        for item in items
+                    ],
+                },
             },
         )
 
@@ -302,8 +312,8 @@ class EvalCaptureCallback(AsyncCallbackHandler):
     def _capture_catalog_node(self, outputs: dict[str, Any]) -> None:
         """Append a query_amenities or query_services tool-summary entry.
 
-        The filters both catalogs applied are the parser entry's
-        ``parsed_query``, so they are not repeated here.
+        The filters both catalogs applied are in the parser entry's
+        ``parsed_query["items"]``, so they are not repeated here.
 
         Args:
             outputs: Catalog-node output containing ``"amenities_results"`` or

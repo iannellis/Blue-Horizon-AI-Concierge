@@ -1,10 +1,15 @@
 """Info expected filters evaluator for Blue Horizon hotel agent.
 
-The information agent is a fixed DAG: its parser extracts amenity/service
-constraints per topic, the catalog retrievers filter each topic by its own, and
-`merge_items` folds them into one parsed query. This module compares that
-merged query's constraints, read from the parser's tool-summary entry, against
-the filters a dataset turn expects.
+The information agent is a fixed DAG: its parser splits a request into items,
+one per topic, and the catalog retrievers filter each item's search by that
+item's own constraints. This module compares those per-item constraints, read
+from the parser's tool-summary entry, against the per-topic filters a dataset
+turn expects.
+
+Items are compared as a set of distinct constraint sets, ignoring search
+strings and order. A topic the parser splits in two with the same constraints
+('a yoga or pilates class') still matches, so the check scores the
+constraints rather than how the parser worded or split the topics.
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ if TYPE_CHECKING:
     from eval.config import EvalConfig
     from eval.models import TurnOutput
 
-# ParsedQuery constraint fields (every field but `queries`).
+# ParsedItem constraint fields (every field but `query`).
 _FILTER_KEYS = (
     "booking_required",
     "min_price",
@@ -39,10 +44,10 @@ def eval_info_expected_filters(
 ) -> list[dict[str, Any]]:
     """Evaluate the parser's extracted filters against each turn's expectation.
 
-    A labeled turn passes when the parser's non-null filters equal the
-    expected non-null filters exactly. A turn the agent did not route to the
-    information agent has no parsed filters, so it passes only when the turn
-    expects none.
+    A labeled turn passes when the distinct non-null constraint sets of the
+    parser's items equal those of the expected topics exactly. A turn the
+    agent did not route to the information agent has no parsed items, so it
+    passes only when the turn expects no topics.
 
     Args:
         run: LangSmith run object containing turn outputs.
@@ -63,8 +68,8 @@ def eval_info_expected_filters(
         example_turn = example_turns[idx]
         if example_turn.expected_filters is None:
             continue
-        expected = _non_null_filters(example_turn.expected_filters)
-        actual = _parsed_filters(turn_outputs[idx])
+        expected = _distinct(example_turn.expected_filters)
+        actual = _distinct(_parsed_items(turn_outputs[idx]))
         passed = actual == expected
         per_turn.append({"turn_index": idx, "pass_rate": 1.0 if passed else 0.0})
         if not passed and len(failures) < limits.info_filter_failures_max:
@@ -73,8 +78,8 @@ def eval_info_expected_filters(
                     "turn_index": idx,
                     "user_snippet": truncate(example_turn.user or "", 160),
                     "route_pred": turn_outputs[idx].route_pred,
-                    "expected": expected,
-                    "actual": actual,
+                    "expected": _as_lists(expected),
+                    "actual": _as_lists(actual),
                 },
             )
 
@@ -110,33 +115,56 @@ def eval_info_expected_filters(
     ]
 
 
-def _non_null_filters(filters: dict[str, Any]) -> dict[str, Any]:
-    """Keep only the filter keys that carry a value.
+def _distinct(items: list[dict[str, Any]]) -> set[frozenset[tuple[str, Any]]]:
+    """Reduce items to their distinct sets of non-null constraints.
 
     Args:
-        filters: Expected or parsed filters, possibly with null values or
-            non-filter keys such as ``queries``.
+        items: Expected or parsed items, possibly with null values or
+            non-constraint keys such as ``query``.
 
     Returns:
-        The subset of ``filters`` restricted to ``_FILTER_KEYS`` with
-        non-null values.
+        One frozenset of (key, value) pairs per distinct constraint set,
+        restricted to ``_FILTER_KEYS``.
 
     """
-    return {key: filters[key] for key in _FILTER_KEYS if filters.get(key) is not None}
+    return {
+        frozenset(
+            (key, item[key]) for key in _FILTER_KEYS if item.get(key) is not None
+        )
+        for item in items
+    }
 
 
-def _parsed_filters(turn_output: TurnOutput) -> dict[str, Any]:
-    """Read the filters the information agent's parser extracted this turn.
+def _as_lists(
+    constraint_sets: set[frozenset[tuple[str, Any]]],
+) -> list[dict[str, Any]]:
+    """Render distinct constraint sets as sorted dicts for the failure detail.
+
+    Args:
+        constraint_sets: Output of ``_distinct``.
+
+    Returns:
+        One dict per constraint set, in a stable order.
+
+    """
+    return sorted(
+        (dict(sorted(constraints)) for constraints in constraint_sets),
+        key=lambda constraints: sorted(constraints.items(), key=str),
+    )
+
+
+def _parsed_items(turn_output: TurnOutput) -> list[dict[str, Any]]:
+    """Read the items the information agent's parser extracted this turn.
 
     Args:
         turn_output: Parsed run output for one turn.
 
     Returns:
-        The parser's non-null filters, or an empty dict when the turn has no
-        parser entry (it was not routed to the information agent).
+        The parser's items, or an empty list when the turn has no parser
+        entry (it was not routed to the information agent).
 
     """
     for entry in reversed(turn_output.tool_summary):
         if entry.tool == "parser" and entry.parsed_query is not None:
-            return _non_null_filters(entry.parsed_query)
-    return {}
+            return list(entry.parsed_query.get("items") or [])
+    return []

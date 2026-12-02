@@ -19,7 +19,6 @@ from blue_horizon.agents.information.models import (
     ParsedState,
     RetrievalItem,
     Source,
-    merge_items,
 )
 from blue_horizon.agents.information.retrieval import build_filters
 
@@ -209,7 +208,7 @@ def build_info_agent(  # noqa: C901, PLR0915
 
         _node.__name__ = _node.__qualname__ = tool_name + "_node"
         _node.__doc__ = (
-            f"Retrieve {source.value} for the parsed query and constraints."
+            f"Retrieve {source.value} for each parsed item and its constraints."
         )
         return _node
 
@@ -217,8 +216,7 @@ def build_info_agent(  # noqa: C901, PLR0915
         """Parse the user request into sub-queries and constraints, then embed them.
 
         The parser extracts constraints per topic, and each kept item is
-        searched with its own. `merge_items` also combines them into `parsed`,
-        the one summary the eval scores against its labels.
+        searched with its own.
 
         Items past `max_queries` are cut from the search and kept in
         `dropped_queries` so the reply can name them. The kept items are
@@ -230,8 +228,8 @@ def build_info_agent(  # noqa: C901, PLR0915
             state: Current info state with conversation messages.
 
         Returns:
-            State patch with the parsed summary, the kept items, their query
-            vectors, and any dropped sub-queries.
+            State patch with the kept items, their query vectors, and any
+            dropped sub-queries.
 
         """
         try:
@@ -248,27 +246,22 @@ def build_info_agent(  # noqa: C901, PLR0915
         except Exception as exc:  # noqa: BLE001
             _log_node_failure("parse", exc)
             items = [ParsedItem(query=_latest_user_text(state["messages"]))]
-        parsed = merge_items(items)
-        items = items[:max_queries]
 
-        dropped = parsed.queries[max_queries:]
+        dropped = [item.query for item in items[max_queries:]]
         if dropped:
             # Counts only: the topics are the guest's own words.
             logger.info(
                 "Info parse: searching %d of %d topics",
                 max_queries,
-                len(parsed.queries),
+                len(items),
             )
-            parsed = parsed.model_copy(
-                update={"queries": parsed.queries[:max_queries]},
-            )
+            items = items[:max_queries]
         try:
-            vectors = await resources.embed_queries(parsed.queries)
+            vectors = await resources.embed_queries([item.query for item in items])
         except OperationalError as exc:
             logger.warning("Info query embedding failed: %s", exc)
             vectors = []
         return {
-            "parsed": parsed,
             "items": items,
             "query_vectors": vectors,
             "dropped_queries": dropped,

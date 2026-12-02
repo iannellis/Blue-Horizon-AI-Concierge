@@ -132,11 +132,8 @@ parser's extracted filters against hand-labelled expectations per turn.
 
 The parser does not combine constraints across topics. It reports each item's
 constraints separately, and each item is searched with its own, so a "$20 snack and a
-spa treatment" request caps the snack's price without filtering the spa. For the eval,
-`merge_items` (in `information/models.py`) also folds the items into one summary, the
-`parsed` query the filter metric compares with its labels: a bound survives only if
-every item has one, and then the loosest is kept (the smallest floor, the largest cap).
-Booking survives only when every item agrees.
+spa treatment" request caps the snack's price without filtering the spa. The filter
+metric's labels are per topic too, and it compares them with the parser's items.
 
 The no-match response was separately softened. An early version replied with a blunt
 "I could not find exactly what you requested", which is accurate but unhelpful; the

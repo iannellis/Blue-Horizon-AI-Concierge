@@ -68,6 +68,11 @@ Step 2:
   min = X, max = null.
 - ONE item, standalone cap phrase ('at most X minutes', 'no longer than X minutes',
   'up to X minutes'): max = X, min = null.
+- A time budget the user states for the whole request (how much time they have,
+  rather than how long one item should last) is a cap: max = X, min = null.
+- Never estimate a duration the user did not state as a number. Words such as
+  'quick' or 'short' are not durations; an item described only that way has no
+  explicit duration.
 
 Key: a numeric prefix (e.g. '30-min', '60-minute') on ANY item — snack, meal,
 activity — counts as an explicit duration. Only bare item names without a numeric

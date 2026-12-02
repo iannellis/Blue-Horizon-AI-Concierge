@@ -57,6 +57,12 @@ Step 2:
     '30-min breakfast' → min=30,   max=30
 - TWO OR MORE, ALL with explicit durations: min = smallest, max = largest
   (all item types count).
+- TWO OR MORE, where an item has only a floor ('at least X minutes') or only a cap
+  ('no longer than X minutes'): decide min and max separately.
+    min: null if any item has only a cap (it has no lower bound); otherwise the
+         smallest of the exact durations and floors.
+    max: null if any item has only a floor (it has no upper bound); otherwise the
+         largest of the exact durations and caps.
     '30-min massage + 60-min yoga'          → min=30, max=60
     '180-min movie + 30-min in-room breakfast' → min=30, max=180
 - TWO OR MORE, ANY without explicit duration: min=null, max=null (no estimation).

@@ -259,6 +259,13 @@ so it should route to `info` and get cards; only routing and the judge check it.
 only the dining FAQ entry supplies, checked with `reference_in_reply`. It is in the full
 set only.
 
+`case_0253` pairs an item that has an exact duration with one that has only a floor,
+then one that has an exact duration with one that has only a cap. A floor bounds only
+`min_duration_minutes` and a cap bounds only `max_duration_minutes`, so each turn's
+`expected_filters` set one bound and leave the other null. No other case covered this
+mix, which is how the rule went missing from the parser prompt unnoticed. It is in
+the full set only.
+
 ### Uploading a dataset to LangSmith
 
 ```bash

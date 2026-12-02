@@ -15,9 +15,11 @@ from blue_horizon.agents.exceptions import OperationalError
 from blue_horizon.agents.information.models import (
     InfoState,
     ParsedQuery,
+    ParsedRequest,
     ParsedState,
     RetrievalItem,
     Source,
+    merge_items,
 )
 from blue_horizon.agents.information.retrieval import build_filters
 
@@ -132,7 +134,7 @@ def build_info_agent(  # noqa: C901, PLR0915
 
     llm_cfg = config.llm
     parser_llm = build_chat_model(llm_cfg).with_structured_output(
-        ParsedQuery, method="function_calling",
+        ParsedRequest, method="function_calling",
     )
     responder_llm = build_chat_model(llm_cfg)
 
@@ -217,6 +219,9 @@ def build_info_agent(  # noqa: C901, PLR0915
     async def parse_node(state: InfoState) -> dict[str, Any]:
         """Parse the user request into sub-queries and constraints, then embed them.
 
+        The parser extracts constraints per topic; `merge_items` combines them
+        into the one filter set the retrievers apply.
+
         Sub-queries past `max_queries` are cut from the search and kept in
         `dropped_queries` so the reply can name them. The kept sub-queries are
         embedded here, once, so the three retrievers share the vectors. If
@@ -232,8 +237,8 @@ def build_info_agent(  # noqa: C901, PLR0915
 
         """
         try:
-            parsed = cast(
-                "ParsedQuery",
+            request = cast(
+                "ParsedRequest",
                 await parser_llm.ainvoke(
                     [
                         SystemMessage(content=resources.get_parser_prompt()),
@@ -241,6 +246,7 @@ def build_info_agent(  # noqa: C901, PLR0915
                     ],
                 ),
             )
+            parsed = merge_items(request.items)
         except Exception as exc:  # noqa: BLE001
             _log_node_failure("parse", exc)
             parsed = ParsedQuery(queries=[_latest_user_text(state["messages"])])

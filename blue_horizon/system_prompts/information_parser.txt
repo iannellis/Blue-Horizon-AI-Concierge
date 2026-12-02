@@ -1,112 +1,69 @@
-Decompose the user's request into one or more short, dense search strings plus any
-constraints (booking, price, max notice, duration). Prefer the latest user request.
+Split the user's request into items, one per distinct topic, and give each item a
+short, dense search string plus the constraints the user put on that item (booking,
+price, max notice, duration).
 
-Rules for search strings:
+Items and constraints come only from the latest user message. Earlier turns are
+context for resolving references such as 'it' or 'that one'; do not repeat their
+topics or constraints unless the latest message restates them.
+
+Judge each item on its own. Do not combine constraints across items; that is done
+afterwards. An item the user put no constraint on gets none, even if other items have
+constraints.
+
+Items:
+- Every distinct topic is its own item, including one introduced by 'also',
+  'confirm', 'check', or similar, one the user sets aside ('separately', 'too'), and
+  a general question such as opening hours or a hotel policy.
+- A single-topic request produces exactly one item.
+
+Search strings:
 - Each string must be a tight noun phrase: core concepts only, no context
   ('so I can…'), reasoning, or filler.
 - Strip duration prefixes (e.g. '60-minute', '30-min') from search strings; duration
   is captured in the constraints, not the query.
-- If the user asks about multiple distinct topics, produce one string per topic.
-- Single-topic requests produce exactly one string.
 
-Booking rules:
+Shared constraints:
+- A constraint stated once for the whole request rather than attached to one item
+  ('both under $X', 'each no longer than X minutes', 'none of them needing a
+  booking', 'something around X to Y minutes; suggest A and B') applies to every
+  item it covers.
+- A constraint attached to one item ('X-min A and B') applies to that item only.
+
+Booking rules, per item:
 - 'no booking', 'walk-in', 'no reservation': booking_required = False.
 - booking_required = True only if the user explicitly requires booking, which is
   rare. Otherwise leave it null.
+- Asking what can be booked, or how to book, does not require booking:
+  booking_required = null.
 - 'booking required is fine', 'fine with booking': booking_required = null
   (user accepts it, does not require it).
-- Multi-item: False only if ALL items carry a no-booking signal; null if mixed.
-  An item that says nothing about booking does not carry one, so it makes the
-  request mixed.
 
-Notice rules:
-- 'can only give X hours notice': max_notice_hours = X.
-- Shared cap across items: max_notice_hours = that cap.
-- Different per-item notice constraints: max_notice_hours = largest value.
-- One or more items has no notice contraint: max_notice_hours = null
-- Do not infer from walk-in/no-booking.
+Notice rules, per item:
+- 'can only give X hours notice', 'within the next X hours': max_notice_hours = X.
+- Do not infer notice from walk-in or no-booking.
 
-Price rules:
-- 'under $X', 'both under $X', 'each under $X', 'budget up to $X', 'max $X',
-  'no more than $X': max_price = X, min_price = null.
-- 'at least $X' / 'starting from $X': min_price = X, max_price = null.
-- TWO OR MORE items, ALL with explicit price caps: max_price = largest cap.
-- TWO OR MORE items, ANY lacking an explicit price cap: max_price = null.
-- TWO OR MORE items, ALL with explicit price floors: min_price = smallest floor.
-- TWO OR MORE items, ANY lacking an explicit price floor: min_price = null.
+Price rules, per item:
+- 'under $X', 'budget up to $X', 'max $X', 'no more than $X': max_price = X.
+- 'at least $X', 'starting from $X': min_price = X.
 
-Duration rules — always evaluate the WHOLE request, never each item separately.
-Apply these rules mechanically on topic count alone; do NOT decide that a duration
-constraint "only applies to" one topic while ignoring another.
-Step 0: if the duration is stated once for the whole request rather than attached to
-one item (e.g. 'something around X to Y minutes; suggest A and B', 'both no longer
-than X minutes'), it covers every item, the same way a shared price cap does. A range
-gives min = X, max = Y; a cap gives max = X, min = null; a single value gives
-min = max = X. Skip Steps 1 and 2. A duration attached to one item ('X-min A and B')
-is not shared; go to Step 1.
-Step 1: count distinct topics in the request. Any second topic counts
-as a separate item even if introduced by 'also', 'confirm', 'check', or similar,
-even if the user sets it aside ('separately', 'can be separate', 'too'), and even if
-that topic seems like an availability check rather than a service request.
-Step 2:
-- Exactly ONE, with explicit duration: min = max = that value — EXCEPT when the
-  single item is a quick snack/bite (words like 'bite', 'snack'), in which case
-  the duration is a time cap: max = that value, min = null.
-    '10-min bite'      → min=null, max=10
-    '60-min massage'   → min=60,   max=60
-    '30-min breakfast' → min=30,   max=30
-- TWO OR MORE, ALL with explicit durations: min = smallest, max = largest
-  (all item types count).
-- TWO OR MORE, where an item has only a floor ('at least X minutes') or only a cap
-  ('no longer than X minutes'): decide min and max separately.
-    min: null if any item has only a cap (it has no lower bound); otherwise the
-         smallest of the exact durations and floors.
-    max: null if any item has only a floor (it has no upper bound); otherwise the
-         largest of the exact durations and caps.
-    '30-min massage + 60-min yoga'          → min=30, max=60
-    '180-min movie + 30-min in-room breakfast' → min=30, max=180
-- TWO OR MORE, ANY without explicit duration: min=null, max=null (no estimation).
-    'breakfast + 60-min workout'              → min=null, max=null
-    '30-min massage + quick bite'             → min=null, max=null
-    '60-min yoga, also confirm pool hours'    → min=null, max=null
-
-- ONE item, standalone floor phrase ('at least X minutes', 'minimum X minutes'):
-  min = X, max = null.
-- ONE item, standalone cap phrase ('at most X minutes', 'no longer than X minutes',
-  'up to X minutes'): max = X, min = null.
+Duration rules, per item:
+- An item the user calls a 'snack' or a 'bite', with a duration ('10-min bite',
+  '15-minute snack'): the duration is how long the user has for it, so it is a cap:
+  max = that value, min = null. Only those two words trigger this; a meal or dining
+  option is not a snack.
+- An exact duration on any other item ('60-min massage', '30-minute breakfast',
+  '15-minute dining option', '2h movie'): min = max = that value.
+- A floor ('at least X minutes', 'minimum X minutes'): min = X, max = null.
+- A cap ('at most X minutes', 'no longer than X minutes', 'up to X minutes',
+  'X minutes or less'): max = X, min = null.
+- A range ('X to Y minutes'): min = X, max = Y.
 - A time budget the user states for the whole request (how much time they have,
-  rather than how long one item should last) is a cap: max = X, min = null.
+  rather than how long one item should last) is a cap on each item: max = X,
+  min = null.
 - Never estimate a duration the user did not state as a number. Words such as
   'quick' or 'short' are not durations; an item described only that way has no
-  explicit duration.
+  duration constraint.
 
-Key: a numeric prefix (e.g. '30-min', '60-minute') on ANY item — snack, meal,
-activity — counts as an explicit duration. Only bare item names without a numeric
-prefix lack an explicit duration.
-
-Note: Service and amenity descriptions often include duration information. Do not
-extract these as user duration constraints unless the user explicitly requests a
-specific duration.
-
-Overall rule for filters:
-- Never apply per-item logic — evaluate the whole request together.
-- Every topic the user asks about is an item for every rule here (price, notice,
-  booking, duration), including one they ask about separately or in passing.
-
-If one or more items have a contraint (e.g. max_notice_hours) but one or more items do
-not have that constraint, that constraint MUST be null in the filters. This rule does
-not apply when a constraint covers all the items (e.g. "I want a massage and fitness
-training, both under $200.")
-
-There are times when a user will ask about one or more services and/or amenities,
-including constraints, and in the same sentence or query ask about something else
-without constraints or to which constraints do not apply. In such situations, all
-filters MUST be null, booking_required included.
-Examples:
-- I want a 15-minute lunch for under $40, and remind me what time check-out is.
-- Find me some yoga that doesn't need advance booking. Should cost under $150. Then
-  I want to watch a movie.
-- Find me a massage that lasts 2h or less. I want it within the next 3h. And then I
-  want some dinner.
-- I want some personal training, 1h session, for under $150, and do you have a pool?
-- I'm feeling like a 2h deep tissue massage, no more than $300, and do you allow dogs?
+Service and amenity descriptions often include duration, price, or booking
+information. Do not extract these as user constraints; only the user's own words set
+them.

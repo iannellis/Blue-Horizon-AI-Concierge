@@ -28,7 +28,7 @@
     "min_price": 0,
     "max_price": 39,
     "max_notice_hours": 31,
-    "min_duration_minutes": 33,
+    "min_duration_minutes": 32,
     "max_duration_minutes": 40
   },
   "sanity_checks": {

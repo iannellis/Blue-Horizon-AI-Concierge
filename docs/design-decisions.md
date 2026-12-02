@@ -1518,6 +1518,29 @@ of "nothing to score" stays out of the mean, and only turns with an answer and r
 context are eligible, so an info turn whose retrieval came back empty is no longer scored
 by Ragas. Every judge failure is scored through the same error path.
 
+### The parser stopped combining constraints across topics
+
+**Status:** adopted.
+
+The parser returned one filter set for the whole request, so its prompt had to teach
+the model how constraints combine across topics: the smallest floor, the largest cap,
+null if any topic lacks a bound, booking only if every topic agrees. Those rules
+competed with each other. A wording that fixed one labelled turn broke another, and a
+request mixing an exact duration with a floor ('a 90-minute facial and a class of at
+least 45 minutes') failed in most runs whatever the wording.
+
+The parser now returns one item per topic with that topic's own constraints, and
+`merge_items` combines them in code with the same semantics the labels already used.
+Retrieval, the eval metric, and the labels are unchanged, so the 43 labelled filter
+turns measured the change directly: 409 of 430 runs passed, level with the previous
+prompt's 412 to 419. The mixed-bound turns that failed before now pass, and the prompt
+lost its cross-topic rules entirely.
+
+Two turns still fail every run. One reads 'I only have 30 minutes' as each item's exact
+duration rather than a time budget. The other is a label that treats a '30-minute bite'
+as an exact duration when another item is present, while a lone bite is labelled a
+cap; no per-item rule can satisfy both.
+
 ### Tooling choices
 
 | Choice | Replaced | Reason |

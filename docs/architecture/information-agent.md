@@ -17,9 +17,12 @@ START -> parse -> +-- query_faq -------+
                   +-- query_services --+
 ```
 
-1. A **parse** node extracts one or more sub-queries from the user message, along with
-   any constraints: price bounds, duration bounds, booking requirements, and notice
-   time. It then embeds the searched sub-queries in one request.
+1. A **parse** node splits the user message into items, one per topic, each with a
+   search string and the constraints the guest put on that item: price bounds,
+   duration bounds, booking requirements, and notice time. `merge_items` (in
+   `information/models.py`) then combines the items' constraints into the one filter
+   set the retrievers apply, and the node embeds the searched sub-queries in one
+   request.
 2. Three **retrieval** nodes run in parallel, one per source (FAQ, amenities,
    services), each a cosine search over the rows of `info_docs` with that `source`,
    using the vectors the parse node produced.
@@ -127,6 +130,14 @@ anything took several rounds of prompt work: an over-eager parser that invents a
 `max_price` from a passing mention of budget filters out valid results. The eval
 suite's `info_expected_filters_pass_rate` metric exists to hold that line, comparing the
 parser's extracted filters against hand-labelled expectations per turn.
+
+The parser no longer decides how constraints combine across topics. It reports each
+item's constraints separately, and `merge_items` combines them in code: a bound
+survives only if every item has one, and then the loosest is kept (the smallest floor,
+the largest cap), because one filter set serves every item's search and a tighter bound
+would hide valid matches for some item. Booking survives only when every item agrees.
+So a question with no constraints, asked alongside a constrained one, clears every
+filter.
 
 The no-match response was separately softened. An early version replied with a blunt
 "I could not find exactly what you requested", which is accurate but unhelpful; the

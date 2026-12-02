@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from langgraph.graph import MessagesState
 from pydantic import BaseModel, Field
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class Source(StrEnum):
@@ -83,6 +86,50 @@ class ParsedQuery(BaseModel):
     )
 
 
+class ParsedItem(BaseModel):
+    """One topic of the user's request with the constraints the user put on it.
+
+    The rules for setting each field live in the parser system prompt
+    (``information_parser.txt``), not in these descriptions.
+    """
+
+    query: str = Field(..., description="Short noun-phrase search string.")
+    booking_required: bool | None = Field(
+        default=None,
+        description="Whether this item must (True) or must not (False) need booking.",
+    )
+    min_price: float | None = Field(
+        default=None,
+        description="Minimum acceptable price for this item in USD (inclusive).",
+    )
+    max_price: float | None = Field(
+        default=None,
+        description="Maximum acceptable price for this item in USD (inclusive).",
+    )
+    max_notice_hours: int | None = Field(
+        default=None,
+        description="Most advance notice the user can give for this item, in hours.",
+    )
+    min_duration_minutes: int | None = Field(
+        default=None,
+        description="Minimum duration of this item in minutes (inclusive).",
+    )
+    max_duration_minutes: int | None = Field(
+        default=None,
+        description="Maximum duration of this item in minutes (inclusive).",
+    )
+
+
+class ParsedRequest(BaseModel):
+    """The parser's raw output: one entry per distinct topic."""
+
+    items: list[ParsedItem] = Field(
+        ...,
+        min_length=1,
+        description="One entry per distinct topic the user asks about.",
+    )
+
+
 class InfoState(MessagesState, total=False):
     """LangGraph state for the information DAG.
 
@@ -116,3 +163,49 @@ class ParsedState(InfoState):
     query_vectors: list[list[float]]
 
 
+def merge_items(items: list[ParsedItem]) -> ParsedQuery:
+    """Combine per-item constraints into the single filter set retrieval applies.
+
+    One filter set serves every query vector, so a bound survives only if every
+    item has it: an item without a bound would otherwise lose valid matches.
+    Where all items have a bound, the loosest one is kept for the same reason.
+
+    Args:
+        items: Parsed topics, each with its own constraints.
+
+    Returns:
+        ParsedQuery: One search string per item and the combined constraints.
+
+    """
+    booking = {item.booking_required for item in items}
+    return ParsedQuery(
+        queries=[item.query for item in items],
+        booking_required=booking.pop() if len(booking) == 1 else None,
+        min_price=_loosest(min, [item.min_price for item in items]),
+        max_price=_loosest(max, [item.max_price for item in items]),
+        max_notice_hours=_loosest(max, [item.max_notice_hours for item in items]),
+        min_duration_minutes=_loosest(
+            min, [item.min_duration_minutes for item in items],
+        ),
+        max_duration_minutes=_loosest(
+            max, [item.max_duration_minutes for item in items],
+        ),
+    )
+
+
+def _loosest[T: (int, float)](
+    pick: Callable[[list[T]], T],
+    values: list[T | None],
+) -> T | None:
+    """Return the loosest bound if every item has one, else None.
+
+    Args:
+        pick: ``min`` for lower bounds, ``max`` for upper bounds.
+        values: One bound per item, None where the item has none.
+
+    Returns:
+        The picked bound, or None if any item lacks one.
+
+    """
+    present = [value for value in values if value is not None]
+    return pick(present) if len(present) == len(values) else None

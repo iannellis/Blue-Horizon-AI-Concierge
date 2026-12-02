@@ -16,7 +16,12 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from blue_horizon.agents.exceptions import OperationalError
 from blue_horizon.agents.information.factory import build_info_agent
-from blue_horizon.agents.information.models import ParsedQuery, RetrievalItem, Source
+from blue_horizon.agents.information.models import (
+    ParsedItem,
+    ParsedRequest,
+    RetrievalItem,
+    Source,
+)
 
 _VECTORS = [[0.1], [0.2]]
 
@@ -74,7 +79,11 @@ def _run(resources: MagicMock) -> dict[str, Any]:
 
     """
     parser = MagicMock()
-    parser.ainvoke = AsyncMock(return_value=ParsedQuery(queries=["gym", "spa"]))
+    parser.ainvoke = AsyncMock(
+        return_value=ParsedRequest(
+            items=[ParsedItem(query="gym"), ParsedItem(query="spa")],
+        ),
+    )
     model = MagicMock()
     model.with_structured_output.return_value = parser
     model.ainvoke = AsyncMock(return_value=AIMessage(content="ok"))

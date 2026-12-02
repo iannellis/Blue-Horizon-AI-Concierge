@@ -19,6 +19,7 @@ eval/
 
 # Secrets — must never enter the image; set these as HF Space secrets instead
 .env
+ui/.streamlit/secrets.toml
 
 # Data: exclude everything under data. Resets are done via Neon branches.
 data/

@@ -7,11 +7,11 @@ the proposal-summary renderers that back the confirmation dialog, and
 `_fetch_bookings`'s None/empty-list distinction, and Axiom log shipping, with
 the OTLP exporter replaced by the SDK's in-memory one so nothing is sent.
 
-Not covered here: `st.dialog`-decorated flows, session-state-driven widgets
-(`_render_customer_picker`, `_render_reservations`, `_render_chat`,
-`_render_guest_assignment` itself), and button click handling -- these need
-a full Streamlit AppTest harness to exercise meaningfully, which is out of
-scope for this module. The guest claim registry it calls into
+The confirmation dialog's Confirm button runs under Streamlit's `AppTest`,
+and `_render_guest_assignment`'s conversation reset on losing a guest runs
+against a stand-in session state. Not covered here: the other
+session-state-driven widgets (`_render_reservations`, `_render_chat`).
+The guest claim registry `_render_guest_assignment` calls into
 (`_try_claim_guest`, `_preferred_guest`, `_touch_claim`, `_release_claim`)
 is process state guarded by a lock, with no widget dependency, so it is covered here
 directly, as is the hourly turn limit registry (`_reserve_turn`,
@@ -43,13 +43,15 @@ from blue_horizon.config import AxiomLoggingConfig
 
 if TYPE_CHECKING:
     from opentelemetry.sdk._logs import LoggerProvider
+    from streamlit.testing.v1 import AppTest
 
 streamlit = pytest.importorskip("streamlit", reason="streamlit not installed")
 
 from ui.app import (  # noqa: E402
+    _AMBIGUOUS_REFUSAL_MSG,
     _GUEST_CLAIM_TTL_S,
     ChatTurnResult,
-    _axiom_config,
+    _app_config,
     _axiom_exporter,
     _chat_limits,
     _check_health,
@@ -70,6 +72,7 @@ from ui.app import (  # noqa: E402
     _release_claim,
     _render_book_summary,
     _render_cancel_summary,
+    _render_guest_assignment,
     _render_modify_summary,
     _reserve_turn,
     _shipping_handler,
@@ -384,11 +387,17 @@ class TestHandleStreamEvent:
             ok=False, text="Something broke.", proposal=None,
         )
 
-    def test_quota_error_event_is_not_resendable(self) -> None:
-        """A spent model budget ends the turn without offering Send again."""
+    @pytest.mark.parametrize("code", ["quota", "thread_mismatch", "thread_busy"])
+    def test_unfixable_error_event_is_not_resendable(self, code: str) -> None:
+        """An error a resend cannot fix ends the turn without offering Send again.
+
+        Args:
+            code: The `error` event's code.
+
+        """
         status = MagicMock()
         _pending, result = _handle_stream_event(
-            {"type": "error", "message": "Usage limit.", "code": "quota"},
+            {"type": "error", "message": "Usage limit.", "code": code},
             status,
             None,
         )
@@ -584,8 +593,8 @@ class TestStreamMessage:
             result = _stream_message("thread-1", 7, "hi")
         assert result == ChatTurnResult(ok=True, text="ok", proposal=None)
 
-    def test_returns_fallback_when_stream_ends_without_done(self) -> None:
-        """If the stream ends before a done event the fallback string is returned."""
+    def test_stream_ending_without_done_is_a_resendable_failure(self) -> None:
+        """A stream that ends before `done` or `error` is a failed turn, not a reply."""
         ctx = self._make_stream_ctx([
             'data: {"type": "stage", "label": "Step"}',
         ])
@@ -594,9 +603,9 @@ class TestStreamMessage:
             patch("ui.app.st.status", return_value=MagicMock()),
         ):
             result = _stream_message("thread-1", 7, "hi")
-        assert result == ChatTurnResult(
-            ok=True, text="No response received.", proposal=None,
-        )
+        assert result.ok is False
+        assert result.resendable is True
+        assert result.proposal is None
 
     def test_503_returns_starting_up_message(self) -> None:
         """HTTP 503 returns the 'still starting up' message, and is not ok.
@@ -1234,6 +1243,178 @@ class TestSessionIdInUrl:
 
 
 # ---------------------------------------------------------------------------
+# Losing the guest
+# ---------------------------------------------------------------------------
+
+
+_GUEST_2 = {"customer_id": 2, "first_name": "Ada", "last_name": "Lovelace"}
+
+
+def _session_with_old_conversation() -> _SessionState:
+    """Build session state for a visitor mid-conversation as guest 1.
+
+    Returns:
+        _SessionState: State holding a thread, history, a pending proposal,
+        and a pending resend, all addressed to guest 1.
+
+    """
+    state = _SessionState()
+    state.update(
+        session_id="session-a",
+        thread_id="old-thread",
+        customer_id=1,
+        messages=[{"role": "user", "content": "hi"}],
+        pending_proposal={"proposal_id": "prop-1"},
+        pending_resend=("Failed.", "hi"),
+    )
+    return state
+
+
+class TestLosingTheGuestResetsTheConversation:
+    """A session moved to a new guest drops the conversation bound to the old one.
+
+    The API binds a thread to its first guest, so keeping the thread would
+    fail every turn with `thread_mismatch`, and the old proposal's Confirm
+    would return 403.
+    """
+
+    def _render(self, state: _SessionState, customers: list[dict[str, object]]) -> None:
+        """Run `_render_guest_assignment` against `state` with the API mocked.
+
+        Args:
+            state: Session state to render with.
+            customers: The guest list `_fetch_customers` returns.
+
+        """
+        with (
+            patch("ui.app.st") as mock_st,
+            patch("ui.app._fetch_customers", return_value=customers),
+            patch("ui.app._try_claim_guest", return_value=2),
+            patch("ui.app._dismiss_proposal") as dismiss,
+        ):
+            mock_st.session_state = state
+            _render_guest_assignment(api_online=True)
+        dismiss.assert_called_once_with("prop-1", 1)
+
+    @staticmethod
+    def _assert_conversation_reset(state: _SessionState) -> None:
+        """Check that nothing from the old guest's conversation remains.
+
+        Args:
+            state: Session state after the render.
+
+        """
+        assert state.thread_id != "old-thread"
+        assert state.messages == []
+        assert state.pending_proposal is None
+        assert state.pending_resend is None
+
+    def test_guest_taken_by_another_visitor(self) -> None:
+        """A claim lost to another visitor resets the conversation."""
+        state = _session_with_old_conversation()
+        _guest_claim_registry().claims[1] = _GuestClaim(
+            holder="session:other", last_seen=datetime.now(UTC),
+        )
+        try:
+            self._render(state, [{"customer_id": 1}, _GUEST_2])
+        finally:
+            _release_claim(1)
+        self._assert_conversation_reset(state)
+        assert state.customer_id == 2  # noqa: PLR2004
+
+    def test_guest_no_longer_listed(self) -> None:
+        """A guest dropped from the list resets the conversation."""
+        state = _session_with_old_conversation()
+        try:
+            self._render(state, [_GUEST_2])
+        finally:
+            _release_claim(1)
+        self._assert_conversation_reset(state)
+        assert state.customer_id is None
+
+
+# ---------------------------------------------------------------------------
+# Confirmation dialog
+# ---------------------------------------------------------------------------
+
+
+def _dialog_script() -> None:
+    """Render the pending proposal's dialog, as `_render_chat` does.
+
+    Run by `AppTest.from_function`, which executes this body as its script.
+    """
+    import streamlit as st  # noqa: PLC0415
+
+    from ui.app import _render_proposal_dialog  # noqa: PLC0415
+
+    if st.session_state.pending_proposal is not None:
+        _render_proposal_dialog(st.session_state.pending_proposal)
+
+
+class TestConfirmDialog:
+    """Confirm keeps, closes, or words the dialog by the API's answer."""
+
+    def _start(self) -> "AppTest":
+        """Open the dialog on a pending booking for guest 7.
+
+        Returns:
+            AppTest: The app after its first run.
+
+        """
+        from streamlit.testing.v1 import AppTest  # noqa: PLC0415
+
+        app = AppTest.from_function(_dialog_script)
+        app.session_state["customer_id"] = 7
+        app.session_state["messages"] = []
+        app.session_state["pending_proposal"] = {
+            "proposal_id": "prop-1",
+            "action": "book",
+            "summary": {"rooms": [], "total": "100.00"},
+        }
+        return app.run()
+
+    @staticmethod
+    def _confirm(app: "AppTest", response: MagicMock) -> None:
+        """Click Confirm with the API answering `response`.
+
+        Args:
+            app: The running app.
+            response: What `POST /v1/booking/confirm` returns.
+
+        """
+        confirm = next(b for b in app.button if b.label == "Confirm")
+        with patch("ui.app.httpx2.post", return_value=response):
+            confirm.click().run()
+
+    def test_503_keeps_the_dialog_pending(self) -> None:
+        """An unavailable write leaves the proposal open for a retry."""
+        app = self._start()
+        self._confirm(app, _mock_response(503, {"detail": "Try again."}))
+        assert app.session_state["pending_proposal"]["had_operational_failure"]
+        assert app.session_state["messages"] == []
+        assert [w.value for w in app.warning] == ["Try again."]
+
+    def test_503_then_409_is_reported_as_ambiguous(self) -> None:
+        """A refusal after an unavailable attempt does not blame another guest."""
+        app = self._start()
+        self._confirm(app, _mock_response(503, {"detail": "Try again."}))
+        self._confirm(app, _mock_response(409, {"detail": "Room taken."}))
+        assert app.session_state["pending_proposal"] is None
+        assert app.session_state["messages"] == [
+            {"role": "assistant", "content": _AMBIGUOUS_REFUSAL_MSG},
+        ]
+
+    def test_200_appends_the_receipt(self) -> None:
+        """A confirmed write closes the dialog and records the API's message."""
+        app = self._start()
+        self._confirm(app, _mock_response(200, {"message": "Booked! BH-1."}))
+        assert app.session_state["pending_proposal"] is None
+        assert app.session_state["messages"] == [
+            {"role": "assistant", "content": "Booked! BH-1."},
+        ]
+
+
+# ---------------------------------------------------------------------------
 # Log shipping
 # ---------------------------------------------------------------------------
 
@@ -1286,7 +1467,7 @@ class TestLogShipping:
     ) -> None:
         """A shipped record keeps its message, level, guest, and thread."""
         exporter = InMemoryLogRecordExporter()
-        handler = _shipping_handler(_axiom_config(), exporter)
+        handler = _shipping_handler(_app_config()["logging"]["axiom"], exporter)
         ui_logger = logging.getLogger("ui.app")
         monkeypatch.setattr(ui_logger, "handlers", [handler])
         monkeypatch.setattr(ui_logger, "propagate", False)
@@ -1347,7 +1528,7 @@ class TestLogShipping:
 
     def test_reads_the_same_settings_the_api_types(self) -> None:
         """The file's keys are exactly the API's, so a rename cannot go unnoticed."""
-        config = _axiom_config()
+        config = _app_config()["logging"]["axiom"]
         assert set(config) == set(AxiomLoggingConfig.model_fields)
         AxiomLoggingConfig.model_validate(config)
 
@@ -1358,7 +1539,7 @@ class TestLogShipping:
         whose attribute layout is private to OpenTelemetry and changes
         between releases.
         """
-        config = _axiom_config()
+        config = _app_config()["logging"]["axiom"]
         with patch("ui.app.OTLPLogExporter") as exporter_class:
             _axiom_exporter(config, "xaat-key", "ds")
         exporter_class.assert_called_once_with(

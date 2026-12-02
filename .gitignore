@@ -214,3 +214,6 @@ AGENTS.local.md
 
 # MkDocs build output
 /site/
+
+# Streamlit auth config; deploy/generate_secrets.py writes it at container start
+ui/.streamlit/secrets.toml

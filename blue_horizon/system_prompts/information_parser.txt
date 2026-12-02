@@ -11,6 +11,8 @@ Rules for search strings:
 
 Booking rules:
 - 'no booking', 'walk-in', 'no reservation': booking_required = False.
+- booking_required = True only if the user explicitly requires booking, which is
+  rare. Otherwise leave it null.
 - 'booking required is fine', 'fine with booking': booking_required = null
   (user accepts it, does not require it).
 - Multi-item: False only if ALL items carry a no-booking signal; null if mixed.
@@ -25,8 +27,8 @@ Notice rules:
 - Do not infer from walk-in/no-booking.
 
 Price rules:
-- 'under $X', 'both under $X', 'budget up to $X', 'max $X':
-  max_price = X, min_price = null.
+- 'under $X', 'both under $X', 'each under $X', 'budget up to $X', 'max $X',
+  'no more than $X': max_price = X, min_price = null.
 - 'at least $X' / 'starting from $X': min_price = X, max_price = null.
 - TWO OR MORE items, ALL with explicit price caps: max_price = largest cap.
 - TWO OR MORE items, ANY lacking an explicit price cap: max_price = null.

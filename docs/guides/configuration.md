@@ -4,6 +4,10 @@ All tunable parameters live in
 [`blue_horizon/app_config.toml`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/blue_horizon/app_config.toml).
 The file is structured into sections that map to the Pydantic models in
 [`blue_horizon/config.py`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/blue_horizon/config.py).
+The models carry no defaults for TOML values, so the TOML is the single source of each
+value and a missing key fails at startup. Every LLM section (`[orchestration.llm]`,
+`[orchestration.injection_check_llm]`, `[info.llm]`, `[booking.llm]`) has the same five
+fields and is typed by the one `LlmConfig` model.
 
 | Section | Controls |
 |---------|----------|

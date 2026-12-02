@@ -20,6 +20,7 @@ from blue_horizon.load_data.booking_pgsql import (
     _remap_bookings_to_new_customer_ids,
     _select_non_overlapping_bookings,
     _select_richest_customer_ids,
+    build_enum_definition,
     copy_dataframe_into_table,
     prepare_accepted_bookings,
     prepare_customers_dataframe,
@@ -466,6 +467,18 @@ class TestRegrantBookingAgentRole:
         assert conn.executed_sql is not None
         assert "bh_agent_ro" in conn.executed_sql
         assert "bh_agent_rw" in conn.executed_sql
+
+
+class TestBuildEnumDefinition:
+    """build_enum_definition keeps labels in first-seen order."""
+
+    def test_order_kept_and_duplicates_dropped(self) -> None:
+        """Labels keep their first position, so a reload never reorders the enum."""
+        values = ["Suite", "Deluxe", "Standard", "Deluxe", "Penthouse", "Suite"]
+
+        rendered = psycopg.sql.as_string(build_enum_definition(values))
+
+        assert rendered == "('Suite', 'Deluxe', 'Standard', 'Penthouse')"
 
 
 class TestSetupSchema:

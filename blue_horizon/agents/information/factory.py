@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
+from psycopg import sql
 
 from blue_horizon.agents._llm import build_chat_model
 from blue_horizon.agents.exceptions import OperationalError
@@ -152,7 +153,8 @@ def build_info_agent(  # noqa: C901, PLR0915
         """Create a retrieval node for one information source.
 
         FAQ has no metadata filters; amenities and services build filters
-        from the parsed query's constraints before retrieving.
+        from the parsed query's constraints before retrieving. Each node
+        searches with the vectors the parse node embedded.
 
         Args:
             source: Which source to query (FAQ, AMENITIES, or SERVICES).
@@ -165,23 +167,22 @@ def build_info_agent(  # noqa: C901, PLR0915
         tool_name = f"query_{source.value}"
 
         async def _node(state: ParsedState) -> dict[str, Any]:
-            """Retrieve `source` for all parsed queries, deduplicated by text.
+            """Retrieve `source` for every embedded sub-query, deduplicated by text.
 
-            Each query string is retrieved independently; results are merged,
+            Each query vector is searched independently; results are merged,
             keeping the highest-scoring item when the same text is returned
             by multiple queries.
 
             Args:
-                state: Parsed state containing the query strings and constraints.
+                state: Parsed state with the query vectors and constraints.
 
             Returns:
                 State patch with deduplicated results for the given source.
 
             """
             parsed = state["parsed"]
-            if source is Source.FAQ:
-                pending = [resources.retrieve_faq(q) for q in parsed.queries]
-            else:
+            filters = sql.SQL("TRUE")
+            if source is not Source.FAQ:
                 filters = build_filters(
                     booking_required=parsed.booking_required,
                     min_price=parsed.min_price,
@@ -190,14 +191,10 @@ def build_info_agent(  # noqa: C901, PLR0915
                     min_duration_minutes=parsed.min_duration_minutes,
                     max_duration_minutes=parsed.max_duration_minutes,
                 )
-                pending = [
-                    resources.retrieve_filtered_catalog_items(
-                        source=source,
-                        query=q,
-                        filters=filters,
-                    )
-                    for q in parsed.queries
-                ]
+            pending = [
+                resources.retrieve(source, vector, filters)
+                for vector in state["query_vectors"]
+            ]
             try:
                 batches = cast(
                     "list[list[RetrievalItem]]",
@@ -218,16 +215,20 @@ def build_info_agent(  # noqa: C901, PLR0915
         return _node
 
     async def parse_node(state: InfoState) -> dict[str, Any]:
-        """Parse the user request into a structured query and constraints.
+        """Parse the user request into sub-queries and constraints, then embed them.
 
         Sub-queries past `max_queries` are cut from the search and kept in
-        `dropped_queries` so the reply can name them.
+        `dropped_queries` so the reply can name them. The kept sub-queries are
+        embedded here, once, so the three retrievers share the vectors. If
+        embedding fails, no vectors are passed on and every retriever returns
+        nothing, as each would have had it embedded the queries itself.
 
         Args:
             state: Current info state with conversation messages.
 
         Returns:
-            State patch with the parsed query and any dropped sub-queries.
+            State patch with the parsed query, its query vectors, and any
+            dropped sub-queries.
 
         """
         try:
@@ -255,7 +256,16 @@ def build_info_agent(  # noqa: C901, PLR0915
             parsed = parsed.model_copy(
                 update={"queries": parsed.queries[:max_queries]},
             )
-        return {"parsed": parsed, "dropped_queries": dropped}
+        try:
+            vectors = await resources.embed_queries(parsed.queries)
+        except OperationalError as exc:
+            logger.warning("Info query embedding failed: %s", exc)
+            vectors = []
+        return {
+            "parsed": parsed,
+            "query_vectors": vectors,
+            "dropped_queries": dropped,
+        }
 
     query_faq_node = _make_retrieval_node(Source.FAQ, "faq_results")
     query_amenities_node = _make_retrieval_node(Source.AMENITIES, "amenities_results")

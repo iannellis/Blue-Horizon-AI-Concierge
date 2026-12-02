@@ -23,7 +23,7 @@ EXPECTED_MAX_ROOM_NIGHTS = 60
 EXPECTED_SEEDED_CUSTOMER_COUNT = 15
 EXPECTED_MAX_MESSAGE_CHARS = 500
 EXPECTED_MAX_TURNS_PER_HOUR = 7
-EXPECTED_DEFAULT_MAX_HISTORY_TURNS = 10
+EXPECTED_MAX_HISTORY_TURNS = 25
 
 SAMPLE_APP_CONFIG: dict[str, object] = {
     "orchestration": {
@@ -42,6 +42,9 @@ SAMPLE_APP_CONFIG: dict[str, object] = {
             "max_output_tokens": 100,
         },
         "orchestration": {
+            "llm_concurrency": 25,
+            "unavailable_retry_after_s": 5.0,
+            "max_history_turns": EXPECTED_MAX_HISTORY_TURNS,
             "init_retry_base_s": 2.0,
             "init_retry_max_s": 10.0,
             "router_timeout_s": 30.0,
@@ -214,7 +217,7 @@ def test_parse_app_config_from_dict() -> None:
     assert cfg.chat.max_turns_per_hour == EXPECTED_MAX_TURNS_PER_HOUR
     assert (
         cfg.orchestration.orchestration.max_history_turns
-        == EXPECTED_DEFAULT_MAX_HISTORY_TURNS
+        == EXPECTED_MAX_HISTORY_TURNS
     )
 
 

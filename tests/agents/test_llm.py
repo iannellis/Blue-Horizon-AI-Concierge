@@ -6,7 +6,7 @@ import pytest
 from langchain_core.messages import HumanMessage
 
 from blue_horizon.agents._llm import build_chat_model
-from blue_horizon.config import BookingLlmConfig
+from blue_horizon.config import LlmConfig
 
 _MAX_OUTPUT_TOKENS = 8000
 
@@ -26,7 +26,7 @@ def test_output_token_cap_reaches_the_request(
 
     """
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    cfg = BookingLlmConfig(
+    cfg = LlmConfig(
         model="gpt-5-mini",
         reasoning_effort="medium",
         timeout_s=20.0,

@@ -19,16 +19,19 @@ START -> parse -> +-- query_faq -------+
 
 1. A **parse** node extracts one or more sub-queries from the user message, along with
    any constraints: price bounds, duration bounds, booking requirements, and notice
-   time.
+   time. It then embeds the searched sub-queries in one request.
 2. Three **retrieval** nodes run in parallel, one per source (FAQ, amenities,
-   services), each a cosine search over the rows of `info_docs` with that `source`.
+   services), each a cosine search over the rows of `info_docs` with that `source`,
+   using the vectors the parse node produced.
 3. A **merge** node merges and deduplicates the retrieved context.
 4. A **respond** node generates the final answer from the merged context.
 
 Embeddings are produced with OpenAI (`text-embedding-3-small`) and stored in the
 `embedding` column of `info_docs`, a pgvector column in the same Neon database as the
-bookings. A query is embedded through `langchain_openai`'s `OpenAIEmbeddings`, with
-newlines replaced by spaces to match how the rows were embedded. Retrieval is capped by
+bookings. The sub-queries are embedded once per turn, in the parse node, through
+`langchain_openai`'s `OpenAIEmbeddings`, with newlines replaced by spaces to match how
+the rows were embedded. If that request fails, every retriever returns nothing and the
+reply is generated from an empty context. Retrieval is capped by
 `[info.retrieval].top_k` per source and `max_context_items` overall, so a question that
 parses into many sub-queries cannot grow the context without bound. At most `[info.retrieval].max_queries` sub-queries are
 searched. Any past it are named on a `Not searched:` line at the end of the context, so
@@ -77,7 +80,9 @@ otherwise.
 
 Loading is separate: `python -m blue_horizon.load_data.information_pgsql` builds and
 embeds the rows, and it runs on the Parent branch after the booking loader, so a Neon
-branch reset restores the information data together with the bookings.
+branch reset restores the information data together with the bookings. The loader's
+schemas allow no missing values: a gap in a source dataset fails the load rather than
+being defaulted, since a price defaulted to 0 would pass every `max_price` filter.
 
 ## Why a workflow instead of an agent
 

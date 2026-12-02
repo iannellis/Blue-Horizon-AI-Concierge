@@ -167,13 +167,38 @@ class TestFinite:
 
 
 class TestRetrieveErrors:
-    """_retrieve wraps failures in OperationalError."""
+    """embed_queries and retrieve wrap failures in OperationalError."""
 
     def test_embedding_failure_wrapped(self) -> None:
         """An embedding error surfaces as OperationalError."""
         resources = _make_resources(dims_row=(_DIMS,), sources=[])
         embeddings: Any = MagicMock()
-        embeddings.aembed_query = AsyncMock(side_effect=RuntimeError("boom"))
+        embeddings.aembed_documents = AsyncMock(side_effect=RuntimeError("boom"))
         resources._embeddings = embeddings
         with pytest.raises(OperationalError):
-            asyncio.run(resources._retrieve(Source.FAQ, "hi", sql.SQL("TRUE")))
+            asyncio.run(resources.embed_queries(["hi"]))
+
+    def test_embeds_all_queries_in_one_call(self) -> None:
+        """Every sub-query goes in one request, with newlines as spaces."""
+        resources = _make_resources(dims_row=(_DIMS,), sources=[])
+        embeddings: Any = MagicMock()
+        embeddings.aembed_documents = AsyncMock(return_value=[[1.0], [2.0]])
+        resources._embeddings = embeddings
+
+        vectors = asyncio.run(resources.embed_queries(["gym\nhours", "spa"]))
+
+        assert vectors == [[1.0], [2.0]]
+        embeddings.aembed_documents.assert_awaited_once_with(["gym hours", "spa"])
+
+    def test_search_failure_wrapped(self) -> None:
+        """A search error surfaces as OperationalError."""
+        resources = _make_resources(dims_row=(_DIMS,), sources=[])
+        with (
+            patch.object(
+                resources,
+                "_search_with_retry",
+                AsyncMock(side_effect=RuntimeError("boom")),
+            ),
+            pytest.raises(OperationalError),
+        ):
+            asyncio.run(resources.retrieve(Source.FAQ, [1.0], sql.SQL("TRUE")))

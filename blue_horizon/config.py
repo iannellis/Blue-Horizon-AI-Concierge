@@ -99,23 +99,23 @@ class InfoEmbeddingsConfig(FrozenModel):
     max_retries: int
 
 
-class InfoLlmConfig(FrozenModel):
-    """LLM configuration for the information response agent.
+class LlmConfig(FrozenModel):
+    """Chat model settings, shared by every agent that calls an LLM.
 
     Attributes:
         model: Chat model identifier.
+        reasoning_effort: Reasoning effort hint (e.g., low, medium, high).
         timeout_s: Client-side request timeout in seconds.
         max_retries: Retry budget for transient LLM failures.
-        reasoning_effort: Reasoning effort hint (e.g., low, medium, high).
         max_output_tokens: Most tokens one response may generate, reasoning
             tokens included.
 
     """
 
     model: str
+    reasoning_effort: str
     timeout_s: float
     max_retries: int
-    reasoning_effort: str
     max_output_tokens: int = Field(ge=1)
 
 
@@ -211,29 +211,9 @@ class InfoRagConfig(FrozenModel):
 
     retrieval: InfoRetrievalConfig
     embeddings: InfoEmbeddingsConfig
-    llm: InfoLlmConfig
+    llm: LlmConfig
     db: DbConfig
     prompts: InfoPromptsConfig
-
-
-class BookingLlmConfig(FrozenModel):
-    """LLM settings for the booking agent.
-
-    Attributes:
-        model: Chat model identifier.
-        reasoning_effort: Reasoning effort hint metadata.
-        timeout_s: Timeout in seconds for LLM requests.
-        max_retries: Retry count for transient LLM failures.
-        max_output_tokens: Most tokens one response may generate, reasoning
-            tokens included.
-
-    """
-
-    model: str
-    reasoning_effort: str
-    timeout_s: float
-    max_retries: int
-    max_output_tokens: int = Field(ge=1)
 
 
 class BookingAgentConfig(FrozenModel):
@@ -340,7 +320,7 @@ class BookingSqlConfig(FrozenModel):
 
     """
 
-    llm: BookingLlmConfig
+    llm: LlmConfig
     agent: BookingAgentConfig
     prompts: BookingPromptsConfig
     db: DbConfig
@@ -396,25 +376,6 @@ class LoadDataConfig(FrozenModel):
     booking_pgsql: LoadDataBookingConfig
 
 
-class OrchestrationLlmConfig(FrozenModel):
-    """LLM configuration for the router or the injection check.
-
-    Attributes:
-        model: Chat model identifier.
-        reasoning_effort: Reasoning effort hint.
-        timeout_s: Network timeout for one LLM call.
-        max_retries: Retry budget for transient failures.
-        max_output_tokens: Most tokens one response may generate.
-
-    """
-
-    model: str
-    reasoning_effort: str
-    timeout_s: float
-    max_retries: int
-    max_output_tokens: int = Field(ge=1)
-
-
 class OrchestrationRuntimeConfig(FrozenModel):
     """Runtime controls for orchestration retries and timeouts.
 
@@ -448,9 +409,9 @@ class OrchestrationRuntimeConfig(FrozenModel):
     injection_check_timeout_s: float
     info_timeout_s: float
     booking_timeout_s: float
-    llm_concurrency: Annotated[int, Field(ge=1)] = 10
-    unavailable_retry_after_s: Annotated[float, Field(gt=0.0)] = 5.0
-    max_history_turns: PositiveInt = 10
+    llm_concurrency: Annotated[int, Field(ge=1)]
+    unavailable_retry_after_s: Annotated[float, Field(gt=0.0)]
+    max_history_turns: PositiveInt
 
 
 class OrchestrationModerationConfig(FrozenModel):
@@ -530,8 +491,8 @@ class OrchestrationConfig(FrozenModel):
 
     """
 
-    llm: OrchestrationLlmConfig
-    injection_check_llm: OrchestrationLlmConfig
+    llm: LlmConfig
+    injection_check_llm: LlmConfig
     orchestration: OrchestrationRuntimeConfig
     moderation: OrchestrationModerationConfig
     prompts: OrchestrationPromptsConfig

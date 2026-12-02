@@ -38,24 +38,8 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def ensure_pickle_path(path: Path) -> None:
-    """Verify that a pickled data file exists before it is read.
-
-    Args:
-        path: File path that must exist before attempting to unpickle.
-
-    Raises:
-        FileNotFoundError: If the target file is missing.
-
-    """
-    if not path.exists():
-        msg = f"Missing expected pickle at {path}"
-        logger.error(msg)
-        raise FileNotFoundError(msg)
-
-
 def read_pickle_dataframe(path: Path) -> pd.DataFrame:
-    """Verify, then unpickle a data file expected to hold a DataFrame.
+    """Unpickle a data file expected to hold a DataFrame.
 
     ``pd.read_pickle`` can return any pickled object, including a bare
     ``Series`` -- this checks the loaded value against what every pickle in
@@ -73,7 +57,6 @@ def read_pickle_dataframe(path: Path) -> pd.DataFrame:
         TypeError: If the pickle did not contain a DataFrame.
 
     """
-    ensure_pickle_path(path)
     df = pd.read_pickle(path)  # noqa: S301
     if not isinstance(df, pd.DataFrame):
         msg = f"Expected a DataFrame in {path}, got {type(df).__name__}"
@@ -151,14 +134,19 @@ def get_pgsql_conn_string() -> str:
 def build_enum_definition(values: Iterable[str]) -> Composed:
     """Generate an ordered SQL enum definition string.
 
+    Duplicates are dropped, keeping each label's first position.
+
     Args:
         values: Iterable of enum labels that must be preserved in order.
 
     Returns:
         Parenthesized, quoted list suitable for CREATE TYPE AS ENUM.
 
+    Raises:
+        ValueError: If `values` is empty.
+
     """
-    unique_values = list(set(values))
+    unique_values = list(dict.fromkeys(values))
     if not unique_values:
         error_msg = "Enum definitions cannot be empty"
         logger.error(error_msg)
@@ -983,19 +971,18 @@ def reload_sql_tables() -> None:
         seeded_customer_count = (
             load_app_config().load_data.booking_pgsql.seeded_customer_count
         )
+        data_path = get_data_path()
         df_rooms, room_type_values, bed_type_values, room_status_values = (
-            prepare_rooms_dataframe(get_data_path())
+            prepare_rooms_dataframe(data_path)
         )
         df_availability, availability_status_values = (
-            prepare_room_availability_dataframe(
-                get_data_path(),
-            )
+            prepare_room_availability_dataframe(data_path)
         )
         df_accepted_bookings = prepare_accepted_bookings(
-            get_data_path(), df_rooms, df_availability,
+            data_path, df_rooms, df_availability,
         )
         df_customers, new_customer_id_by_source_id = prepare_customers_dataframe(
-            get_data_path(), df_accepted_bookings, seeded_customer_count,
+            data_path, df_accepted_bookings, seeded_customer_count,
         )
         df_bookings = _remap_bookings_to_new_customer_ids(
             df_accepted_bookings, new_customer_id_by_source_id,

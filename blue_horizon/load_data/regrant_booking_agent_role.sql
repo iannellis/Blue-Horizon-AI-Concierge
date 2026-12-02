@@ -89,10 +89,6 @@ BEGIN
     );
 
     -- --- bh_agent_ro: read-only, rooms/room_availability/info_docs -------
-    EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE public.rooms FROM %I', ro_role);
-    EXECUTE format(
-        'REVOKE ALL PRIVILEGES ON TABLE public.room_availability FROM %I', ro_role
-    );
     EXECUTE format(
         'REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM %I', ro_role
     );

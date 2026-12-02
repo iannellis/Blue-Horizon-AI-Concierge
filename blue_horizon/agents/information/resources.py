@@ -12,10 +12,8 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any
 
-import psycopg
 from langchain_openai import OpenAIEmbeddings
 from psycopg import sql
-from psycopg_pool import AsyncConnectionPool, PoolTimeout
 from tenacity import (
     AsyncRetrying,
     before_sleep_log,
@@ -27,7 +25,8 @@ from tenacity import (
 from blue_horizon.agents._lifecycle import require
 from blue_horizon.agents.booking.db_utils import (
     check_credentials,
-    is_transient_conn_error,
+    is_retryable_conn_error,
+    make_pool,
 )
 from blue_horizon.agents.exceptions import ConfigurationError, OperationalError
 from blue_horizon.agents.information.config import build_system_prompt
@@ -35,19 +34,13 @@ from blue_horizon.agents.information.models import RetrievalItem, Source
 from blue_horizon.agents.prompt_utils import load_packaged_text, prompt_resource_path
 
 if TYPE_CHECKING:
+    from psycopg_pool import AsyncConnectionPool
+
     from blue_horizon.config import InfoRagConfig
 
 logger = logging.getLogger(__name__)
 
 _RO_LABEL = "read-only (bh_agent_ro)"
-
-# Connection-level failures; retried only when `is_transient_conn_error` agrees.
-_CONN_ERRORS = (
-    psycopg.OperationalError,
-    psycopg.InterfaceError,
-    PoolTimeout,
-    TimeoutError,
-)
 
 # Score is 1 - cosine distance: higher is more similar.
 _SEARCH_SQL = sql.SQL(
@@ -137,9 +130,14 @@ class InfoRagResources:
             await self._validate_table()
             catalog_categories = await self._fetch_catalog_categories()
             self.system_prompt = await asyncio.to_thread(
-                self._render_system_prompt, catalog_categories,
+                build_system_prompt,
+                top_k=self.top_k,
+                catalog_categories=catalog_categories,
+                prompt_resource=self._system_prompt_resource,
             )
-            self.parser_prompt = await asyncio.to_thread(self._load_parser_prompt)
+            self.parser_prompt = await asyncio.to_thread(
+                load_packaged_text, self._parser_prompt_resource,
+            )
         except (ConfigurationError, OperationalError):
             raise
         except Exception as exc:
@@ -149,35 +147,14 @@ class InfoRagResources:
     async def _open_pool(self) -> None:
         """Open the read-only pool if it is not open yet.
 
-        Built like the booking agent's pools: ``check_connection`` health-checks
-        each checkout and ``max_idle`` retires connections before Neon
-        suspends compute, so a dropped connection never reaches a query.
+        Built by `make_pool`, like the booking agent's pools, so a connection
+        Neon dropped on compute suspension never reaches a query.
 
         """
         if self.pool is not None:
             return
 
-        async def configure_connection(conn: psycopg.AsyncConnection[Any]) -> None:
-            """Enable autocommit on each new connection.
-
-            Args:
-                conn: Newly created async psycopg connection.
-
-            """
-            await conn.set_autocommit(True)
-
-        pool_cfg = self._config.db.pool
-        pool = AsyncConnectionPool(
-            conninfo=self._pgsql_ro_db_url,
-            min_size=pool_cfg.min_size,
-            max_size=pool_cfg.max_size,
-            timeout=pool_cfg.timeout_s,
-            max_idle=pool_cfg.max_idle_s,
-            reconnect_timeout=pool_cfg.reconnect_timeout_s,
-            configure=configure_connection,
-            check=AsyncConnectionPool.check_connection,
-            open=False,
-        )
+        pool = make_pool(self._pgsql_ro_db_url, self._config.db.pool)
         await pool.open()
         self.pool = pool
 
@@ -221,37 +198,6 @@ class InfoRagResources:
             rows = await (await conn.execute(_CATALOG_CATEGORIES_SQL)).fetchall()
         return sorted(r[0] for r in rows if r[0])
 
-    def _render_system_prompt(self, catalog_categories: list[str]) -> str:
-        """Render and return the system prompt string.
-
-        Args:
-            catalog_categories: Category and service type names for the prompt.
-
-        Returns:
-            str: Rendered system prompt.
-
-        Raises:
-            RuntimeError: If prompt resolution or template loading fails.
-
-        """
-        return build_system_prompt(
-            top_k=self.top_k,
-            catalog_categories=catalog_categories,
-            prompt_resource=self._system_prompt_resource,
-        )
-
-    def _load_parser_prompt(self) -> str:
-        """Load and return the parser system prompt from its packaged resource.
-
-        Returns:
-            str: Parser system prompt text.
-
-        Raises:
-            RuntimeError: If the prompt resource cannot be found or read.
-
-        """
-        return load_packaged_text(self._parser_prompt_resource)
-
     async def aclose(self) -> None:
         """Close the pool. Safe to call more than once."""
         if self.pool is not None:
@@ -282,64 +228,47 @@ class InfoRagResources:
         """
         return require(self.parser_prompt, "Parser prompt")
 
-    async def retrieve_faq(self, query: str) -> list[RetrievalItem]:
-        """Retrieve the FAQ rows most similar to a query.
+    async def embed_queries(self, queries: list[str]) -> list[list[float]]:
+        """Embed every sub-query in one request.
 
         Args:
-            query: Natural-language query.
+            queries: Natural-language sub-queries.
 
         Returns:
-            list[RetrievalItem]: FAQ matches with text and metadata.
+            list[list[float]]: One vector per query, in input order.
 
         Raises:
-            OperationalError: If embedding or the search fails.
+            OperationalError: If the embedding request fails.
 
         """
-        return await self._retrieve(Source.FAQ, query, sql.SQL("TRUE"))
+        try:
+            # Newlines become spaces, as they did for the embedded rows.
+            return await self._embeddings.aembed_documents(
+                [query.replace("\n", " ") for query in queries],
+            )
+        except Exception as exc:
+            msg = "Query embedding failed"
+            raise OperationalError(msg) from exc
 
-    async def retrieve_filtered_catalog_items(
-        self,
-        *,
-        source: Source,
-        query: str,
-        filters: sql.Composable,
+    async def retrieve(
+        self, source: Source, vector: list[float], filters: sql.Composable,
     ) -> list[RetrievalItem]:
-        """Retrieve amenity/service rows for a query, restricted by filters.
-
-        Args:
-            source: Source.AMENITIES or Source.SERVICES.
-            query: Natural-language query.
-            filters: SQL condition from `build_filters`.
-
-        Returns:
-            list[RetrievalItem]: Matches with text and metadata for the source.
-
-        Raises:
-            OperationalError: If embedding or the search fails.
-
-        """
-        return await self._retrieve(source, query, filters)
-
-    async def _retrieve(
-        self, source: Source, query: str, filters: sql.Composable,
-    ) -> list[RetrievalItem]:
-        """Embed a query and return the nearest rows of one source.
+        """Return the rows of one source nearest to a query vector.
 
         Args:
             source: Source whose rows are searched.
-            query: Natural-language query.
-            filters: SQL condition the rows must satisfy.
+            vector: Embedded query, from `embed_queries`.
+            filters: SQL condition the rows must satisfy, from `build_filters`
+                (``sql.SQL("TRUE")`` for no constraint).
 
         Returns:
             list[RetrievalItem]: Up to `top_k` matches, most similar first.
 
         Raises:
-            OperationalError: If embedding or the search fails.
+            OperationalError: If the search fails.
 
         """
         try:
-            # Newlines become spaces, as they did for the embedded rows.
-            vector = await self._embeddings.aembed_query(query.replace("\n", " "))
             params = {"q": str(vector), "source": source.value, "k": self.top_k}
             query_sql = _SEARCH_SQL.format(filters=filters)
             rows = await self._search_with_retry(query_sql, params)
@@ -369,9 +298,7 @@ class InfoRagResources:
         pool = require(self.pool, "Information DB pool")
         retry = self._config.db.retry
         async for attempt in AsyncRetrying(
-            retry=retry_if_exception(
-                lambda e: isinstance(e, _CONN_ERRORS) and is_transient_conn_error(e),
-            ),
+            retry=retry_if_exception(is_retryable_conn_error),
             stop=stop_after_attempt(retry.max_transient_retries + 1),
             wait=wait_exponential(multiplier=retry.transient_retry_backoff_s),
             before_sleep=before_sleep_log(logger, logging.WARNING),

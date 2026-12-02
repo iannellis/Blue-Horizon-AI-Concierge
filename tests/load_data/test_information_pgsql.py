@@ -1,7 +1,7 @@
 """Tests for the information pgvector loader helpers.
 
 These tests stay pure with respect to PostgreSQL and embeddings. They cover
-schema validation, record normalization, and the embedded text layout.
+schema validation, record building, and the embedded text layout.
 """
 
 # ruff: noqa: S101
@@ -10,121 +10,107 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from pandera.errors import SchemaErrors
 
 from blue_horizon.agents.information.models import Source
 from blue_horizon.load_data.information_pgsql import (
     _AMENITIES_SCHEMA,
+    _SERVICES_METADATA,
+    _SERVICES_SCHEMA,
     InfoDoc,
     embedding_text,
-    get_amenities_docs,
+    get_catalog_docs,
     get_faq_docs,
-    get_services_docs,
     load_dataframe,
 )
 
 
-def _amenities_frame(index: list[object]) -> pd.DataFrame:
-    """Build a one-row amenities frame whose optional fields are all missing.
+def _amenities_row(**overrides: object) -> dict[str, list[object]]:
+    """Build the columns of a one-row amenities frame.
 
     Args:
-        index: Row index to give the frame.
+        **overrides: Column values replacing the defaults.
 
     Returns:
-        pd.DataFrame: Frame with a name and otherwise empty fields.
+        dict[str, list[object]]: Column name to a one-element value list.
 
     """
-    return pd.DataFrame(
-        {
-            "name": ["Spa Access"],
-            "description": [None],
-            "category": [None],
-            "price": [None],
-            "duration": [None],
-            "availability": [None],
-            "booking_required": [None],
-            "min_notice_hours": [None],
-        },
-        index=index,
-    )
-
-
-def _services_frame(index: list[object]) -> pd.DataFrame:
-    """Build a one-row services frame whose optional fields are all missing.
-
-    Args:
-        index: Row index to give the frame.
-
-    Returns:
-        pd.DataFrame: Frame with a name and otherwise empty fields.
-
-    """
-    return pd.DataFrame(
-        {
-            "name": ["Airport Transfer"],
-            "description": [None],
-            "service_type": [None],
-            "duration_minutes": [None],
-            "price": [None],
-            "department": [None],
-            "booking_required": [None],
-            "min_notice_hours": [None],
-        },
-        index=index,
-    )
+    row: dict[str, object] = {
+        "name": "Spa Access",
+        "description": "All day spa access",
+        "category": "wellness",
+        "price": 60,
+        "duration": 60,
+        "availability": "daily",
+        "booking_required": True,
+        "min_notice_hours": 2,
+    }
+    row.update(overrides)
+    return {key: [value] for key, value in row.items()}
 
 
 class TestLoadDataFrame:
     """load_dataframe validates pickled datasets with Pandera schemas."""
 
-    def test_invalid_numeric_value_exits(self, tmp_path: Path) -> None:
-        """Pandera rejects non-coercible numeric values instead of defaulting them."""
-        path = tmp_path / "amenities.pkl"
-        pd.DataFrame(
-            {
-                "name": ["Spa Access"],
-                "description": ["All day spa access"],
-                "category": ["wellness"],
-                "price": ["free"],
-                "duration": [60],
-                "availability": ["daily"],
-                "booking_required": ["True"],
-                "min_notice_hours": [2],
-            },
-        ).to_pickle(path)
+    def test_invalid_numeric_value_raises(self, tmp_path: Path) -> None:
+        """Pandera rejects non-coercible numeric values instead of defaulting them.
 
-        with pytest.raises(SystemExit):
-            load_dataframe("Amenities", path, _AMENITIES_SCHEMA)
+        Args:
+            tmp_path: Folder for the pickle.
+
+        """
+        path = tmp_path / "amenities.pkl"
+        pd.DataFrame(_amenities_row(price="free")).to_pickle(path)
+
+        with pytest.raises(SchemaErrors):
+            load_dataframe(path, _AMENITIES_SCHEMA)
+
+    def test_missing_price_raises(self, tmp_path: Path) -> None:
+        """A missing price fails the load rather than becoming a $0 price.
+
+        Args:
+            tmp_path: Folder for the pickle.
+
+        """
+        path = tmp_path / "amenities.pkl"
+        pd.DataFrame(_amenities_row(price=None)).to_pickle(path)
+
+        with pytest.raises(SchemaErrors):
+            load_dataframe(path, _AMENITIES_SCHEMA)
+
+    def test_empty_frame_raises(self, tmp_path: Path) -> None:
+        """A dataset with no rows fails the load.
+
+        Args:
+            tmp_path: Folder for the pickle.
+
+        """
+        path = tmp_path / "amenities.pkl"
+        pd.DataFrame(_amenities_row()).iloc[0:0].to_pickle(path)
+
+        with pytest.raises(ValueError, match="no rows"):
+            load_dataframe(path, _AMENITIES_SCHEMA)
+
+    def test_numbers_coerced_to_float(self, tmp_path: Path) -> None:
+        """Integer prices load as floats, matching the embedded text layout.
+
+        Args:
+            tmp_path: Folder for the pickle.
+
+        """
+        path = tmp_path / "amenities.pkl"
+        pd.DataFrame(_amenities_row()).to_pickle(path)
+
+        df = load_dataframe(path, _AMENITIES_SCHEMA)
+
+        assert df["price"].tolist() == [60.0]
 
 
 class TestFaqDocs:
-    """get_faq_docs vectorizes string defaults before InfoDoc creation."""
+    """get_faq_docs builds one record per FAQ row."""
 
-    def test_missing_values_default_cleanly(self) -> None:
-        """Missing FAQ string fields are filled with empty/general defaults."""
-        df = pd.DataFrame(
-            {
-                "question": [None],
-                "answer": [None],
-                "category": [None],
-                "subcategory": [None],
-                "keywords": [None],
-                "last_updated": [None],
-            },
-            index=["faq-1"],
-        )
-
-        doc = get_faq_docs(df)[0]
-
-        assert doc.text == "Question:\n\n\nAnswer:\n"
-        assert doc.metadata == {
-            "category": "general",
-            "subcategory": "general",
-            "keywords": "",
-            "last_updated": "",
-        }
-
-    def test_id_and_source(self) -> None:
-        """The doc id is the stringified row index and the source is FAQ."""
+    def test_text_metadata_id_and_source(self) -> None:
+        """The record carries the Q/A text, the metadata, and the row index."""
         df = pd.DataFrame(
             {
                 "question": ["Q"],
@@ -139,56 +125,55 @@ class TestFaqDocs:
 
         doc = get_faq_docs(df)[0]
 
+        assert doc.text == "Question:\nQ\n\nAnswer:\nA"
+        assert doc.metadata == {
+            "category": "c",
+            "subcategory": "s",
+            "keywords": "k",
+            "last_updated": "2024-01-01",
+        }
         assert doc.doc_id == "7"
         assert doc.source is Source.FAQ
 
 
-class TestAmenitiesDocs:
-    """get_amenities_docs vectorizes defaults for text and numeric metadata."""
+class TestCatalogDocs:
+    """get_catalog_docs maps source columns onto metadata keys."""
 
-    def test_missing_values_default_cleanly(self) -> None:
-        """Missing amenity values are defaulted without row-wise helper calls."""
-        doc = get_amenities_docs(_amenities_frame(["amenity-1"]))[0]
+    def test_services_duration_renamed_and_typed(self, tmp_path: Path) -> None:
+        """`duration_minutes` becomes `duration`, in embedding order, typed.
 
-        assert doc.text == "Name:Spa Access\n\nDescription:\n"
-        assert doc.metadata == {
-            "category": "general",
-            "price": 0.0,
-            "duration": 0.0,
-            "availability": "",
-            "booking_required": "False",
-            "min_notice_hours": 0.0,
-        }
+        Args:
+            tmp_path: Folder for the pickle.
 
-    def test_id_and_source(self) -> None:
-        """The doc id is the stringified row index and the source is amenities."""
-        doc = get_amenities_docs(_amenities_frame([3]))[0]
+        """
+        path = tmp_path / "services.pkl"
+        pd.DataFrame(
+            {
+                "name": ["Airport Transfer"],
+                "description": ["Car to the airport"],
+                "service_type": ["transport"],
+                "duration_minutes": [45],
+                "price": [80.5],
+                "department": ["concierge"],
+                "booking_required": [True],
+                "min_notice_hours": [4],
+            },
+            index=[5],
+        ).to_pickle(path)
+        df = load_dataframe(path, _SERVICES_SCHEMA)
 
-        assert doc.doc_id == "3"
-        assert doc.source is Source.AMENITIES
+        doc = get_catalog_docs(df, Source.SERVICES, _SERVICES_METADATA)[0]
 
-
-class TestServicesDocs:
-    """get_services_docs vectorizes defaults and duration normalization."""
-
-    def test_missing_values_default_cleanly(self) -> None:
-        """Missing service values default cleanly and duration becomes numeric."""
-        doc = get_services_docs(_services_frame(["service-1"]))[0]
-
-        assert doc.text == "Name:Airport Transfer\n\nDescription:\n"
-        assert doc.metadata == {
-            "service_type": "general",
-            "duration": 0.0,
-            "price": 0.0,
-            "department": "general",
-            "booking_required": "False",
-            "min_notice_hours": 0.0,
-        }
-
-    def test_id_and_source(self) -> None:
-        """The doc id is the stringified row index and the source is services."""
-        doc = get_services_docs(_services_frame([5]))[0]
-
+        assert doc.text == "Name:Airport Transfer\n\nDescription:\nCar to the airport"
+        assert list(doc.metadata.items()) == [
+            ("service_type", "transport"),
+            ("duration", 45.0),
+            ("price", 80.5),
+            ("department", "concierge"),
+            ("booking_required", True),
+            ("min_notice_hours", 4.0),
+        ]
+        assert type(doc.metadata["booking_required"]) is bool
         assert doc.doc_id == "5"
         assert doc.source is Source.SERVICES
 

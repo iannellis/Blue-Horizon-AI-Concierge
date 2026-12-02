@@ -26,7 +26,7 @@
 #
 # Testing environment, read by db-integration-tests and the smoke eval:
 #   LANGSMITH_API_KEY    - LangSmith API key for dataset loading and tracing.
-#   GEMINI_API_KEY       - Google Gemini API key for the agent, judge, and Ragas.
+#   GEMINI_API_KEY       - Google Gemini API key for the LLM judge and Ragas metrics only.
 #   OPENAI_API_KEY       - OpenAI API key for the information agent and embeddings.
 #   PGSQL_RW_EVAL_DB_URL - Read-write (bh_agent_rw) PostgreSQL connection string
 #                          for the Development database. Reused by the
@@ -179,9 +179,11 @@ jobs:
 
       - name: Run DB-backed tests
         env:
-          PGSQL_RW_DB_URL: ${{ secrets.PGSQL_RW_EVAL_DB_URL }}
-          PGSQL_RO_DB_URL: ${{ secrets.PGSQL_RO_EVAL_DB_URL }}
-          PGSQL_ROOT_DB_URL: ${{ secrets.PGSQL_ROOT_EVAL_DB_URL }}
+          # tests/conftest.py copies these onto the plain names, and skips
+          # every db_integration test unless all three are set.
+          PGSQL_RW_EVAL_DB_URL: ${{ secrets.PGSQL_RW_EVAL_DB_URL }}
+          PGSQL_RO_EVAL_DB_URL: ${{ secrets.PGSQL_RO_EVAL_DB_URL }}
+          PGSQL_ROOT_EVAL_DB_URL: ${{ secrets.PGSQL_ROOT_EVAL_DB_URL }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: python -m pytest tests/ -m db_integration -q
 

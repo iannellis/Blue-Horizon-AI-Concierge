@@ -11,21 +11,16 @@ for the one test that needs DDL privilege) carries the same risk if it were
 ever pointed at Production directly -- see `blue_horizon/config.py`'s
 `pgsql_root_parent_db_url`, which is deliberately a *different* variable
 reserved for the Parent branch, precisely so it can never collide with this
-one. In CI this is a non-issue: the `db-integration-tests` job in
-`.github/workflows/ci.yml` explicitly maps `PGSQL_RW_EVAL_DB_URL`/
-`PGSQL_RO_EVAL_DB_URL`/`PGSQL_ROOT_EVAL_DB_URL` onto `PGSQL_RW_DB_URL`/
-`PGSQL_RO_DB_URL`/`PGSQL_ROOT_DB_URL` for that job and resets the
-`Development` branch first.
+one.
 
-This hook reproduces that same override locally: when
-`PGSQL_RW_EVAL_DB_URL`/`PGSQL_RO_EVAL_DB_URL`/`PGSQL_ROOT_EVAL_DB_URL` are
-present in the environment, it copies each onto its plain-named counterpart
-before any test reads them, so `db_integration` tests land on the
-`Development` branch by default instead. It is a no-op wherever the eval URL
-is not set (e.g. the `unit-tests` CI job, which never defines any of them, or
-a developer who hasn't added `PGSQL_ROOT_EVAL_DB_URL` locally -- in which
-case `root_db_url`-gated tests just skip, same as if `PGSQL_ROOT_DB_URL` were
-never set at all).
+`pytest_configure` copies `PGSQL_RW_EVAL_DB_URL`/`PGSQL_RO_EVAL_DB_URL`/
+`PGSQL_ROOT_EVAL_DB_URL` onto their plain-named counterparts before any test
+reads them, so `db_integration` tests land on the `Development` branch. The
+`db-integration-tests` job in `.github/workflows/ci.yml` sets the same three
+`_EVAL` variables, so CI and a developer machine take one path.
+`pytest_collection_modifyitems` skips every `db_integration` test unless all
+three are set: copying only some of them would split one run across two
+branches, and copying none would leave `.env`'s Production URLs in place.
 
 It must call `load_dotenv()` itself, first, rather than relying on the
 environment already having these variables when pytest starts. Without that
@@ -57,6 +52,7 @@ from __future__ import annotations
 
 import os
 
+import pytest
 from dotenv import load_dotenv
 
 _EVAL_URL_OVERRIDES = {
@@ -85,3 +81,21 @@ def pytest_configure(config: object) -> None:  # noqa: ARG001
             os.environ[target_var] = eval_url
 
     os.environ["AXIOM_API_KEY"] = ""
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Skip `db_integration` tests unless every eval database URL is set.
+
+    Args:
+        items: Collected test items, modified in place.
+
+    """
+    missing = [var for var in _EVAL_URL_OVERRIDES.values() if not os.environ.get(var)]
+    if not missing:
+        return
+    skip = pytest.mark.skip(
+        reason=f"db_integration needs {', '.join(missing)}; not using .env's URLs",
+    )
+    for item in items:
+        if "db_integration" in item.keywords:
+            item.add_marker(skip)

@@ -179,10 +179,10 @@ Gotchas that have each cost real debugging time:
   first call executes, the rest silently return the cached checkpoint. Use any other key
   name.
 - **A local `.env` points `PGSQL_RW_DB_URL` and `PGSQL_RO_DB_URL` at Production,** because
-  that is what running the app locally needs. `tests/conftest.py` copies the `_EVAL`
-  suffixed variables over them before any test runs, but only when all three are set. Set
-  them locally before running `db_integration` by hand, or the suite books and cancels
-  real rows in Production.
+  that is what running the app locally needs. `tests/conftest.py` copies the three `_EVAL`
+  suffixed variables over them before any test runs, and skips every `db_integration`
+  test unless all three are set. CI sets the same three. Set them locally to run the
+  suite by hand.
 - **`PGSQL_ROOT_PARENT_DB_URL` is not `PGSQL_ROOT_DB_URL`.** The first addresses the
   Parent branch and is read only by the data loader. The second addresses whatever branch
   a test run targets. `reload_sql_tables` must never run against a branch that gets reset

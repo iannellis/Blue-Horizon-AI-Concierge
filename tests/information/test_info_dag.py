@@ -1,7 +1,8 @@
 """Tests for the information DAG's wiring, with the LLMs and database faked.
 
 The parse node embeds the sub-queries once and every retriever searches with
-those vectors; an embedding failure leaves every retriever empty.
+those vectors; an embedding failure leaves every retriever empty. Catalog
+retrievers filter each item's search by that item's own constraints.
 """
 
 # ruff: noqa: S101
@@ -68,11 +69,14 @@ def _fake_resources(*, embed_error: bool = False) -> MagicMock:
     return resources
 
 
-def _run(resources: MagicMock) -> dict[str, Any]:
+def _run(
+    resources: MagicMock, items: list[ParsedItem] | None = None,
+) -> dict[str, Any]:
     """Build the DAG with fake LLMs and run one turn.
 
     Args:
         resources: Fake resources from `_fake_resources`.
+        items: Items the fake parser returns; defaults to unconstrained gym, spa.
 
     Returns:
         dict[str, Any]: Final graph state.
@@ -81,7 +85,7 @@ def _run(resources: MagicMock) -> dict[str, Any]:
     parser = MagicMock()
     parser.ainvoke = AsyncMock(
         return_value=ParsedRequest(
-            items=[ParsedItem(query="gym"), ParsedItem(query="spa")],
+            items=items or [ParsedItem(query="gym"), ParsedItem(query="spa")],
         ),
     )
     model = MagicMock()
@@ -126,3 +130,23 @@ class TestEmbedOnce:
         resources.retrieve.assert_not_awaited()
         assert state["top_results"] == []
         assert state["messages"][-1].content == "ok"
+
+
+class TestPerItemFilters:
+    """Each item's constraints filter only that item's catalog search."""
+
+    def test_constraint_on_one_item_does_not_filter_another(self) -> None:
+        """A price cap on gym filters the gym search, not the spa search."""
+        resources = _fake_resources()
+
+        items = [ParsedItem(query="gym", max_price=20), ParsedItem(query="spa")]
+        _run(resources, items)
+
+        filters = {
+            (call.args[0], tuple(call.args[1])): call.args[2].as_string(None)
+            for call in resources.retrieve.await_args_list
+        }
+        gym, spa = (tuple(vector) for vector in _VECTORS)
+        assert "price" in filters[Source.SERVICES, gym]
+        assert filters[Source.SERVICES, spa] == "TRUE"
+        assert filters[Source.FAQ, gym] == "TRUE"

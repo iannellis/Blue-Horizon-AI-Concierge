@@ -153,22 +153,24 @@ class ParsedState(InfoState):
     """State after the parse node: the parsed query and its embeddings.
 
     Attributes:
-        parsed: Sub-queries and constraints parsed from the guest's message.
-        query_vectors: One embedding per searched sub-query, shared by the
-            three retrievers. Empty if embedding failed.
+        parsed: Sub-queries and merged constraints, the summary the eval scores.
+        items: The searched topics, each with the constraints its search uses.
+        query_vectors: One embedding per item, shared by the three retrievers.
+            Empty if embedding failed.
 
     """
 
     parsed: ParsedQuery
+    items: list[ParsedItem]
     query_vectors: list[list[float]]
 
 
 def merge_items(items: list[ParsedItem]) -> ParsedQuery:
-    """Combine per-item constraints into the single filter set retrieval applies.
+    """Combine per-item constraints into one request-wide summary.
 
-    One filter set serves every query vector, so a bound survives only if every
-    item has it: an item without a bound would otherwise lose valid matches.
-    Where all items have a bound, the loosest one is kept for the same reason.
+    Retrieval filters each item by its own constraints; this summary is what
+    the eval compares with its labels. A bound survives only if every item has
+    it, and where all items have one, the loosest is kept.
 
     Args:
         items: Parsed topics, each with its own constraints.

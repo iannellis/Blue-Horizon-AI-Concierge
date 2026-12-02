@@ -1,10 +1,10 @@
 """Info expected filters evaluator for Blue Horizon hotel agent.
 
-The information agent is a fixed DAG: its parser extracts one set of
-amenity/service constraints per turn, and both catalog retrievers build their
-SQL filter from that same parsed query. This module compares those parsed
-constraints, read from the parser's tool-summary entry, against the filters a
-dataset turn expects.
+The information agent is a fixed DAG: its parser extracts amenity/service
+constraints per topic, the catalog retrievers filter each topic by its own, and
+`merge_items` folds them into one parsed query. This module compares that
+merged query's constraints, read from the parser's tool-summary entry, against
+the filters a dataset turn expects.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from eval.config import EvalConfig
     from eval.models import TurnOutput
 
-# ParsedQuery fields that become retrieval filters (every field but `queries`).
+# ParsedQuery constraint fields (every field but `queries`).
 _FILTER_KEYS = (
     "booking_required",
     "min_price",

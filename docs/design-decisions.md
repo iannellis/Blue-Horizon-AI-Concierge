@@ -1541,6 +1541,22 @@ duration rather than a time budget. The other is a label that treats a '30-minut
 as an exact duration when another item is present, while a lone bite is labelled a
 cap; no per-item rule can satisfy both.
 
+### Each topic is now searched with its own constraints
+
+**Status:** adopted.
+
+With one filter set for the whole request, a constraint on one topic had to be
+dropped or loosened for every other: a '$20 snack and a spa treatment' request lost
+the snack's price cap because the spa had none, and the guest got snacks over budget.
+Now that the parser reports constraints per topic, the catalog retrievers search each
+topic's vector with that topic's own filters, and the cap applies to the snack alone.
+
+`merge_items` still folds the topics into one summary. Nothing retrieves with it any
+more; it is what the filter metric compares with its labels, so the labels and the
+metric stayed unchanged. That metric now scores the parser's output rather than the
+exact filters a search used. A label written per topic would close the gap, at the
+cost of relabelling every multi-topic turn.
+
 ### Tooling choices
 
 | Choice | Replaced | Reason |

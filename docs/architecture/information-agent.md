@@ -19,13 +19,12 @@ START -> parse -> +-- query_faq -------+
 
 1. A **parse** node splits the user message into items, one per topic, each with a
    search string and the constraints the guest put on that item: price bounds,
-   duration bounds, booking requirements, and notice time. `merge_items` (in
-   `information/models.py`) then combines the items' constraints into the one filter
-   set the retrievers apply, and the node embeds the searched sub-queries in one
-   request.
+   duration bounds, booking requirements, and notice time. The node embeds the
+   searched items' strings in one request.
 2. Three **retrieval** nodes run in parallel, one per source (FAQ, amenities,
    services), each a cosine search over the rows of `info_docs` with that `source`,
-   using the vectors the parse node produced.
+   using the vectors the parse node produced. Amenities and services search each
+   item's vector with that item's own constraints.
 3. A **merge** node merges and deduplicates the retrieved context.
 4. A **respond** node generates the final answer from the merged context.
 
@@ -46,7 +45,7 @@ with a relevant result one card before any topic gets a second, and names the to
 that did not fit in `top_k` cards.
 
 Each search is one SQL statement of the form `WHERE source = ... AND <filters> ORDER BY
-embedding <=> query LIMIT top_k`. The score is `1 - cosine distance`. The parsed
+embedding <=> query LIMIT top_k`. The score is `1 - cosine distance`. The item's
 constraints become the filter clause: `build_filters` turns price bounds, duration
 bounds, the booking requirement, and the notice time into plain SQL over `STORED`
 generated columns of `info_docs` (`price`, `duration`, `min_notice_hours`,
@@ -131,13 +130,13 @@ anything took several rounds of prompt work: an over-eager parser that invents a
 suite's `info_expected_filters_pass_rate` metric exists to hold that line, comparing the
 parser's extracted filters against hand-labelled expectations per turn.
 
-The parser no longer decides how constraints combine across topics. It reports each
-item's constraints separately, and `merge_items` combines them in code: a bound
-survives only if every item has one, and then the loosest is kept (the smallest floor,
-the largest cap), because one filter set serves every item's search and a tighter bound
-would hide valid matches for some item. Booking survives only when every item agrees.
-So a question with no constraints, asked alongside a constrained one, clears every
-filter.
+The parser does not combine constraints across topics. It reports each item's
+constraints separately, and each item is searched with its own, so a "$20 snack and a
+spa treatment" request caps the snack's price without filtering the spa. For the eval,
+`merge_items` (in `information/models.py`) also folds the items into one summary, the
+`parsed` query the filter metric compares with its labels: a bound survives only if
+every item has one, and then the loosest is kept (the smallest floor, the largest cap).
+Booking survives only when every item agrees.
 
 The no-match response was separately softened. An early version replied with a blunt
 "I could not find exactly what you requested", which is accurate but unhelpful; the

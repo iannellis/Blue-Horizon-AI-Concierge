@@ -14,7 +14,7 @@ from blue_horizon.agents._llm import build_chat_model
 from blue_horizon.agents.exceptions import OperationalError
 from blue_horizon.agents.information.models import (
     InfoState,
-    ParsedQuery,
+    ParsedItem,
     ParsedRequest,
     ParsedState,
     RetrievalItem,
@@ -154,9 +154,9 @@ def build_info_agent(  # noqa: C901, PLR0915
     ) -> Callable[..., Awaitable[dict[str, Any]]]:
         """Create a retrieval node for one information source.
 
-        FAQ has no metadata filters; amenities and services build filters
-        from the parsed query's constraints before retrieving. Each node
-        searches with the vectors the parse node embedded.
+        FAQ has no metadata filters; amenities and services search each
+        item's vector with that item's own constraints, so a bound the user
+        put on one topic never filters another.
 
         Args:
             source: Which source to query (FAQ, AMENITIES, or SERVICES).
@@ -169,33 +169,30 @@ def build_info_agent(  # noqa: C901, PLR0915
         tool_name = f"query_{source.value}"
 
         async def _node(state: ParsedState) -> dict[str, Any]:
-            """Retrieve `source` for every embedded sub-query, deduplicated by text.
+            """Retrieve `source` for every embedded item, deduplicated by text.
 
-            Each query vector is searched independently; results are merged,
-            keeping the highest-scoring item when the same text is returned
-            by multiple queries.
+            Each item's vector is searched independently with that item's
+            filters; results are merged, keeping the highest-scoring item when
+            the same text is returned by multiple items.
 
             Args:
-                state: Parsed state with the query vectors and constraints.
+                state: Parsed state with the items and their query vectors.
 
             Returns:
                 State patch with deduplicated results for the given source.
 
             """
-            parsed = state["parsed"]
-            filters = sql.SQL("TRUE")
-            if source is not Source.FAQ:
-                filters = build_filters(
-                    booking_required=parsed.booking_required,
-                    min_price=parsed.min_price,
-                    max_price=parsed.max_price,
-                    max_notice_hours=parsed.max_notice_hours,
-                    min_duration_minutes=parsed.min_duration_minutes,
-                    max_duration_minutes=parsed.max_duration_minutes,
-                )
             pending = [
-                resources.retrieve(source, vector, filters)
-                for vector in state["query_vectors"]
+                resources.retrieve(
+                    source,
+                    vector,
+                    sql.SQL("TRUE")
+                    if source is Source.FAQ
+                    else build_filters(**item.model_dump(exclude={"query"})),
+                )
+                for item, vector in zip(
+                    state["items"], state["query_vectors"], strict=False,
+                )
             ]
             try:
                 batches = cast(
@@ -219,11 +216,12 @@ def build_info_agent(  # noqa: C901, PLR0915
     async def parse_node(state: InfoState) -> dict[str, Any]:
         """Parse the user request into sub-queries and constraints, then embed them.
 
-        The parser extracts constraints per topic; `merge_items` combines them
-        into the one filter set the retrievers apply.
+        The parser extracts constraints per topic, and each kept item is
+        searched with its own. `merge_items` also combines them into `parsed`,
+        the one summary the eval scores against its labels.
 
-        Sub-queries past `max_queries` are cut from the search and kept in
-        `dropped_queries` so the reply can name them. The kept sub-queries are
+        Items past `max_queries` are cut from the search and kept in
+        `dropped_queries` so the reply can name them. The kept items are
         embedded here, once, so the three retrievers share the vectors. If
         embedding fails, no vectors are passed on and every retriever returns
         nothing, as each would have had it embedded the queries itself.
@@ -232,8 +230,8 @@ def build_info_agent(  # noqa: C901, PLR0915
             state: Current info state with conversation messages.
 
         Returns:
-            State patch with the parsed query, its query vectors, and any
-            dropped sub-queries.
+            State patch with the parsed summary, the kept items, their query
+            vectors, and any dropped sub-queries.
 
         """
         try:
@@ -246,10 +244,12 @@ def build_info_agent(  # noqa: C901, PLR0915
                     ],
                 ),
             )
-            parsed = merge_items(request.items)
+            items = request.items
         except Exception as exc:  # noqa: BLE001
             _log_node_failure("parse", exc)
-            parsed = ParsedQuery(queries=[_latest_user_text(state["messages"])])
+            items = [ParsedItem(query=_latest_user_text(state["messages"]))]
+        parsed = merge_items(items)
+        items = items[:max_queries]
 
         dropped = parsed.queries[max_queries:]
         if dropped:
@@ -269,6 +269,7 @@ def build_info_agent(  # noqa: C901, PLR0915
             vectors = []
         return {
             "parsed": parsed,
+            "items": items,
             "query_vectors": vectors,
             "dropped_queries": dropped,
         }

@@ -6,7 +6,6 @@
 #
 # Secrets this workflow reads, all scoped to the Testing environment:
 #   LANGSMITH_API_KEY    - LangSmith API key for tracing.
-#   GEMINI_API_KEY       - Google Gemini API key for the agent.
 #   OPENAI_API_KEY       - OpenAI API key for the information agent and embeddings.
 #   PGSQL_RW_EVAL_DB_URL - Read-write (bh_agent_rw) PostgreSQL connection string
 #                          for the eval database.
@@ -56,7 +55,6 @@ jobs:
           LANGSMITH_TRACING: "false"
           LANGCHAIN_PROJECT: github-evals-full
           LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PGSQL_RW_EVAL_DB_URL: ${{ secrets.PGSQL_RW_EVAL_DB_URL }}

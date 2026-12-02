@@ -17,7 +17,7 @@ import asyncio
 import datetime as dt
 import os
 import platform
-from typing import Any, LiteralString
+from typing import TYPE_CHECKING, Any, LiteralString
 
 import psycopg
 import pytest
@@ -28,6 +28,9 @@ from blue_horizon.agents.booking.search import (
     build_search_args_model,
     run_room_search,
 )
+
+if TYPE_CHECKING:
+    from decimal import Decimal
 
 pytestmark = pytest.mark.db_integration
 
@@ -113,10 +116,26 @@ def _scalar(sql: LiteralString) -> Any:  # noqa: ANN401
         That value.
 
     """
+    rows = _rows(sql)
+    assert rows
+    return rows[0][0]
+
+
+def _rows(
+    sql: LiteralString, params: dict[str, Any] | None = None,
+) -> list[tuple[Any, ...]]:
+    """Run a query as the read-only role.
+
+    Args:
+        sql: The query.
+        params: Its bound parameters, if any.
+
+    Returns:
+        Every result row.
+
+    """
     with psycopg.connect(_ro_url()) as conn:
-        row = conn.execute(sql).fetchone()
-    assert row is not None
-    return row[0]
+        return conn.execute(sql, params).fetchall()
 
 
 class TestRoomsMetadata:
@@ -211,3 +230,57 @@ class TestSearch:
         assert all(
             set(room) == _ROOM_FIELDS | _STAY_FIELDS for room in dated["rooms"]
         )
+
+    def test_room_with_an_unavailable_night_does_not_match(
+        self, meta: RoomsMetadata,
+    ) -> None:
+        """A room with one non-Available night in the range is not returned."""
+        # Strictly inside the window, so a range around it stays searchable.
+        blocked = _rows(
+            "SELECT r.room_number, ra.date FROM room_availability AS ra "
+            "JOIN rooms AS r ON r.room_id = ra.room_id "
+            "WHERE ra.status <> 'Available' "
+            "AND ra.date > %(first)s AND ra.date < %(last)s "
+            "ORDER BY ra.date, r.room_number LIMIT 1",
+            {"first": meta.first_night, "last": meta.last_night},
+        )
+        assert blocked, "no non-Available night inside the window"
+        room_number, night = blocked[0]
+        result = _search(
+            meta,
+            check_in=(night - dt.timedelta(days=1)).isoformat(),
+            check_out=(night + dt.timedelta(days=2)).isoformat(),
+            room_numbers=[room_number],
+        )
+        assert result["status"] == "ok"
+        assert result["matching_count"] == 0
+
+    def test_max_nightly_price_caps_every_night(self, meta: RoomsMetadata) -> None:
+        """Every night of every returned room costs at most the cap."""
+        check_in, check_out = dt.date(2025, 6, 1), dt.date(2025, 6, 4)
+        stay = {"check_in": check_in, "check_out": check_out}
+        cap: Decimal = _rows(
+            "SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY price) "
+            "FROM room_availability WHERE status = 'Available' "
+            "AND date >= %(check_in)s AND date < %(check_out)s",
+            stay,
+        )[0][0]
+        result = _search(
+            meta,
+            check_in=check_in.isoformat(),
+            check_out=check_out.isoformat(),
+            max_nightly_price=float(cap),
+            limit=_MAX_RESULTS,
+        )
+        assert result["rooms"]
+        returned = [room["room_number"] for room in result["rooms"]]
+        priciest_nights = _rows(
+            "SELECT MAX(ra.price) FROM room_availability AS ra "
+            "JOIN rooms AS r ON r.room_id = ra.room_id "
+            "WHERE r.room_number = ANY(%(rooms)s) "
+            "AND ra.date >= %(check_in)s AND ra.date < %(check_out)s "
+            "GROUP BY r.room_number",
+            {**stay, "rooms": returned},
+        )
+        assert len(priciest_nights) == len(returned)
+        assert all(price <= cap for (price,) in priciest_nights)

@@ -16,8 +16,6 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any, Literal
 
-import psycopg
-from psycopg_pool import PoolTimeout
 from tenacity import (
     AsyncRetrying,
     before_sleep_log,
@@ -26,7 +24,10 @@ from tenacity import (
     wait_exponential,
 )
 
-from blue_horizon.agents.booking.db_utils import is_transient_conn_error
+from blue_horizon.agents.booking.db_utils import (
+    CONN_ERRORS,
+    is_retryable_conn_error,
+)
 from blue_horizon.agents.booking.search import run_room_search
 
 if TYPE_CHECKING:
@@ -43,15 +44,6 @@ logger = logging.getLogger(__name__)
 # could move. "invalid_arguments" is produced by the tool layer, which rejects
 # arguments before this module sees them.
 SqlErrorKind = Literal["unavailable", "invalid_arguments", "unexpected"]
-
-# Exceptions that mean the connection, not the query, failed. Only these are
-# candidates for a retry, and only when `is_transient_conn_error` agrees.
-_CONN_ERRORS = (
-    psycopg.OperationalError,
-    psycopg.InterfaceError,
-    PoolTimeout,
-    TimeoutError,
-)
 
 
 async def search_rooms_with_retry(
@@ -91,7 +83,7 @@ async def search_rooms_with_retry(
     started = time.perf_counter()
     try:
         async for attempt in AsyncRetrying(
-            retry=retry_if_exception(_is_retryable),
+            retry=retry_if_exception(is_retryable_conn_error),
             stop=stop_after_attempt(retry.max_transient_retries + 1),
             wait=wait_exponential(multiplier=retry.transient_retry_backoff_s),
             before_sleep=before_sleep_log(logger, logging.WARNING),
@@ -115,7 +107,7 @@ async def search_rooms_with_retry(
                 )
                 return result
 
-    except _CONN_ERRORS as exc:
+    except CONN_ERRORS as exc:
         # One line, no traceback: the stack under a pool checkout is
         # psycopg_pool internals and says nothing the exception does not.
         timing = _timing(started)
@@ -143,20 +135,6 @@ async def search_rooms_with_retry(
     # Unreachable: AsyncRetrying either returns from the loop body or
     # reraises. Kept so a broken assumption fails closed, not silently.
     return _sql_error_result(failure_message, error_kind="unexpected")
-
-
-def _is_retryable(exc: BaseException) -> bool:
-    """Decide whether a failed attempt is worth retrying.
-
-    Args:
-        exc: The exception the attempt raised.
-
-    Returns:
-        bool: True for a connection-level error that `is_transient_conn_error`
-        classifies as transient.
-
-    """
-    return isinstance(exc, _CONN_ERRORS) and is_transient_conn_error(exc)
 
 
 async def _search_once(

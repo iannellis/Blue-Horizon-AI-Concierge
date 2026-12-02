@@ -245,3 +245,47 @@ class TestFindBookingForRoomsPoolAcquisitionFailure:
             write_ops.find_booking_for_rooms(pool, customer_id=1, rooms=[]),
         )
         assert result is None
+
+
+# ---------------------------------------------------------------------------
+# A room-stay named twice is refused before the database is reached
+# ---------------------------------------------------------------------------
+
+
+class TestRepeatedRoomStayRefused:
+    """`cancel_booking` and `modify_booking` refuse a repeated `booking_room_id`.
+
+    A trim listed twice would subtract its refund from `total_amount` twice.
+    The pool here fails to connect, so a `BookingWriteError` rather than a
+    `BookingUnavailableError` proves the refusal happens first.
+    """
+
+    def test_cancel_booking_refuses_repeated_room_stay(self) -> None:
+        """Two instructions for one room-stay are refused."""
+        pool = _pool_that_fails_to_connect(PoolTimeout("no connection"))
+        trim = write_ops.CancelRoomInstruction(
+            booking_room_id=5, new_check_out=dt.date(2024, 1, 2),
+        )
+        with pytest.raises(write_ops.BookingWriteError, match="only once"):
+            asyncio.run(
+                write_ops.cancel_booking(
+                    pool, customer_id=1, booking_id=1, rooms=[trim, trim],
+                ),
+            )
+
+    def test_modify_booking_refuses_repeated_room_stay(self) -> None:
+        """Two replacements for one room-stay are refused."""
+        pool = _pool_that_fails_to_connect(PoolTimeout("no connection"))
+        change = write_ops.ModifyRoomInstruction(
+            booking_room_id=5,
+            new_room_id=1,
+            new_room_number=101,
+            new_check_in=dt.date(2024, 1, 1),
+            new_check_out=dt.date(2024, 1, 3),
+        )
+        with pytest.raises(write_ops.BookingWriteError, match="only once"):
+            asyncio.run(
+                write_ops.modify_booking(
+                    pool, customer_id=1, booking_id=1, changes=[change, change],
+                ),
+            )

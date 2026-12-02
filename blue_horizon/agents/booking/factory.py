@@ -12,11 +12,14 @@ neither see nor set them.
 
 from __future__ import annotations
 
-import datetime as dt
+# Kept out of the TYPE_CHECKING block despite TC003, for the same reason as
+# `RunnableConfig` below: the request TypedDicts' `dt.date` fields are
+# resolved at runtime when `@tool` builds each tool's schema.
+import datetime as dt  # noqa: TC003
 import json
 import logging
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Required, TypedDict
+from typing import TYPE_CHECKING, Annotated, Any, Required, TypedDict
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
@@ -34,6 +37,7 @@ from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig  # noqa: TC002
 from langchain_core.tools import StructuredTool, tool
 from psycopg.rows import dict_row
+from pydantic import Field
 
 from blue_horizon.agents._lifecycle import require
 from blue_horizon.agents._llm import build_chat_model
@@ -71,8 +75,8 @@ class BookingRoomRequest(TypedDict):
     """
 
     room_number: int
-    check_in: str
-    check_out: str
+    check_in: dt.date
+    check_out: dt.date
 
 
 class CancelRoomRequest(TypedDict, total=False):
@@ -88,8 +92,8 @@ class CancelRoomRequest(TypedDict, total=False):
     """
 
     booking_room_id: Required[int]
-    new_check_in: str
-    new_check_out: str
+    new_check_in: dt.date
+    new_check_out: dt.date
 
 
 class ModifyRoomRequest(TypedDict):
@@ -106,8 +110,8 @@ class ModifyRoomRequest(TypedDict):
 
     booking_room_id: int
     new_room_number: int
-    new_check_in: str
-    new_check_out: str
+    new_check_in: dt.date
+    new_check_out: dt.date
 
 
 def _identity_from_config(config: RunnableConfig) -> tuple[int, str]:
@@ -203,7 +207,7 @@ def build_booking_agent(
 
     @tool(parse_docstring=True)
     async def propose_booking(
-        rooms: list[BookingRoomRequest],
+        rooms: Annotated[list[BookingRoomRequest], Field(min_length=1)],
         config: RunnableConfig,
     ) -> dict[str, Any]:
         """Price a booking and store it for the guest to review and confirm.
@@ -233,8 +237,8 @@ def build_booking_agent(
                         resources.get_write_pool(), r["room_number"],
                     ),
                     room_number=r["room_number"],
-                    check_in=dt.date.fromisoformat(r["check_in"]),
-                    check_out=dt.date.fromisoformat(r["check_out"]),
+                    check_in=r["check_in"],
+                    check_out=r["check_out"],
                 )
                 for r in rooms
             ]
@@ -247,9 +251,7 @@ def build_booking_agent(
                 limit=resources.room_night_limit,
                 booking_id=None,
                 nights_before=0,
-                nights_after=sum(
-                    (stay.check_out - stay.check_in).days for stay in priced
-                ),
+                nights_after=sum(stay.nights for stay in priced),
             )
         except write_ops.BookingWriteError as exc:
             return _tool_refusal("propose_booking", exc)
@@ -318,7 +320,7 @@ def build_booking_agent(
     @tool(parse_docstring=True)
     async def propose_modification(
         booking_id: int,
-        changes: list[ModifyRoomRequest],
+        changes: Annotated[list[ModifyRoomRequest], Field(min_length=1)],
         config: RunnableConfig,
     ) -> dict[str, Any]:
         """Price a room/date change and store it for the guest to review.
@@ -511,7 +513,7 @@ async def _room_id_for_number(pool: Any, room_number: int) -> int:  # noqa: ANN4
 
 
 def _require_bookable_dates(
-    resources: BookingSqlResources, stays: list[tuple[str, str]],
+    resources: BookingSqlResources, stays: list[tuple[dt.date, dt.date]],
 ) -> None:
     """Refuse a stay outside the availability window, naming the window.
 
@@ -520,7 +522,7 @@ def _require_bookable_dates(
 
     Args:
         resources: Supplies the rooms metadata read at startup.
-        stays: `(check_in, check_out)` ISO date pairs the model supplied.
+        stays: `(check_in, check_out)` date pairs the model supplied.
 
     Raises:
         write_ops.BookingWriteError: If any stay falls outside the window.
@@ -529,9 +531,7 @@ def _require_bookable_dates(
     """
     meta = require(resources.rooms_metadata, "BookingSqlResources")
     for check_in, check_out in stays:
-        problem = date_window_problem(
-            meta, dt.date.fromisoformat(check_in), dt.date.fromisoformat(check_out),
-        )
+        problem = date_window_problem(meta, check_in, check_out)
         if problem is not None:
             raise write_ops.BookingWriteError(problem)
 
@@ -613,16 +613,19 @@ async def _price_cancellation(
 
     Raises:
         write_ops.BookingWriteError: If a referenced `booking_room_id` is not
-            on this booking, or a trim does not touch an original edge.
+            on this booking or appears twice, or a trim does not touch an
+            original edge.
 
     """
     existing = {room.booking_room_id: room for room in booking.rooms}
 
     if rooms is None:
         summary_rooms = [
-            write_ops.serialize_priced_stay(_as_priced(room)) for room in booking.rooms
+            write_ops.serialize_priced_stay(room) for room in booking.rooms
         ]
         return None, summary_rooms, booking.total_amount
+
+    write_ops.require_distinct_room_stays(r["booking_room_id"] for r in rooms)
 
     instructions: list[write_ops.CancelRoomInstruction] = []
     summary_rooms = []
@@ -633,22 +636,12 @@ async def _price_cancellation(
             msg = "That room-stay is not on this booking."
             raise write_ops.BookingWriteError(msg)
 
-        new_check_in = (
-            dt.date.fromisoformat(request["new_check_in"])
-            if "new_check_in" in request
-            else None
-        )
-        new_check_out = (
-            dt.date.fromisoformat(request["new_check_out"])
-            if "new_check_out" in request
-            else None
-        )
         instruction = write_ops.CancelRoomInstruction(
-            booking_room_id=row.booking_room_id,
-            new_check_in=new_check_in,
-            new_check_out=new_check_out,
+            booking_room_id=request["booking_room_id"],
+            new_check_in=request.get("new_check_in"),
+            new_check_out=request.get("new_check_out"),
         )
-        refund = await _refund_preview(pool, row, instruction)
+        refund = await write_ops.preview_refund(pool, row, instruction)
         instructions.append(instruction)
         total += refund
         summary_rooms.append(
@@ -659,72 +652,6 @@ async def _price_cancellation(
         )
 
     return instructions, summary_rooms, total
-
-
-async def _refund_preview(
-    pool: AsyncConnectionPool[Any],
-    row: write_ops.RoomStaySummary,
-    instruction: write_ops.CancelRoomInstruction,
-) -> Decimal:
-    """Preview the refund a cancel instruction would produce, without locking.
-
-    Shares `write_ops.resolve_trim`'s edge-validation and refund-range math
-    with the commit path, but reads without `FOR UPDATE` since a proposal
-    never writes. The commit re-validates under lock; this is display-only.
-
-    Args:
-        pool: Read-write booking database pool (`bh_agent_rw`).
-        row: The existing room-stay being cancelled or trimmed.
-        instruction: The requested cancellation or trim.
-
-    Returns:
-        Decimal: The amount this instruction would refund.
-
-    Raises:
-        write_ops.BookingWriteError: If the instruction would leave a
-            mid-stay hole.
-        write_ops.BookingUnavailableError: If the database could not be
-            reached.
-
-    """
-    trim = write_ops.resolve_trim(
-        instruction, check_in=row.check_in, check_out=row.check_out,
-    )
-    if trim is None:
-        return row.total_amount
-
-    with write_ops.reraise_operational_as_unavailable():
-        async with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                """
-                SELECT COALESCE(SUM(price), 0) AS refund
-                FROM room_availability
-                WHERE room_id = %s AND date >= %s AND date < %s
-                """,
-                (row.room_id, trim.released_start, trim.released_end),
-            )
-            result = await cur.fetchone()
-    return result["refund"]
-
-
-def _as_priced(room: write_ops.RoomStaySummary) -> write_ops.PricedRoomStay:
-    """Adapt a `RoomStaySummary` for reuse with `write_ops.serialize_priced_stay`.
-
-    Args:
-        room: Existing room-stay summary.
-
-    Returns:
-        write_ops.PricedRoomStay: Equivalent priced stay.
-
-    """
-    return write_ops.PricedRoomStay(
-        booking_room_id=room.booking_room_id,
-        room_id=room.room_id,
-        room_number=room.room_number,
-        check_in=room.check_in,
-        check_out=room.check_out,
-        total_amount=room.total_amount,
-    )
 
 
 async def _price_modification(
@@ -746,9 +673,11 @@ async def _price_modification(
 
     Raises:
         write_ops.BookingWriteError: If a referenced `booking_room_id` is not
-            on this booking, or a replacement room/range is unavailable.
+            on this booking or appears twice, or a replacement room/range is
+            unavailable.
 
     """
+    write_ops.require_distinct_room_stays(c["booking_room_id"] for c in changes)
     existing = {room.booking_room_id: room for room in booking.rooms}
     changed_ids = {c["booking_room_id"] for c in changes}
     unchanged_total = sum(
@@ -773,8 +702,8 @@ async def _price_modification(
         request = write_ops.RoomRequest(
             room_id=new_room_id,
             room_number=change["new_room_number"],
-            check_in=dt.date.fromisoformat(change["new_check_in"]),
-            check_out=dt.date.fromisoformat(change["new_check_out"]),
+            check_in=change["new_check_in"],
+            check_out=change["new_check_out"],
         )
         priced = await write_ops.price_modification_room(
             pool,
@@ -786,7 +715,7 @@ async def _price_modification(
 
         instructions.append(
             write_ops.ModifyRoomInstruction(
-                booking_room_id=before.booking_room_id,
+                booking_room_id=change["booking_room_id"],
                 new_room_id=new_room_id,
                 new_room_number=change["new_room_number"],
                 new_check_in=priced.check_in,
@@ -796,7 +725,7 @@ async def _price_modification(
         changed_total += priced.total_amount
         summary_changes.append(
             {
-                "before": write_ops.serialize_priced_stay(_as_priced(before)),
+                "before": write_ops.serialize_priced_stay(before),
                 "after": write_ops.serialize_priced_stay(priced),
             },
         )
@@ -820,12 +749,14 @@ def _room_nights(
         room-stay counted by its new range.
 
     """
-    replaced = {i.booking_room_id: i for i in instructions}
+    replaced: dict[int | None, write_ops.ModifyRoomInstruction] = {
+        i.booking_room_id: i for i in instructions
+    }
     nights = 0
     for stay in booking.rooms:
         change = replaced.get(stay.booking_room_id)
         if change is None:
-            nights += (stay.check_out - stay.check_in).days
+            nights += stay.nights
         else:
             nights += (change.new_check_out - change.new_check_in).days
     return nights

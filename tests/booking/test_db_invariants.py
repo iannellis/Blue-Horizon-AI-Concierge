@@ -51,18 +51,24 @@ import datetime as dt
 import os
 import platform
 from contextlib import asynccontextmanager
-from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import psycopg
 import pytest
 from psycopg.rows import dict_row
-from psycopg_pool import AsyncConnectionPool
 
 from eval.db_invariants import find_overlapping_booking_rooms
+from tests.booking.conftest import (
+    DUMMY_TOTAL_AMOUNT,
+    cancel_hand_inserted_booking,
+    insert_booking_room,
+    small_pool,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
+
+    from psycopg_pool import AsyncConnectionPool
 
 pytestmark = pytest.mark.db_integration
 
@@ -71,26 +77,6 @@ if platform.system() == "Windows":
     # (the loop `asyncio.run()` otherwise selects). Matches the same fix in
     # `test_write_ops.py` / `eval/booking_db_manager.py`.
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-
-# Placeholder price for hand-inserted rows -- the overlap query never reads
-# `total_amount`, so its value is irrelevant beyond satisfying the column's
-# `NOT NULL` constraint.
-_DUMMY_TOTAL_AMOUNT = Decimal("100.00")
-
-
-@pytest.fixture
-def rw_db_url() -> str:
-    """Return `PGSQL_RW_DB_URL`, skipping the test if it is not set.
-
-    Returns:
-        The read-write (`bh_agent_rw`) database URL.
-
-    """
-    url = os.environ.get("PGSQL_RW_DB_URL")
-    if not url:
-        pytest.skip("PGSQL_RW_DB_URL not set; skipping db_integration test.")
-    return url
-
 
 @pytest.fixture
 def root_db_url() -> str:
@@ -117,27 +103,6 @@ def root_db_url() -> str:
     if not url:
         pytest.skip("PGSQL_ROOT_DB_URL not set; skipping db_integration test.")
     return url
-
-
-@asynccontextmanager
-async def _pool(db_url: str) -> AsyncIterator[AsyncConnectionPool[Any]]:
-    """Open a small connection pool for the duration of one test.
-
-    Args:
-        db_url: Database URL to connect with.
-
-    Yields:
-        An open `AsyncConnectionPool`.
-
-    """
-    pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
-        conninfo=db_url, min_size=0, max_size=2, open=False,
-    )
-    await pool.open()
-    try:
-        yield pool
-    finally:
-        await pool.close()
 
 
 async def _first_customer_id(pool: AsyncConnectionPool[Any]) -> int:
@@ -247,45 +212,17 @@ async def _hand_inserted_booking_room(
             existing `booking_rooms` row on the same room.
 
     """
-    async with (
-        pool.connection() as conn,
-        conn.transaction(),
-        conn.cursor(row_factory=dict_row) as cur,
-    ):
-        await cur.execute(
-            "INSERT INTO bookings (customer_id) VALUES (%s) RETURNING booking_id",
-            (customer_id,),
-        )
-        booking_id = (await cur.fetchone())["booking_id"]
-
-        await cur.execute(
-            """
-            INSERT INTO booking_rooms
-                (booking_id, room_id, check_in, check_out, total_amount)
-            VALUES (%s, %s, %s, %s, %s)
-            RETURNING booking_room_id
-            """,
-            (booking_id, room_id, check_in, check_out, _DUMMY_TOTAL_AMOUNT),
-        )
-        booking_room_id = (await cur.fetchone())["booking_room_id"]
-
+    booking_id, booking_room_id = await insert_booking_room(
+        pool,
+        customer_id=customer_id,
+        room_id=room_id,
+        check_in=check_in,
+        check_out=check_out,
+    )
     try:
         yield booking_room_id
     finally:
-        # `bh_agent_rw` has no DELETE grant on `bookings` (see
-        # `regrant_booking_agent_role.sql`) -- a `bookings` row is never
-        # deleted, only marked cancelled, exactly like a real full cancel
-        # (`write_ops.cancel_booking`). `booking_rooms` rows are deleted,
-        # matching that same real cancel path.
-        async with pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
-            await cur.execute(
-                "DELETE FROM booking_rooms WHERE booking_id = %s", (booking_id,),
-            )
-            await cur.execute(
-                "UPDATE bookings SET status = 'cancelled', cancelled_at = now()"
-                " WHERE booking_id = %s",
-                (booking_id,),
-            )
+        await cancel_hand_inserted_booking(pool, booking_id=booking_id)
 
 
 class TestBookingRoomsNoOverlapConstraint:
@@ -302,7 +239,7 @@ class TestBookingRoomsNoOverlapConstraint:
         """
 
         async def _run() -> None:
-            async with _pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id = await _first_customer_id(pool)
                 room_id = await _first_room_id(pool)
                 async with _hand_inserted_booking_room(
@@ -334,7 +271,7 @@ class TestBookingRoomsNoOverlapConstraint:
         """
 
         async def _run() -> None:
-            async with _pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id = await _first_customer_id(pool)
                 room_id = await _first_room_id(pool)
                 async with (
@@ -384,7 +321,7 @@ class TestBookingRoomsNoOverlapConstraint:
         """
 
         async def _run() -> None:
-            async with _pool(root_db_url) as pool, pool.connection() as conn:
+            async with small_pool(root_db_url) as pool, pool.connection() as conn:
                 customer_id = await _first_customer_id(pool)
                 room_id = await _first_room_id(pool)
                 async with (
@@ -417,10 +354,10 @@ class TestBookingRoomsNoOverlapConstraint:
                         (
                             booking_id, room_id,
                             dt.date(2097, 1, 10), dt.date(2097, 1, 15),
-                            _DUMMY_TOTAL_AMOUNT,
+                            DUMMY_TOTAL_AMOUNT,
                             booking_id, room_id,
                             dt.date(2097, 1, 12), dt.date(2097, 1, 18),
-                            _DUMMY_TOTAL_AMOUNT,
+                            DUMMY_TOTAL_AMOUNT,
                         ),
                     )
                     inserted_ids = {
@@ -452,7 +389,7 @@ class TestMaintenanceBookingGuard:
         """
 
         async def _run() -> None:
-            async with _pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id = await _first_customer_id(pool)
                 room_id, night = await _first_room_night_with_status(
                     pool, "Maintenance",
@@ -479,7 +416,7 @@ class TestMaintenanceBookingGuard:
         """
 
         async def _run() -> None:
-            async with _pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id = await _first_customer_id(pool)
                 room_id, night = await _first_room_night_with_status(
                     pool, "Available",

@@ -1,33 +1,13 @@
-"""Configuration loading and prompt rendering for the booking agent."""
+"""Prompt rendering for the booking agent."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from blue_horizon.config import BookingSqlConfig, load_app_config
-
 if TYPE_CHECKING:
-    from pathlib import Path
     from string import Template
 
     from blue_horizon.agents.booking.search import RoomsMetadata
-
-
-def load_booking_config(config_path: Path | str | None = None) -> BookingSqlConfig:
-    """Load the booking SQL configuration section.
-
-    For when using the booking agent standalone.
-
-    Args:
-        config_path: Optional path to override the packaged config. If unset,
-            ``app_config.toml`` from the package resources is used.
-
-    Returns:
-        BookingSqlConfig: Parsed configuration for the booking agent.
-
-    """
-    app_config = load_app_config(path=config_path)
-    return app_config.booking
 
 
 def render_system_prompt(*, template: Template, meta: RoomsMetadata) -> str:

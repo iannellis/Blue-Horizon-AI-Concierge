@@ -1,9 +1,9 @@
 """Database utilities for the booking agent.
 
-Provides metadata fetching, the startup credential and read-only checks,
-transient-error detection, and the `search_rooms` tool-error text handed to
-the model. None
-of these reach a guest directly; see `_tool_error_message_for_model`.
+Provides pool construction, metadata fetching, the startup credential and
+read-only checks, transient-error detection, and the `search_rooms` tool-error
+text handed to the model. None of these reach a guest directly; see
+`TOOL_ERROR_MESSAGE_FOR_MODEL`.
 """
 
 from __future__ import annotations
@@ -12,20 +12,36 @@ from typing import TYPE_CHECKING, Any, Final
 
 import psycopg
 from psycopg import sql
-from psycopg_pool import PoolTimeout
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from blue_horizon.agents.booking.search import RoomsMetadata
 from blue_horizon.agents.exceptions import ConfigurationError, OperationalError
 
 if TYPE_CHECKING:
-    from psycopg_pool import AsyncConnectionPool
+    from blue_horizon.config import DbPoolConfig
 
-# Postgres enum types used to populate the system prompt template.
-ENUM_TYPES: Final[tuple[str, ...]] = (
-    "availability_status_type",
-    "room_bed_type",
-    "room_status_type",
-    "room_type",
+# Postgres enum types whose values become `search_rooms` argument vocabularies.
+ENUM_TYPES: Final[tuple[str, ...]] = ("room_bed_type", "room_type")
+
+# Exceptions that mean the connection, not the query, failed. Only these are
+# candidates for a retry, and only when `is_transient_conn_error` agrees.
+CONN_ERRORS: Final = (
+    psycopg.OperationalError,
+    psycopg.InterfaceError,
+    PoolTimeout,
+    TimeoutError,
+)
+
+# The `search_rooms` error text handed back to the booking model. This is
+# prompt text, not UX copy: no guest ever sees it directly. `booking.txt`'s
+# retry rule keys off the leading `DATABASE_UNAVAILABLE` marker, which tells
+# the model this is not a search error; the readable English after it keeps a
+# verbatim relay from being gibberish.
+TOOL_ERROR_MESSAGE_FOR_MODEL: Final = (
+    "DATABASE_UNAVAILABLE: the database is temporarily unreachable "
+    "after retrying. This is not a problem with your search -- do not "
+    "change or retry it yourself. Tell the guest the booking system is "
+    "temporarily unavailable right now."
 )
 
 # libpq reports a rejected password with no SQLSTATE at connection time, so
@@ -40,6 +56,47 @@ _READ_ONLY_PROBE_SQL: Final = (
 )
 
 
+def make_pool(url: str, pool_cfg: DbPoolConfig) -> AsyncConnectionPool[Any]:
+    """Build an unopened async pool with this project's standard settings.
+
+    ``check=AsyncConnectionPool.check_connection`` health-checks every
+    checkout, and ``max_idle`` retires idle connections, so a connection
+    Neon dropped on compute suspension never reaches a caller. Connections
+    run in autocommit, so a statement runs in a transaction only when the
+    caller opens one with ``conn.transaction()``.
+
+    Args:
+        url: Database URL the pool connects to.
+        pool_cfg: Pool sizes and timeouts.
+
+    Returns:
+        AsyncConnectionPool[Any]: The pool, not yet open. Open it with
+        ``await pool.open()`` or ``async with``.
+
+    """
+    return AsyncConnectionPool(
+        conninfo=url,
+        min_size=pool_cfg.min_size,
+        max_size=pool_cfg.max_size,
+        timeout=pool_cfg.timeout_s,
+        max_idle=pool_cfg.max_idle_s,
+        reconnect_timeout=pool_cfg.reconnect_timeout_s,
+        configure=_enable_autocommit,
+        check=AsyncConnectionPool.check_connection,
+        open=False,
+    )
+
+
+async def _enable_autocommit(conn: psycopg.AsyncConnection[Any]) -> None:
+    """Enable autocommit on a newly created pool connection.
+
+    Args:
+        conn: Newly created async psycopg connection.
+
+    """
+    await conn.set_autocommit(True)
+
+
 async def fetch_rooms_metadata(db_url: str) -> RoomsMetadata:
     """Fetch the search vocabulary and bounds from the database.
 
@@ -52,7 +109,8 @@ async def fetch_rooms_metadata(db_url: str) -> RoomsMetadata:
 
     Returns:
         Enum values, amenity and view type vocabularies (NULLs dropped), the
-        floor range, and the first and last nights with availability data.
+        room count and floor range, and the first and last nights with
+        availability data.
 
     Raises:
         OperationalError: If metadata queries fail or a table is empty.
@@ -86,7 +144,7 @@ async def fetch_rooms_metadata(db_url: str) -> RoomsMetadata:
             await cur.execute("SELECT DISTINCT unnest(view_type) FROM rooms;")
             view_types = await _distinct_strings(cur)
 
-            await cur.execute("SELECT MIN(floor), MAX(floor) FROM rooms;")
+            await cur.execute("SELECT COUNT(*), MIN(floor), MAX(floor) FROM rooms;")
             floor_row = await cur.fetchone()
 
             await cur.execute("SELECT MIN(date), MAX(date) FROM room_availability;")
@@ -105,8 +163,9 @@ async def fetch_rooms_metadata(db_url: str) -> RoomsMetadata:
             enum_values=enum_values,
             amenities=amenities,
             view_types=view_types,
-            min_floor=floor_row[0],
-            max_floor=floor_row[1],
+            room_count=floor_row[0],
+            min_floor=floor_row[1],
+            max_floor=floor_row[2],
             first_night=date_row[0],
             last_night=date_row[1],
         )
@@ -202,6 +261,20 @@ async def assert_pool_is_read_only(pool: AsyncConnectionPool[Any]) -> None:
     raise ConfigurationError(msg)
 
 
+def is_retryable_conn_error(exc: BaseException) -> bool:
+    """Decide whether a failed read is worth retrying.
+
+    Args:
+        exc: The exception the attempt raised.
+
+    Returns:
+        bool: True for a connection-level error (`CONN_ERRORS`) that
+        `is_transient_conn_error` classifies as transient.
+
+    """
+    return isinstance(exc, CONN_ERRORS) and is_transient_conn_error(exc)
+
+
 def is_transient_conn_error(exc: BaseException) -> bool:
     """Determine whether an exception looks like a transient failure.
 
@@ -238,28 +311,3 @@ def is_transient_conn_error(exc: BaseException) -> bool:
         "terminating connection",
     )
     return any(p in msg for p in patterns)
-
-
-def _tool_error_message_for_model() -> str:
-    """Return the `search_rooms` error text handed back to the booking model.
-
-    This is prompt text, not UX copy: it is consumed only as a `search_rooms`
-    tool result, and no guest ever sees it directly. `booking.txt` tells
-    the model to relay a `propose_*` failure "in guest-facing terms" for
-    that tool family, but for `search_rooms` specifically the adjacent rule
-    (see the `DATABASE_UNAVAILABLE` marker below) tells the model this is
-    not a search error at all, so the audience of this string's *wording*
-    is the model's reasoning about what to do next, not the guest's eyes.
-
-    Returns:
-        Tool-result text carrying a stable leading `DATABASE_UNAVAILABLE`
-        marker the system prompt's retry rule keys off, followed by
-        readable English so a verbatim relay is not gibberish.
-
-    """
-    return (
-        "DATABASE_UNAVAILABLE: the database is temporarily unreachable "
-        "after retrying. This is not a problem with your search -- do not "
-        "change or retry it yourself. Tell the guest the booking system is "
-        "temporarily unavailable right now."
-    )

@@ -48,6 +48,7 @@ class RoomsMetadata:
         enum_values: Mapping of Postgres enum type name to its values.
         amenities: Sorted union of basic and additional amenity values.
         view_types: Sorted distinct view type values.
+        room_count: Number of rooms in the hotel.
         min_floor: Lowest floor in the hotel.
         max_floor: Highest (top) floor in the hotel.
         first_night: Earliest night with availability data.
@@ -58,6 +59,7 @@ class RoomsMetadata:
     enum_values: dict[str, list[str]]
     amenities: tuple[str, ...]
     view_types: tuple[str, ...]
+    room_count: int
     min_floor: int
     max_floor: int
     first_night: dt.date

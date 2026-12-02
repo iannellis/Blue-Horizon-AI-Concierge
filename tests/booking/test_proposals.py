@@ -563,6 +563,69 @@ class TestConfirm:
         assert second.result is first.result
         assert call_count == 1
 
+    def test_concurrent_confirms_write_once(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Two confirms in flight at once write once; the second replays.
+
+        Without the per-proposal lock, both pass the pending check before
+        either retires the proposal, and both write.
+        """
+        store = _make_store()
+        proposal = _create_book_proposal(store, total="100.00")
+        fake_result = _FakeCommitResult(total_amount=Decimal("100.00"))
+        call_count = 0
+
+        async def fake_commit_booking(
+            write_pool: AsyncConnectionPool[Any],
+            *,
+            customer_id: int,
+            rooms: Sequence[write_ops.RoomRequest],
+            expected_total: Decimal | None = None,
+            room_night_limit: write_ops.RoomNightLimit | None = None,
+        ) -> _FakeCommitResult:
+            """Count the call, yield to the other confirm, and return a result.
+
+            Args:
+                write_pool: Unused.
+                customer_id: Unused.
+                rooms: Unused.
+                expected_total: Unused.
+                room_night_limit: Unused.
+
+            Returns:
+                The fixed `fake_result`.
+
+            """
+            _ = write_pool, customer_id, rooms, expected_total, room_night_limit
+            nonlocal call_count
+            call_count += 1
+            await asyncio.sleep(0)
+            return fake_result
+
+        monkeypatch.setattr(
+            proposals_module.write_ops, "commit_booking", fake_commit_booking,
+        )
+
+        async def _confirm_concurrently() -> list[Any]:
+            return list(
+                await asyncio.gather(
+                    *(
+                        store.confirm(
+                            proposal_id=proposal.proposal_id,
+                            customer_id=_CUSTOMER_ID,
+                            write_pool=_UNUSED_WRITE_POOL,
+                        )
+                        for _ in range(2)
+                    ),
+                ),
+            )
+
+        outcomes = asyncio.run(_confirm_concurrently())
+
+        assert call_count == 1
+        assert sorted(o.already_confirmed for o in outcomes) == [False, True]
+
     def test_booking_write_error_retires_proposal_and_second_confirm_404s(
         self, monkeypatch: pytest.MonkeyPatch,
     ) -> None:

@@ -6,7 +6,7 @@ list_bookings, and the customers/bookings API endpoints -- plus the rendered
 system prompt, the search argument model, and the in-process proposal store.
 
 The read-only pool authenticates as the `bh_agent_ro` Postgres role, which can
-read only `rooms` and `room_availability` (see
+read only `rooms`, `room_availability`, and `info_docs` (see
 `blue_horizon/load_data/regrant_booking_agent_role.sql`). The model never
 supplies SQL: `search_rooms` runs one of the fixed queries in `search.py`
 with arguments validated against the search argument model.
@@ -16,16 +16,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from psycopg_pool import AsyncConnectionPool
-
 from blue_horizon.agents._lifecycle import require
 from blue_horizon.agents.booking import write_ops
 from blue_horizon.agents.booking.config import render_system_prompt
 from blue_horizon.agents.booking.db_utils import (
-    _tool_error_message_for_model,
+    TOOL_ERROR_MESSAGE_FOR_MODEL,
     assert_pool_is_read_only,
     check_credentials,
     fetch_rooms_metadata,
+    make_pool,
 )
 from blue_horizon.agents.booking.proposals import ProposalStore
 from blue_horizon.agents.booking.search import (
@@ -37,7 +36,7 @@ from blue_horizon.agents.exceptions import ConfigurationError, OperationalError
 from blue_horizon.agents.prompt_utils import load_prompt_template, prompt_resource_path
 
 if TYPE_CHECKING:
-    import psycopg
+    from psycopg_pool import AsyncConnectionPool
 
     from blue_horizon.agents.booking.search import SearchArgsBase
     from blue_horizon.config import BookingSqlConfig
@@ -157,7 +156,7 @@ class BookingSqlResources:
                 self.pgsql_rw_db_url, _RW_LABEL, timeout_s=timeout_s,
             )
             await self._open_pools()
-            await self._assert_read_pool_is_read_only()
+            await assert_pool_is_read_only(self.get_read_pool())
             await self._render_system_prompt()
         except ConfigurationError:
             raise
@@ -269,7 +268,7 @@ class BookingSqlResources:
             args,
             retry=self.config.db.retry,
             checkout_timeout_s=self.config.db.pool.timeout_s,
-            failure_message=_tool_error_message_for_model(),
+            failure_message=TOOL_ERROR_MESSAGE_FOR_MODEL,
         )
 
     async def _open_pools(self) -> None:
@@ -286,12 +285,9 @@ class BookingSqlResources:
         ``"$user", public``, which resolves to ``public``; the paths that need
         certainty set it explicitly on their own connections.
 
-        Each pool is built with ``check=AsyncConnectionPool.check_connection``,
-        so psycopg_pool runs a health-check (an empty-query round trip) each
-        time a connection is checked out, and discards a connection that fails
-        it before it reaches a caller. Combined with ``max_idle``, this ensures
-        neither pool ever hands out a connection that Neon has already
-        dropped due to compute suspension.
+        Both pools are built by `db_utils.make_pool`, whose checkout health
+        check and ``max_idle`` keep either pool from handing out a connection
+        that Neon has already dropped due to compute suspension.
 
         Raises:
             OperationalError: If either pool cannot be opened.
@@ -300,61 +296,15 @@ class BookingSqlResources:
         if self.pool is not None and self.write_pool is not None:
             return
 
-        async def configure_connection(conn: psycopg.AsyncConnection[Any]) -> None:
-            """Enable autocommit on each new connection.
-
-            Args:
-                conn: Newly created async psycopg connection.
-
-            """
-            await conn.set_autocommit(True)
-
         pool_cfg = self.config.db.pool
         try:
-            self.pool = AsyncConnectionPool(
-                conninfo=self.pgsql_ro_db_url,
-                min_size=pool_cfg.min_size,
-                max_size=pool_cfg.max_size,
-                timeout=pool_cfg.timeout_s,
-                max_idle=pool_cfg.max_idle_s,
-                reconnect_timeout=pool_cfg.reconnect_timeout_s,
-                configure=configure_connection,
-                check=AsyncConnectionPool.check_connection,
-                open=False,
-            )
+            self.pool = make_pool(self.pgsql_ro_db_url, pool_cfg)
             await self.pool.open()
-
-            self.write_pool = AsyncConnectionPool(
-                conninfo=self.pgsql_rw_db_url,
-                min_size=pool_cfg.min_size,
-                max_size=pool_cfg.max_size,
-                timeout=pool_cfg.timeout_s,
-                max_idle=pool_cfg.max_idle_s,
-                reconnect_timeout=pool_cfg.reconnect_timeout_s,
-                configure=configure_connection,
-                check=AsyncConnectionPool.check_connection,
-                open=False,
-            )
+            self.write_pool = make_pool(self.pgsql_rw_db_url, pool_cfg)
             await self.write_pool.open()
         except Exception as exc:
             msg = "Failed to open booking DB pools"
             raise OperationalError(msg) from exc
-
-    async def _assert_read_pool_is_read_only(self) -> None:
-        """Prove the read-only pool's role cannot write.
-
-        Raises:
-            OperationalError: If this is called before `_open_pools()`, or if
-                the probe itself cannot be run (e.g. the database is
-                unreachable); `startup_check()` wraps the latter.
-            ConfigurationError: If the probe write is not refused; see
-                `db_utils.assert_pool_is_read_only`.
-
-        """
-        if self.pool is None:
-            msg = "_assert_read_pool_is_read_only() called before _open_pools()"
-            raise OperationalError(msg)
-        await assert_pool_is_read_only(self.pool)
 
     async def _render_system_prompt(self) -> None:
         """Load rooms metadata, then build the search model and system prompt.

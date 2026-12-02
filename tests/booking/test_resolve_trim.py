@@ -1,7 +1,7 @@
 """Tests for `blue_horizon.agents.booking.write_ops.resolve_trim`.
 
 `resolve_trim` is pure date arithmetic shared by `_apply_cancel_instruction`
-(which locks and writes) and `factory._refund_preview` (which only reads,
+(which locks and writes) and `write_ops.preview_refund` (which only reads,
 for the confirmation dialog), so it needs no database and runs in the
 default (non-`db_integration`) suite. The trim/cancel behaviour this exists
 to serve is also covered end-to-end through `cancel_booking` in

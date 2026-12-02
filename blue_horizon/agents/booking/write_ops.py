@@ -30,7 +30,7 @@ from psycopg_pool import PoolTimeout
 
 if TYPE_CHECKING:
     import datetime as dt
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Iterable, Iterator, Sequence
 
     from psycopg_pool import AsyncConnectionPool
 
@@ -202,6 +202,9 @@ class RoomRequest:
 class PricedRoomStay:
     """A priced, contiguous stay in a single room.
 
+    Used both for a stay being priced and for an existing room-stay read
+    back from `booking_rooms` for display.
+
     Attributes:
         booking_room_id: Primary key of the `booking_rooms` row, when one
             exists yet (unset -- ``None`` -- for a stay still being priced).
@@ -219,6 +222,16 @@ class PricedRoomStay:
     check_out: dt.date
     total_amount: Decimal
     booking_room_id: int | None = None
+
+    @property
+    def nights(self) -> int:
+        """Count the nights in this stay, one room-night each.
+
+        Returns:
+            int: Number of nights between `check_in` and `check_out`.
+
+        """
+        return (self.check_out - self.check_in).days
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,28 +350,6 @@ class ModifyResult:
 
 
 @dataclass(frozen=True, slots=True)
-class RoomStaySummary:
-    """One room-stay within a guest's booking, for display.
-
-    Attributes:
-        booking_room_id: Primary key of the `booking_rooms` row.
-        room_id: Room's primary key.
-        room_number: Room's number.
-        check_in: First night of the stay (inclusive).
-        check_out: Departure date (exclusive of the final night).
-        total_amount: Sum of the nightly `price` across the stay.
-
-    """
-
-    booking_room_id: int
-    room_id: int
-    room_number: int
-    check_in: dt.date
-    check_out: dt.date
-    total_amount: Decimal
-
-
-@dataclass(frozen=True, slots=True)
 class CustomerSummary:
     """One guest available for automated assignment.
 
@@ -395,7 +386,7 @@ class BookingSummary:
     confirmation_number: str | None
     booked_at: dt.datetime
     cancelled_at: dt.datetime | None
-    rooms: tuple[RoomStaySummary, ...]
+    rooms: tuple[PricedRoomStay, ...]
     total_amount: Decimal
 
 
@@ -506,6 +497,43 @@ async def price_modification_room(
             return await _price_one_room(cur, request, lock=False, owned=owned)
 
 
+async def preview_refund(
+    pool: AsyncConnectionPool[Any],
+    stay: PricedRoomStay,
+    instruction: CancelRoomInstruction,
+) -> Decimal:
+    """Preview the refund a cancel instruction would produce, without locking.
+
+    Used by the `propose_cancellation` tool. Shares `resolve_trim` and
+    `_sum_released_price` with `_apply_cancel_instruction`, so the preview
+    and the commit cannot diverge on which nights a trim releases or what
+    they cost. Reads without `FOR UPDATE`, since a proposal never writes; the
+    commit re-validates under lock.
+
+    Args:
+        pool: Read-write booking database pool (`bh_agent_rw`).
+        stay: The existing room-stay being cancelled or trimmed.
+        instruction: The requested cancellation or trim.
+
+    Returns:
+        Decimal: The amount this instruction would refund.
+
+    Raises:
+        BookingWriteError: If the instruction would leave a mid-stay hole.
+        BookingUnavailableError: If the database could not be reached.
+
+    """
+    trim = resolve_trim(
+        instruction, check_in=stay.check_in, check_out=stay.check_out,
+    )
+    if trim is None:
+        return stay.total_amount
+
+    with reraise_operational_as_unavailable():
+        async with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            return await _sum_released_price(cur, stay.room_id, trim)
+
+
 async def check_room_night_limit(  # noqa: PLR0913
     pool: AsyncConnectionPool[Any],
     *,
@@ -604,10 +632,7 @@ async def commit_booking(
                         limit=room_night_limit,
                         booking_id=None,
                         nights_before=0,
-                        nights_after=sum(
-                            _stay_nights(stay.check_in, stay.check_out)
-                            for stay in priced
-                        ),
+                        nights_after=sum(stay.nights for stay in priced),
                     )
                 total_amount = sum(
                     (stay.total_amount for stay in priced), Decimal("0.00"),
@@ -674,9 +699,9 @@ async def cancel_booking(
 
     Raises:
         BookingWriteError: If the booking does not belong to `customer_id`,
-            is already cancelled, references an unknown `booking_room_id`, or
-            any instruction would leave a mid-stay hole. No partial writes
-            are made.
+            is already cancelled, references an unknown or repeated
+            `booking_room_id`, or any instruction would leave a mid-stay
+            hole. No partial writes are made.
         PricingMismatchError: If `expected_total` is set and differs from
             the refund computed under lock. The transaction is rolled back.
         BookingUnavailableError: If the database could not be reached at
@@ -684,6 +709,8 @@ async def cancel_booking(
             first attempt (see `reraise_operational_as_unavailable`).
 
     """
+    if rooms is not None:
+        require_distinct_room_stays(room.booking_room_id for room in rooms)
     with reraise_operational_as_unavailable():
         async with pool.connection() as conn, conn.transaction(), conn.cursor(
             row_factory=dict_row,
@@ -758,7 +785,7 @@ async def modify_booking(  # noqa: PLR0913
 
     Raises:
         BookingWriteError: If the booking does not belong to `customer_id`, a
-            `booking_room_id` is unknown, any replacement night is not
+            `booking_room_id` is unknown or repeated, any replacement night is not
             `Available` with a price set, or the replacement would violate
             `booking_rooms`'s no-overlap exclusion constraint (only
             reachable if `room_availability` and `booking_rooms` have
@@ -776,6 +803,7 @@ async def modify_booking(  # noqa: PLR0913
             first attempt (see `reraise_operational_as_unavailable`).
 
     """
+    require_distinct_room_stays(change.booking_room_id for change in changes)
     with reraise_operational_as_unavailable():
         async with pool.connection() as conn, conn.transaction(), conn.cursor(
             row_factory=dict_row,
@@ -786,8 +814,7 @@ async def modify_booking(  # noqa: PLR0913
                 cur, booking_id=booking_id, customer_id=customer_id,
             )
             nights_before = sum(
-                _stay_nights(row["check_in"], row["check_out"])
-                for row in existing.values()
+                (row["check_out"] - row["check_in"]).days for row in existing.values()
             )
 
             for change in changes:
@@ -858,10 +885,7 @@ async def modify_booking(  # noqa: PLR0913
                     limit=room_night_limit,
                     booking_id=booking_id,
                     nights_before=nights_before,
-                    nights_after=sum(
-                        _stay_nights(stay.check_in, stay.check_out)
-                        for stay in rooms_out
-                    ),
+                    nights_after=sum(stay.nights for stay in rooms_out),
                 )
             total_amount = sum(
                 (stay.total_amount for stay in rooms_out), Decimal("0.00"),
@@ -871,6 +895,26 @@ async def modify_booking(  # noqa: PLR0913
         return ModifyResult(
             booking_id=booking_id, rooms=rooms_out, total_amount=total_amount,
         )
+
+
+def require_distinct_room_stays(booking_room_ids: Iterable[int]) -> None:
+    """Refuse a cancel or modify request that names one room-stay twice.
+
+    Applying two instructions to one `booking_rooms` row would, for a trim,
+    subtract its refund from `total_amount` twice. Checked by the
+    `propose_*` tools before a dialog is shown, and again by the write.
+
+    Args:
+        booking_room_ids: The `booking_room_id` of every instruction.
+
+    Raises:
+        BookingWriteError: If any `booking_room_id` appears more than once.
+
+    """
+    ids = list(booking_room_ids)
+    if len(ids) != len(set(ids)):
+        msg = "Each room-stay can appear only once in a request."
+        raise BookingWriteError(msg)
 
 
 async def list_bookings(
@@ -921,10 +965,10 @@ async def list_bookings(
             )
             room_rows = cast("list[dict[str, Any]]", await cur.fetchall())
 
-    rooms_by_booking: dict[int, list[RoomStaySummary]] = {}
+    rooms_by_booking: dict[int, list[PricedRoomStay]] = {}
     for row in room_rows:
         rooms_by_booking.setdefault(row["booking_id"], []).append(
-            RoomStaySummary(
+            PricedRoomStay(
                 booking_room_id=row["booking_room_id"],
                 room_id=row["room_id"],
                 room_number=row["room_number"],
@@ -1109,21 +1153,20 @@ def serialize_priced_stay(stay: PricedRoomStay) -> dict[str, Any]:
         `amount` (a fixed-2-decimal string).
 
     """
-    nights = (stay.check_out - stay.check_in).days
     return {
         "room_number": stay.room_number,
         "check_in": stay.check_in.isoformat(),
         "check_out": stay.check_out.isoformat(),
-        "nights": nights,
+        "nights": stay.nights,
         "amount": fmt_money(stay.total_amount),
     }
 
 
-def serialize_room_stay(stay: RoomStaySummary) -> dict[str, Any]:
+def serialize_room_stay(stay: PricedRoomStay) -> dict[str, Any]:
     """Convert an existing room-stay into JSON-safe display fields.
 
     Args:
-        stay: Room-stay summary to serialize.
+        stay: Existing room-stay, read back with its `booking_room_id`.
 
     Returns:
         dict[str, Any]: `booking_room_id`, `room_number`, `check_in`,
@@ -1422,20 +1465,6 @@ async def _lock_guest(
     )
 
 
-def _stay_nights(check_in: dt.date, check_out: dt.date) -> int:
-    """Count the nights in a room-stay.
-
-    Args:
-        check_in: First night of the stay (inclusive).
-        check_out: Departure date (exclusive of the final night).
-
-    Returns:
-        int: Number of nights, one room-night each.
-
-    """
-    return (check_out - check_in).days
-
-
 async def _require_room_night_allowance(  # noqa: PLR0913
     cur: psycopg.AsyncCursor[dict[str, Any]],
     *,
@@ -1599,17 +1628,7 @@ async def _apply_cancel_instruction(
         )
         return cast("Decimal", row["total_amount"])
 
-    await cur.execute(
-        """
-        SELECT COALESCE(SUM(price), 0) AS refund
-        FROM room_availability
-        WHERE room_id = %s AND date >= %s AND date < %s
-        """,
-        (row["room_id"], trim.released_start, trim.released_end),
-    )
-    refund_row = cast("dict[str, Any]", await cur.fetchone())
-    refund = cast("Decimal", refund_row["refund"])
-
+    refund = await _sum_released_price(cur, row["room_id"], trim)
     await _release_nights(
         cur,
         room_id=row["room_id"],
@@ -1647,7 +1666,7 @@ def resolve_trim(
     it in two.
 
     Shared by `_apply_cancel_instruction`, which locks and writes under
-    `FOR UPDATE`, and `factory._refund_preview`, which only reads for the
+    `FOR UPDATE`, and `preview_refund`, which only reads for the
     confirmation dialog -- so the two can never diverge on which nights a
     trim releases.
 
@@ -1699,3 +1718,29 @@ def resolve_trim(
         remaining_in=check_in,
         remaining_out=new_out,
     )
+
+
+async def _sum_released_price(
+    cur: psycopg.AsyncCursor[dict[str, Any]], room_id: int, trim: TrimRanges,
+) -> Decimal:
+    """Sum the nightly prices of the nights a trim releases.
+
+    Args:
+        cur: Open cursor; inside the write's transaction for a write.
+        room_id: Room whose nights are being released.
+        trim: The ranges `resolve_trim` computed for the instruction.
+
+    Returns:
+        Decimal: The refund for the released nights.
+
+    """
+    await cur.execute(
+        """
+        SELECT COALESCE(SUM(price), 0) AS refund
+        FROM room_availability
+        WHERE room_id = %s AND date >= %s AND date < %s
+        """,
+        (room_id, trim.released_start, trim.released_end),
+    )
+    row = cast("dict[str, Any]", await cur.fetchone())
+    return cast("Decimal", row["refund"])

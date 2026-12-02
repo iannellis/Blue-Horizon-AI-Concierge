@@ -17,20 +17,22 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import os
 import platform
-from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from psycopg.rows import dict_row
-from psycopg_pool import AsyncConnectionPool
 
 from blue_horizon.agents.booking import write_ops
+from tests.booking.conftest import (
+    cancel_hand_inserted_booking,
+    insert_booking_room,
+    small_pool,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from psycopg_pool import AsyncConnectionPool
 
 pytestmark = pytest.mark.db_integration
 
@@ -46,46 +48,6 @@ _SEARCH_CANDIDATE_ROOMS = 60
 # once, at rest, rather than regenerated relative to "today"), so searches
 # scan the whole span rather than starting from `dt.date.today()`.
 _SEARCH_WINDOW_DAYS = 366
-
-
-@pytest.fixture
-def rw_db_url() -> str:
-    """Return `PGSQL_RW_DB_URL`, skipping the test if it is not set.
-
-    Returns:
-        The read-write (`bh_agent_rw`) database URL.
-
-    """
-    url = os.environ.get("PGSQL_RW_DB_URL")
-    if not url:
-        pytest.skip("PGSQL_RW_DB_URL not set; skipping db_integration test.")
-    return url
-
-
-@asynccontextmanager
-async def _rw_pool(db_url: str) -> AsyncIterator[AsyncConnectionPool[Any]]:
-    """Open a small read-write connection pool for the duration of one test.
-
-    A fresh pool is opened and closed inside each test's own `asyncio.run`
-    call rather than shared across tests, since `AsyncConnectionPool`'s
-    internal asyncio primitives are bound to the event loop they were
-    created in.
-
-    Args:
-        db_url: Read-write (`bh_agent_rw`) database URL.
-
-    Yields:
-        An open `AsyncConnectionPool`.
-
-    """
-    pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
-        conninfo=db_url, min_size=0, max_size=2, open=False,
-    )
-    await pool.open()
-    try:
-        yield pool
-    finally:
-        await pool.close()
 
 
 async def _find_available_block(
@@ -238,7 +200,9 @@ async def _first_booking_room_id(
     """
     bookings = await write_ops.list_bookings(pool, customer_id=customer_id)
     matching = next(b for b in bookings if b.booking_id == booking_id)
-    return matching.rooms[0].booking_room_id
+    booking_room_id = matching.rooms[0].booking_room_id
+    assert booking_room_id is not None
+    return booking_room_id
 
 
 async def _availability_status(
@@ -298,85 +262,6 @@ async def _window_room_nights(
     return row["nights"]
 
 
-async def _hand_insert_conflicting_booking_room(
-    pool: AsyncConnectionPool[Any],
-    *,
-    customer_id: int,
-    room_id: int,
-    check_in: dt.date,
-    check_out: dt.date,
-) -> int:
-    """Insert a `booking_rooms` row directly, leaving `room_availability` untouched.
-
-    Simulates the only scenario `write_ops`'s `booking_rooms_no_overlap`
-    catch (`write_ops._refuse_on_overlap`) exists for: `room_availability`
-    and `booking_rooms` disagreeing about who holds a night. `commit_booking`
-    only ever consults `room_availability` before writing, so it cannot
-    detect a conflict recorded solely in `booking_rooms` -- this bypasses
-    `write_ops` entirely to create exactly that drift.
-
-    Args:
-        pool: Read-write booking database pool.
-        customer_id: Owner of the hand-inserted `bookings` row.
-        room_id: Room booked.
-        check_in: First night of the stay (inclusive).
-        check_out: Departure date (exclusive).
-
-    Returns:
-        int: The new `bookings` row's id, for later cleanup.
-
-    """
-    async with (
-        pool.connection() as conn,
-        conn.transaction(),
-        conn.cursor(row_factory=dict_row) as cur,
-    ):
-        await cur.execute(
-            "INSERT INTO bookings (customer_id) VALUES (%s) RETURNING booking_id",
-            (customer_id,),
-        )
-        booking_id = (await cur.fetchone())["booking_id"]
-        await cur.execute(
-            """
-            INSERT INTO booking_rooms
-                (booking_id, room_id, check_in, check_out, total_amount)
-            VALUES (%s, %s, %s, %s, %s)
-            """,
-            (booking_id, room_id, check_in, check_out, Decimal("100.00")),
-        )
-    return booking_id
-
-
-async def _cancel_hand_inserted_booking(
-    pool: AsyncConnectionPool[Any], *, booking_id: int,
-) -> None:
-    """Clean up a booking created by `_hand_insert_conflicting_booking_room`.
-
-    Mirrors `write_ops.cancel_booking`'s real full-cancel behavior:
-    `bh_agent_rw` has no DELETE grant on `bookings` (see
-    `regrant_booking_agent_role.sql`), so the row is marked cancelled rather
-    than deleted.
-
-    Args:
-        pool: Read-write booking database pool.
-        booking_id: Booking to delete `booking_rooms` rows from and cancel.
-
-    """
-    async with (
-        pool.connection() as conn,
-        conn.transaction(),
-        conn.cursor() as cur,
-    ):
-        await cur.execute(
-            "DELETE FROM booking_rooms WHERE booking_id = %s", (booking_id,),
-        )
-        await cur.execute(
-            "UPDATE bookings SET status = 'cancelled', cancelled_at = now()"
-            " WHERE booking_id = %s",
-            (booking_id,),
-        )
-
-
 class TestCommitBooking:
     """`commit_booking` -- the only path that ever books a night."""
 
@@ -386,7 +271,7 @@ class TestCommitBooking:
         """A commit returns a receipt and the DB agrees with it."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 request, expected_total = await _find_available_block(pool, nights=2)
 
@@ -417,7 +302,7 @@ class TestCommitBooking:
         """Booking an already-booked night fails, leaving no dangling booking."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 request, _ = await _find_available_block(pool, nights=1)
 
@@ -453,7 +338,7 @@ class TestCommitBooking:
         """One unavailable room in a multi-room request rolls back every room."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 good_request, _ = await _find_available_block(pool, nights=1)
                 # An already-booked night: book it first so the second
@@ -494,7 +379,7 @@ class TestCommitBooking:
         """
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 request, total = await _find_available_block(pool, nights=1)
                 before = await write_ops.list_bookings(pool, customer_id=customer_id)
@@ -529,7 +414,7 @@ class TestCancelBooking:
         """
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 request, total = await _find_available_block(pool, nights=1)
                 committed = await write_ops.commit_booking(
@@ -567,7 +452,7 @@ class TestCancelBooking:
         """
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 request, expected_total = await _find_available_block(pool, nights=2)
                 committed = await write_ops.commit_booking(
@@ -592,7 +477,7 @@ class TestCancelBooking:
         """Trimming both ends of a stay at once -- a mid-stay hole -- is refused."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 request, _ = await _find_available_block(pool, nights=4)
                 committed = await write_ops.commit_booking(
@@ -625,7 +510,7 @@ class TestCancelBooking:
         """Trimming the front of a stay refunds and reopens only that night."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 request, _ = await _find_available_block(pool, nights=3)
                 committed = await write_ops.commit_booking(
@@ -682,7 +567,7 @@ class TestCancelBooking:
         """
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 request, _ = await _find_available_block(pool, nights=3)
                 committed = await write_ops.commit_booking(
@@ -724,7 +609,7 @@ class TestCancelBooking:
         """Cancelling another guest's booking is refused."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 owner_id, other_id = await _first_two_customer_ids(pool)
                 request, _ = await _find_available_block(pool, nights=1)
                 committed = await write_ops.commit_booking(
@@ -748,7 +633,7 @@ class TestCancelBooking:
         """Cancelling a nonexistent booking id raises `BookingWriteError`."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 with pytest.raises(write_ops.BookingWriteError):
                     await write_ops.cancel_booking(
@@ -767,7 +652,7 @@ class TestModifyBooking:
         """A modification frees the old room-stay and books the replacement."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 old_request, _ = await _find_available_block(pool, nights=2)
                 new_request, _ = await _find_available_block(
@@ -833,7 +718,7 @@ class TestPriceModificationRoom:
         """Extending a booked stay's checkout in the same room does not raise."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 original, _ = await _find_available_block(pool, nights=4)
                 # Book only the first half; the second half stays `Available`
@@ -877,7 +762,7 @@ class TestPriceModificationRoom:
         """A replacement range is still refused if its new nights are taken."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 first_customer, second_customer = await _first_two_customer_ids(pool)
                 original, _ = await _find_available_block(pool, nights=4)
                 held = write_ops.RoomRequest(
@@ -945,7 +830,7 @@ class TestStaleProposalCommit:
         """
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 first_customer, second_customer = await _first_two_customer_ids(pool)
                 request, _ = await _find_available_block(pool, nights=1)
 
@@ -991,11 +876,14 @@ class TestCommitBookingConstraintTranslation:
         """
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 first_customer, second_customer = await _first_two_customer_ids(pool)
                 request, _ = await _find_available_block(pool, nights=1)
 
-                drift_booking_id = await _hand_insert_conflicting_booking_room(
+                # Bypasses `write_ops` to record the night in `booking_rooms`
+                # only, leaving `room_availability` saying it is free: the
+                # drift `commit_booking` cannot see before it writes.
+                drift_booking_id, _ = await insert_booking_room(
                     pool,
                     customer_id=first_customer,
                     room_id=request.room_id,
@@ -1019,7 +907,7 @@ class TestCommitBookingConstraintTranslation:
                     )
                     assert status == "Available"
                 finally:
-                    await _cancel_hand_inserted_booking(
+                    await cancel_hand_inserted_booking(
                         pool, booking_id=drift_booking_id,
                     )
 
@@ -1056,7 +944,7 @@ class TestRoomNightLimit:
         """The preview and the write both refuse, and no night is booked."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 request, _ = await _find_available_block(pool, nights=2)
                 limit = await self._limit_with_headroom(pool, customer_id, 1)
@@ -1090,7 +978,7 @@ class TestRoomNightLimit:
         """Room-nights accumulate across bookings made in the window."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 first_request, _ = await _find_available_block(pool, nights=2)
                 second_request, _ = await _find_available_block(
@@ -1129,7 +1017,7 @@ class TestRoomNightLimit:
         """
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 first_request, _ = await _find_available_block(pool, nights=2)
                 second_request, _ = await _find_available_block(
@@ -1177,7 +1065,7 @@ class TestRoomNightLimit:
         """A same-length move passes at the limit; a longer one is refused."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 old_request, _ = await _find_available_block(pool, nights=2)
                 same_length, _ = await _find_available_block(
@@ -1267,7 +1155,7 @@ class TestListCustomers:
         seeded_customer_count = 3
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 async with pool.connection() as conn, conn.cursor() as cur:
                     await cur.execute("SELECT count(*) FROM customers;")
                     row = await cur.fetchone()
@@ -1295,7 +1183,7 @@ class TestListBookings:
         """A just-committed booking is immediately visible to `list_bookings`."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 request, expected_total = await _find_available_block(pool, nights=1)
                 committed = await write_ops.commit_booking(
@@ -1328,7 +1216,7 @@ class TestFindBookingForRooms:
         """A just-committed booking's exact room-stays are found and match."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 request, expected_total = await _find_available_block(pool, nights=2)
                 committed = await write_ops.commit_booking(
@@ -1355,7 +1243,7 @@ class TestFindBookingForRooms:
         """A room-stay nobody has ever booked reconciles to nothing, not a guess."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 request, _ = await _find_available_block(pool, nights=1)
 
@@ -1373,7 +1261,7 @@ class TestFindBookingForRooms:
         """The reconciliation read enforces ownership too, not only a fresh commit."""
 
         async def _run() -> None:
-            async with _rw_pool(rw_db_url) as pool:
+            async with small_pool(rw_db_url) as pool:
                 owner_id, other_id = await _first_two_customer_ids(pool)
                 request, _ = await _find_available_block(pool, nights=1)
                 committed = await write_ops.commit_booking(

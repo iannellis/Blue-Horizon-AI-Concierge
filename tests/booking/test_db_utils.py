@@ -15,7 +15,7 @@ import pytest
 from psycopg_pool import PoolTimeout
 
 from blue_horizon.agents.booking.db_utils import (
-    _tool_error_message_for_model,
+    TOOL_ERROR_MESSAGE_FOR_MODEL,
     check_credentials,
     fetch_rooms_metadata,
     is_transient_conn_error,
@@ -34,14 +34,14 @@ class TestFetchRoomsMetadata:
     def _connect_returning(
         *,
         amenity_rows: list[tuple[str | None]],
-        floor_row: tuple[int | None, int | None],
+        floor_row: tuple[int, int | None, int | None],
         date_row: tuple[dt.date | None, dt.date | None],
     ) -> AsyncMock:
         """Build a patched `AsyncConnection.connect` over canned results.
 
         Args:
             amenity_rows: Rows for the combined amenities query.
-            floor_row: Row for the floor-range query.
+            floor_row: Row for the room-count and floor-range query.
             date_row: Row for the availability-window query.
 
         Returns:
@@ -55,9 +55,7 @@ class TestFetchRoomsMetadata:
         cursor.execute = AsyncMock()
         cursor.fetchall = AsyncMock(
             side_effect=[
-                [("available",), ("booked",)],
                 [("King, Split",), ("Queen",)],
-                [("clean",), ("dirty",)],
                 [("suite",), ("standard",)],
                 amenity_rows,
                 [("Ocean View",), ("City View",)],
@@ -75,7 +73,7 @@ class TestFetchRoomsMetadata:
         """Enum labels keep commas, vocabularies are sorted, NULLs dropped."""
         connect = self._connect_returning(
             amenity_rows=[("wifi",), (None,), ("balcony",)],
-            floor_row=(1, 20),
+            floor_row=(100, 1, 20),
             date_row=(dt.date(2025, 1, 4), dt.date(2026, 1, 3)),
         )
         with patch(
@@ -87,7 +85,7 @@ class TestFetchRoomsMetadata:
         assert meta.enum_values["room_bed_type"] == ["King, Split", "Queen"]
         assert meta.amenities == ("balcony", "wifi")
         assert meta.view_types == ("City View", "Ocean View")
-        assert (meta.min_floor, meta.max_floor) == (1, 20)
+        assert (meta.room_count, meta.min_floor, meta.max_floor) == (100, 1, 20)
         assert meta.first_night == dt.date(2025, 1, 4)
         assert meta.last_check_out == dt.date(2026, 1, 4)
 
@@ -95,7 +93,7 @@ class TestFetchRoomsMetadata:
         """An empty availability table cannot define a search window."""
         connect = self._connect_returning(
             amenity_rows=[("wifi",)],
-            floor_row=(1, 20),
+            floor_row=(100, 1, 20),
             date_row=(None, None),
         )
         with (
@@ -165,37 +163,25 @@ class TestIsTransientConnError:
 
 
 # ---------------------------------------------------------------------------
-# _tool_error_message_for_model
+# TOOL_ERROR_MESSAGE_FOR_MODEL
 # ---------------------------------------------------------------------------
 
 
 class TestToolErrorMessageForModel:
-    """_tool_error_message_for_model returns a stable, marked instruction.
+    """TOOL_ERROR_MESSAGE_FOR_MODEL is a stable, marked instruction.
 
     This string is a `search_rooms` tool result the model consumes, not guest-
     facing copy -- see `booking.txt`'s ``DATABASE_UNAVAILABLE`` retry rule,
     which keys off the exact marker asserted here.
     """
 
-    def test_returns_string(self) -> None:
-        """Return value is a non-empty string."""
-        msg = _tool_error_message_for_model()
-        assert isinstance(msg, str)
-        assert len(msg) > 0
-
     def test_starts_with_stable_marker(self) -> None:
         """The leading marker is exact, since the prompt's retry rule keys off it."""
-        msg = _tool_error_message_for_model()
-        assert msg.startswith("DATABASE_UNAVAILABLE:")
+        assert TOOL_ERROR_MESSAGE_FOR_MODEL.startswith("DATABASE_UNAVAILABLE:")
 
     def test_instructs_against_retrying(self) -> None:
         """The text tells the model not to retry, unlike rejected arguments."""
-        msg = _tool_error_message_for_model()
-        assert "retry" in msg.lower()
-
-    def test_message_is_deterministic(self) -> None:
-        """Successive calls return the same string."""
-        assert _tool_error_message_for_model() == _tool_error_message_for_model()
+        assert "retry" in TOOL_ERROR_MESSAGE_FOR_MODEL.lower()
 
 
 # ---------------------------------------------------------------------------

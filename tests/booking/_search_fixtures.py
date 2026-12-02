@@ -23,7 +23,8 @@ def make_rooms_metadata() -> RoomsMetadata:
     """Build a `RoomsMetadata` with made-up vocabularies.
 
     Returns:
-        Metadata with a 2025-01-04 to 2026-01-03 window and floors 1 to 20.
+        Metadata with a 2025-01-04 to 2026-01-03 window, 100 rooms, and
+        floors 1 to 20.
 
     """
     return RoomsMetadata(
@@ -33,6 +34,7 @@ def make_rooms_metadata() -> RoomsMetadata:
         },
         amenities=("Balcony", "Mini Bar", "Wi-Fi"),
         view_types=("City View", "Ocean View"),
+        room_count=100,
         min_floor=1,
         max_floor=20,
         first_night=FIRST_NIGHT,

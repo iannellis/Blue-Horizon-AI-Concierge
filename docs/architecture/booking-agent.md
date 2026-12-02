@@ -159,6 +159,19 @@ retryable: if the database cannot be reached at all
 evaluated and the nights are unavailable) retires the proposal, because that outcome is
 already known and a retry would just re-ask a question that has been answered.
 
+**Confirms of one proposal run one at a time.** `ProposalStore` holds an
+`asyncio.Lock` per proposal, and the whole confirm, including the check for a cached
+result, runs under it. A second confirm that arrives while the first is still writing
+waits, then replays the first one's result with `already_confirmed=True`. Without the
+lock both pass the pending check before either retires the proposal, and both write: a
+trim confirmed twice would read the already-trimmed stay as a full cancellation and
+cancel the rest of it.
+
+**A cancellation or modification may name each room-stay once.** The `propose_*`
+tools and the `write_ops` functions both refuse a repeated `booking_room_id`
+(`write_ops.require_distinct_room_stays`). A trim listed twice would subtract its
+refund from `booking_rooms.total_amount` twice.
+
 **Every confirm outcome that settles a proposal is written into the thread.** A success
 appends the app-authored receipt (`receipts.receipt_message`), and a `BookingWriteError`
 appends an app-authored refusal note (`receipts.refusal_message`): "Not confirmed:", the

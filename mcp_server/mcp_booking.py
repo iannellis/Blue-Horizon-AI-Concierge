@@ -17,7 +17,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-import psycopg
 from fastmcp import Context, FastMCP
 from fastmcp.server.middleware.rate_limiting import RateLimitingMiddleware
 from psycopg_pool import AsyncConnectionPool
@@ -31,6 +30,7 @@ from blue_horizon.agents.booking import (
     build_search_args_model,
     check_credentials,
     fetch_rooms_metadata,
+    make_pool,
     search_rooms_with_retry,
 )
 from blue_horizon.config import load_app_config
@@ -100,36 +100,9 @@ _TOOL_DESCRIPTION = (
     "their dates in that window. " + SEARCH_TOOL_DESCRIPTION
 )
 
-async def get_rooms_count(ro_db_url: str) -> int:
-    """Get the number of rooms in the hotel.
-
-    The count caps both `room_numbers` and `limit` in the tool's argument
-    model, so a client can ask for every room but no more.
-
-    Args:
-        ro_db_url: The read-only (`bh_agent_ro`) database URL.
-
-    Returns:
-        int: The number of rows in `rooms`.
-
-    Raises:
-        ValueError: If the count query returns no row.
-        psycopg.Error: If the database cannot be reached or queried.
-
-    """
-    async with (
-            await psycopg.AsyncConnection.connect(ro_db_url) as conn,
-            conn.cursor() as cur,
-        ):
-            await cur.execute("SET TRANSACTION READ ONLY")
-            await cur.execute("SELECT COUNT(*) FROM rooms")
-            room_count = await cur.fetchone()
-    if room_count is None or None in room_count:
-        msg = "rooms is empty"
-        raise ValueError(msg)
-    return room_count[0]
-
-room_count = _run_startup(get_rooms_count(sql_ro_url))
+# The room count caps both `room_numbers` and `limit`, so a client can ask for
+# every room but no more.
+room_count = rooms_meta.room_count
 
 SearchArgs = build_search_args_model(
     meta=rooms_meta,
@@ -144,9 +117,9 @@ async def lifespan(
 ) -> AsyncGenerator[dict[str, AsyncConnectionPool[Any]]]:
     """Open the read-only connection pool for the server's lifetime.
 
-    The pool is proven unable to write before the first tool call. Log
-    shipping stops when the server shuts down, whether or not startup
-    succeeded.
+    The pool is built by `make_pool`, like the booking agent's, and proven
+    unable to write before the first tool call. Log shipping stops when the
+    server shuts down, whether or not startup succeeded.
 
     Args:
         _server: The FastMCP server being started. Unused.
@@ -157,7 +130,7 @@ async def lifespan(
 
     Raises:
         psycopg_pool.PoolTimeout: If the pool cannot open its minimum
-            connections within 10 seconds.
+            connections within the configured pool timeout.
         ConfigurationError: If `PGSQL_RO_DB_URL` authenticates as a role
             that can write.
         psycopg.Error: If the read-only probe cannot be run.
@@ -165,17 +138,8 @@ async def lifespan(
     """
     pool_cfg = cfg.booking.db.pool
     try:
-        async with AsyncConnectionPool(
-            conninfo=sql_ro_url,
-            min_size=pool_cfg.min_size,
-            max_size=pool_cfg.max_size,
-            timeout=pool_cfg.timeout_s,
-            max_idle=pool_cfg.max_idle_s,
-            reconnect_timeout=pool_cfg.reconnect_timeout_s,
-            check=AsyncConnectionPool.check_connection,
-            open=False,
-        ) as pool:
-            await pool.wait(timeout=10)
+        async with make_pool(sql_ro_url, pool_cfg) as pool:
+            await pool.wait(timeout=pool_cfg.timeout_s)
             await assert_pool_is_read_only(pool)
             logger.info("MCP server ready: %d rooms", room_count)
             yield {"pool": pool}

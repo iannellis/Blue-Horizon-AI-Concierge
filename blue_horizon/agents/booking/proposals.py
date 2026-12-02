@@ -14,6 +14,7 @@ inventory, since none is held.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import uuid
@@ -110,12 +111,17 @@ class ProposalStore:
 
     Not a reservation system: `create()` never touches the database. Backed
     by a plain dict, matching the `MemorySaver` checkpointer's process-lifetime
-    model -- both are cleared together by `blue_horizon.agents.orchestration
-    .resources.OrchestrationResources` on a database reset.
+    model: nothing clears either on a database reset, and both are emptied
+    only when the process restarts, such as the nightly Space restart.
     """
 
     __slots__ = (
-        "_by_thread", "_proposals", "_results", "_room_night_limit", "_ttl_s",
+        "_by_thread",
+        "_locks",
+        "_proposals",
+        "_results",
+        "_room_night_limit",
+        "_ttl_s",
     )
 
     def __init__(
@@ -138,6 +144,9 @@ class ProposalStore:
         self._proposals: dict[str, Proposal] = {}
         self._by_thread: dict[str, str] = {}
         self._results: dict[str, WriteResult] = {}
+        # One lock per proposal, so concurrent confirms of the same proposal
+        # run one at a time and only the first one writes.
+        self._locks: dict[str, asyncio.Lock] = {}
         self._ttl_s = ttl_s
         self._room_night_limit = room_night_limit
 
@@ -222,6 +231,7 @@ class ProposalStore:
         proposal_id = self._by_thread.pop(thread_id, None)
         if proposal_id is not None:
             self._proposals.pop(proposal_id, None)
+            self._locks.pop(proposal_id, None)
 
     def dismiss(self, *, proposal_id: str, customer_id: int) -> Proposal:
         """Mark a pending proposal as dismissed, without writing anything.
@@ -257,7 +267,10 @@ class ProposalStore:
         Single-use on the success path: a second confirm of the same
         `proposal_id` after it has been committed is a no-op that replays
         the cached result rather than writing again, so a double-click
-        cannot double-book. That guarantee does not extend to a confirm that
+        cannot double-book. Confirms of one proposal are serialised by a
+        per-proposal lock, so a second confirm that arrives while the first
+        is still writing waits for it and then replays its result. That
+        guarantee does not extend to a confirm that
         raised `write_ops.BookingUnavailableError`: the proposal is left
         pending rather than retired (see below), specifically so the guest
         can press Confirm again. Retention is still bounded -- by `ttl_s`
@@ -293,7 +306,42 @@ class ProposalStore:
 
         """
         self._purge_expired()
+        if proposal_id not in self._proposals:
+            # Unknown, expired, or invalidated: this raises, and no lock is
+            # created for an id that will never be confirmed.
+            self._get_pending_and_validate(proposal_id, customer_id)
+        async with self._locks.setdefault(proposal_id, asyncio.Lock()):
+            return await self._confirm_locked(
+                proposal_id=proposal_id,
+                customer_id=customer_id,
+                write_pool=write_pool,
+            )
 
+    async def _confirm_locked(
+        self,
+        *,
+        proposal_id: str,
+        customer_id: int,
+        write_pool: AsyncConnectionPool[Any],
+    ) -> ConfirmOutcome:
+        """Confirm a proposal while holding its lock; see `confirm`.
+
+        Args:
+            proposal_id: Proposal to confirm.
+            customer_id: Guest requesting confirmation; must own the proposal.
+            write_pool: Read-write booking database pool (`bh_agent_rw`).
+
+        Returns:
+            ConfirmOutcome: The write result and whether it was replayed.
+
+        Raises:
+            ProposalNotFoundError: If the proposal is no longer pending.
+            ProposalOwnershipError: If `customer_id` does not own the proposal.
+            write_ops.BookingWriteError: If the underlying write is refused.
+            write_ops.BookingUnavailableError: If the database could not be
+                reached and the write was not reconciled.
+
+        """
         cached = self._results.get(proposal_id)
         if cached is not None:
             proposal = self._proposals[proposal_id]
@@ -462,6 +510,7 @@ class ProposalStore:
         ]
         for proposal_id in expired:
             proposal = self._proposals.pop(proposal_id)
+            self._locks.pop(proposal_id, None)
             if self._by_thread.get(proposal.thread_id) == proposal_id:
                 del self._by_thread[proposal.thread_id]
 

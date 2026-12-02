@@ -29,6 +29,12 @@ on `/v1/chat`.
 `thread_id` is bound to whichever `customer_id` first uses it. A later request reusing
 that `thread_id` under a different `customer_id` is rejected with `409 Conflict`.
 
+A thread runs one turn at a time. A message sent on a `thread_id` whose previous turn
+is still running is refused, without running and without touching that turn or its
+proposal: `409 Conflict` on the JSON branch, or an `error` event with code
+`thread_busy` on the SSE branch. Two turns run side by side would both start from the
+same history, and whichever finished second would erase the other from the thread.
+
 `text` longer than `[chat].max_message_chars` (default 1000) is rejected with
 `422 Unprocessable Entity` on both content-negotiated branches, before the readiness
 check and before any model call. `detail` names the limit.
@@ -88,7 +94,8 @@ and is **never** derived from the assistant's own text.
 
 A turn that does not complete ends with an `error` event instead of `done`, never both.
 That covers a router or sub-agent timeout or exception, a turn that produced no reply,
-and any exception mid-stream, including a `thread_id`/`customer_id` mismatch:
+and any exception mid-stream, including a `thread_id`/`customer_id` mismatch and a
+thread that already has a turn in progress:
 
 ```json
 {"type": "error", "message": "...", "code": "timeout"}
@@ -96,8 +103,8 @@ and any exception mid-stream, including a `thread_id`/`customer_id` mismatch:
 
 `message` is `[orchestration.messages].database_unavailable` for `unavailable`,
 `[orchestration.messages].quota_exhausted` for `quota`,
-`[orchestration.messages].error` for the other failed-turn codes, or a mismatch-specific
-string. It is never
+`[orchestration.messages].error` for the other failed-turn codes, or a string specific
+to `thread_mismatch` or `thread_busy`. It is never
 written into the conversation history: the failed turn is dropped from the thread
 entirely, and any proposal it created is invalidated, so resending the same text starts
 clean. `code` cannot be an HTTP status here, unlike the readiness 503 above - the 200 and
@@ -111,6 +118,7 @@ reachable codes are:
 | `unavailable` | A booking tool (`search_rooms`, `list_my_bookings`, or a `propose_*` tool) could not reach the database; any reply the model wrote is discarded |
 | `quota` | OpenAI refused a model call with `insufficient_quota`: the project's budget or the prepaid credit is spent. Every turn fails the same way until an operator raises the limit |
 | `thread_mismatch` | The `thread_id` is bound to a different `customer_id` |
+| `thread_busy` | The `thread_id` already has a turn in progress; this message was not run, and the running turn is unaffected |
 
 `unavailable` here means the database, not readiness. A readiness `"failed"` is not
 reachable mid-stream: an unready orchestrator is stopped by the readiness gate above
@@ -142,7 +150,8 @@ The flow:
    `proposal_id`.
 4. The response carries the confirmation number and the receipt text. The application
    also writes that receipt into the LangGraph thread, so the agent's next turn knows
-   what happened. A `409` refusal is written into the thread the same way, as a note
+   what happened. A replayed confirm (`already_confirmed: true`) returns the same receipt
+   but does not write it into the thread a second time. A `409` refusal is written into the thread the same way, as a note
    beginning "Not confirmed:", so the agent does not go on pointing the guest at a
    proposal that no longer exists.
 
@@ -159,7 +168,7 @@ chat message on the same thread supersedes any pending proposal.
 | `404` | Unknown or expired (`ProposalNotFoundError`) | Already gone |
 | `403` | Belongs to a different guest (`ProposalOwnershipError`) | Unchanged |
 | `409` | The write was evaluated and refused - most commonly, another guest took one of the nights in the meantime, or the write would take the guest past the [room-night limit](architecture/booking-agent.md#room-night-limit). On a defect, the write's total differed from the dialog's and nothing was written. `detail` carries the app-authored reason verbatim | Retired |
-| `503` | The database could not be reached at all; nothing was decided either way. `Retry-After` header included | **Kept pending** - confirming again is safe and is a real retry, not a duplicate |
+| `503` | The database could not be reached at all; nothing was decided either way. `Retry-After` header included, set from `[orchestration.orchestration].unavailable_retry_after_s` | **Kept pending** - confirming again is safe and is a real retry, not a duplicate |
 
 The `503` case is why a client should keep its confirm dialog open (Confirm still
 enabled) rather than treating every non-200 the same way: the proposal survives it on
@@ -178,7 +187,8 @@ identically is what this API is deliberately designed to avoid:
 | `/v1/chat` `503` | Yes, after `retry_after_s` | Nothing ran; the init loop keeps retrying regardless of `status` |
 | `/v1/chat` `422` | No, not with the same text | The message is over `[chat].max_message_chars`; nothing ran |
 | `/v1/customers`, `/v1/bookings` `503` | Yes, after `Retry-After` | The startup window, or an unreachable database. Both are idempotent reads |
-| Mid-stream `error` event, or JSON `502`/`503`/`504` | Yes for `timeout`, `internal`, and `unavailable`; no for `quota` and `thread_mismatch` | The failed turn is dropped from history and its proposal invalidated, so resending the same text is safe. The system never resends on its own: the guest decides. A `quota` resend is safe but cannot succeed, so the UI offers no Send again |
+| Mid-stream `error` event, or JSON `502`/`503`/`504` | Yes for `timeout`, `internal`, and `unavailable`; no for `quota`, `thread_mismatch`, and `thread_busy` | The failed turn is dropped from history and its proposal invalidated, so resending the same text is safe. The system never resends on its own: the guest decides. A `quota` resend is safe but cannot succeed, so the UI offers no Send again |
+| `/v1/chat` `409`, or `thread_busy` event | No, not this message | Nothing ran. The earlier turn is still running and keeps its history and proposal, and its reply is still coming, so the UI offers no Send again; the guest can write again once it has answered |
 | Confirm `503` | Yes - the proposal is still pending | Nothing was decided; see the table above |
 | Confirm `409` | No | The proposal is retired; a client should let the guest start a new request, not retry the same one |
 | Confirm `404` / `403` | No | Terminal for this proposal id |

@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from langgraph.graph.state import CompiledStateGraph
     from tenacity import RetryCallState
 
+    from blue_horizon.agents.booking.proposals import Proposal
     from blue_horizon.agents.booking.resources import BookingSqlResources
     from blue_horizon.agents.orchestration.models import ConversationState
 
@@ -59,6 +60,16 @@ _NODE_TO_STAGE: dict[str, tuple[str, str]] = {
 }
 
 logger = logging.getLogger(__name__)
+
+
+class ThreadBusyError(Exception):
+    """Raised when a turn arrives on a thread that already has one in flight.
+
+    Two turns on one thread would both start from the same checkpoint, and
+    whichever finished second would rewrite the history without the other,
+    and invalidate the other's proposal. The API maps this to HTTP 409, or
+    an SSE `error` event with code ``"thread_busy"``.
+    """
 
 
 class Readiness(enum.Enum):
@@ -96,7 +107,8 @@ class OrchestrationManager:
 
     Threading/concurrency:
         - The compiled graph and sub-agents are shared across requests.
-        - The init loop is guarded by a lock to avoid concurrent initialization.
+        - At most one turn runs per thread at a time; a second is refused
+          with `ThreadBusyError` rather than queued.
 
     """
 
@@ -104,11 +116,11 @@ class OrchestrationManager:
         "_agent",
         "_init_task",
         "_llm_semaphore",
-        "_lock",
         "_readiness",
         "_resources",
         "_stop_event",
         "_thread_customers",
+        "_threads_in_flight",
     )
 
     _resources: OrchestrationResources
@@ -116,9 +128,9 @@ class OrchestrationManager:
     _readiness: Readiness
     _init_task: asyncio.Task[None] | None
     _llm_semaphore: asyncio.Semaphore
-    _lock: asyncio.Lock
     _stop_event: asyncio.Event
     _thread_customers: dict[str, int]
+    _threads_in_flight: set[str]
 
     def __init__(
         self,
@@ -152,9 +164,9 @@ class OrchestrationManager:
         self._agent = None
         self._readiness = Readiness.STARTING
         self._init_task = None
-        self._lock = asyncio.Lock()
         self._stop_event = asyncio.Event()
         self._thread_customers = {}
+        self._threads_in_flight = set()
 
     @property
     def is_ready(self) -> bool:
@@ -305,6 +317,7 @@ class OrchestrationManager:
         Raises:
             ThreadCustomerMismatchError: If `thread_id` is already bound to a
                 different `customer_id`.
+            ThreadBusyError: If another turn on `thread_id` is still running.
             RuntimeError: If the orchestration agent is not ready. Callers
                 are expected to check `is_ready` (or `readiness`) first --
                 `api.app.chat`'s readiness gate is what actually stands
@@ -315,41 +328,63 @@ class OrchestrationManager:
         """
         self.bind_thread_customer(thread_id=thread_id, customer_id=customer_id)
         agent = require(self._agent, "Orchestration agent")
-
-        self.get_booking_resources().proposals.invalidate_thread(thread_id)
-
-        state: ConversationState = {"messages": [HumanMessage(content=user_text)]}
-
-        usage = UsageMetadataCallbackHandler()
-        config: RunnableConfig = {
-            "configurable": {"thread_id": thread_id, "customer_id": customer_id},
-            "callbacks": [*(callbacks or []), usage],
-            # Applied last, so a caller's metadata cannot misattribute the run.
-            "metadata": {**(metadata or {}), **_trace_metadata(customer_id)},
-        }
-        if tags is not None:
-            config["tags"] = tags
-
-        started = time.perf_counter()
-        async with self._llm_semaphore:
-            admitted = time.perf_counter()
-            result = cast(
-                "dict[str, Any]",
-                await agent.ainvoke(
-                    state,
-                    config=config,
-                ),
-            )
-        _log_turn_finished(
-            route=result.get("route", "error"),
-            outcome=_turn_outcome(result),
-            started=started,
-            admitted=admitted,
-            usage=usage,
-        )
-        if _turn_discards_proposal(result):
+        self._claim_thread(thread_id)
+        try:
             self.get_booking_resources().proposals.invalidate_thread(thread_id)
-        return result
+
+            state: ConversationState = {"messages": [HumanMessage(content=user_text)]}
+
+            usage = UsageMetadataCallbackHandler()
+            config: RunnableConfig = {
+                "configurable": {"thread_id": thread_id, "customer_id": customer_id},
+                "callbacks": [*(callbacks or []), usage],
+                # Applied last, so a caller's metadata cannot misattribute the run.
+                "metadata": {**(metadata or {}), **_trace_metadata(customer_id)},
+            }
+            if tags is not None:
+                config["tags"] = tags
+
+            started = time.perf_counter()
+            async with self._llm_semaphore:
+                admitted = time.perf_counter()
+                result = cast(
+                    "dict[str, Any]",
+                    await agent.ainvoke(
+                        state,
+                        config=config,
+                    ),
+                )
+            _log_turn_finished(
+                route=result.get("route", "error"),
+                outcome=_turn_outcome(result),
+                started=started,
+                admitted=admitted,
+                usage=usage,
+            )
+            if _turn_discards_proposal(result):
+                self.get_booking_resources().proposals.invalidate_thread(thread_id)
+            return result
+        finally:
+            self._threads_in_flight.discard(thread_id)
+
+    def _claim_thread(self, thread_id: str) -> None:
+        """Mark a thread as running a turn, refusing if it already is.
+
+        Called before the turn invalidates the thread's pending proposal, so
+        a refused turn leaves the running turn's proposal alone.
+
+        Args:
+            thread_id: Conversation identifier.
+
+        Raises:
+            ThreadBusyError: If a turn on `thread_id` is already running.
+
+        """
+        if thread_id in self._threads_in_flight:
+            logger.warning("Refused turn on thread_id=%s: one in flight", thread_id)
+            msg = f"thread_id {thread_id!r} already has a turn in progress."
+            raise ThreadBusyError(msg)
+        self._threads_in_flight.add(thread_id)
 
     async def ainvoke_stream(
         self,
@@ -391,6 +426,7 @@ class OrchestrationManager:
         Raises:
             ThreadCustomerMismatchError: If `thread_id` is already bound to a
                 different `customer_id`.
+            ThreadBusyError: If another turn on `thread_id` is still running.
             RuntimeError: If the orchestration agent is not ready. Callers
                 are expected to check `is_ready` (or `readiness`) first --
                 `api.app.chat`'s readiness gate is what actually stands
@@ -399,101 +435,99 @@ class OrchestrationManager:
         """
         self.bind_thread_customer(thread_id=thread_id, customer_id=customer_id)
         agent = require(self._agent, "Orchestration agent")
-
-        booking_resources = self.get_booking_resources()
-        booking_resources.proposals.invalidate_thread(thread_id)
-
-        state: ConversationState = {"messages": [HumanMessage(content=user_text)]}
-        usage = UsageMetadataCallbackHandler()
-        config: RunnableConfig = {
-            "configurable": {"thread_id": thread_id, "customer_id": customer_id},
-            "callbacks": [usage],
-            "metadata": _trace_metadata(customer_id),
-        }
-
-        emitted_stages: set[str] = set()
-        finalize_output: dict[str, Any] | None = None
-        route = "error"
-        started = time.perf_counter()
-        async with self._llm_semaphore:
-            admitted = time.perf_counter()
-            async for event in agent.astream_events(
-                state,
-                config=config,
-                version="v2",
-            ):
-                node_name: str = event.get("metadata", {}).get("langgraph_node", "")
-                event_type = event.get("event")
-
-                if event_type == "on_chain_start" and node_name in _NODE_TO_STAGE:
-                    stage_key, label = _NODE_TO_STAGE[node_name]
-                    if stage_key not in emitted_stages:
-                        emitted_stages.add(stage_key)
-                        yield {"type": "stage", "label": label}
-
-                elif event_type == "on_chain_end" and event.get("name") in {
-                    "moderate_message",
-                    "router",
-                    "injection_gate",
-                }:
-                    # Matched on the event's own name: the router's model call
-                    # carries the same `langgraph_node` metadata. A turn whose
-                    # message moderation flagged or failed never reaches the
-                    # router, and takes its route from the check instead. The
-                    # injection gate, which ends after the router, overrides
-                    # the router's route only when it refuses or fails the turn.
-                    router_output = cast(
-                        "dict[str, Any]", event["data"].get("output") or {},
-                    )
-                    route = router_output.get("route", route)
-
-                elif event_type == "on_chain_end" and node_name == "finalize":
-                    # Captured directly from this run's own event stream
-                    # rather than a post-hoc aget_state() re-read, which
-                    # would return whatever the checkpoint currently holds
-                    # and could hand two concurrent requests on one
-                    # thread_id each other's reply.
-                    finalize_output = cast(
-                        "dict[str, Any]", event["data"].get("output"),
-                    )
-
-        final = finalize_output or {}
-        turn_error = final.get("turn_error")
-        _log_turn_finished(
-            route=route,
-            outcome=_turn_outcome(final),
-            started=started,
-            admitted=admitted,
-            usage=usage,
-        )
-        if _turn_discards_proposal(final):
+        self._claim_thread(thread_id)
+        try:
+            booking_resources = self.get_booking_resources()
             booking_resources.proposals.invalidate_thread(thread_id)
-        if turn_error is not None:
-            yield {
-                "type": "error",
-                "code": turn_error,
-                "message": turn_error_message(
-                    self._resources.config.messages, turn_error,
-                ),
-            }
-            return
 
-        response_dict = format_chat_response(finalize_output or {})
-
-        proposal = booking_resources.proposals.get_pending_for_thread(thread_id)
-        if proposal is not None:
-            yield {
-                "type": "proposal",
-                "proposal_id": proposal.proposal_id,
-                "action": proposal.action,
-                "summary": proposal.summary,
+            state: ConversationState = {"messages": [HumanMessage(content=user_text)]}
+            usage = UsageMetadataCallbackHandler()
+            config: RunnableConfig = {
+                "configurable": {"thread_id": thread_id, "customer_id": customer_id},
+                "callbacks": [usage],
+                "metadata": _trace_metadata(customer_id),
             }
 
-        ai_messages = [m for m in response_dict["messages"] if m["type"] == "ai"]
-        response_text = (
-            ai_messages[-1]["content"] if ai_messages else "No response received."
-        )
-        yield {"type": "done", "response": response_text}
+            emitted_stages: set[str] = set()
+            finalize_output: dict[str, Any] | None = None
+            route = "error"
+            started = time.perf_counter()
+            async with self._llm_semaphore:
+                admitted = time.perf_counter()
+                async for event in agent.astream_events(
+                    state,
+                    config=config,
+                    version="v2",
+                ):
+                    node_name: str = event.get("metadata", {}).get("langgraph_node", "")
+                    event_type = event.get("event")
+
+                    if event_type == "on_chain_start" and node_name in _NODE_TO_STAGE:
+                        stage_key, label = _NODE_TO_STAGE[node_name]
+                        if stage_key not in emitted_stages:
+                            emitted_stages.add(stage_key)
+                            yield {"type": "stage", "label": label}
+
+                    elif event_type == "on_chain_end" and event.get("name") in {
+                        "moderate_message",
+                        "router",
+                        "injection_gate",
+                    }:
+                        # Matched on the event's own name: the router's model call
+                        # carries the same `langgraph_node` metadata. A turn whose
+                        # message moderation flagged or failed never reaches the
+                        # router, and takes its route from the check instead. The
+                        # injection gate, which ends after the router, overrides
+                        # the router's route only when it refuses or fails the turn.
+                        router_output = cast(
+                            "dict[str, Any]", event["data"].get("output") or {},
+                        )
+                        route = router_output.get("route", route)
+
+                    elif event_type == "on_chain_end" and node_name == "finalize":
+                        # Captured directly from this run's own event stream
+                        # rather than a post-hoc aget_state() re-read, which
+                        # would return whatever the checkpoint currently holds
+                        # and could hand two concurrent requests on one
+                        # thread_id each other's reply.
+                        finalize_output = cast(
+                            "dict[str, Any]", event["data"].get("output"),
+                        )
+
+            final = finalize_output or {}
+            turn_error = final.get("turn_error")
+            _log_turn_finished(
+                route=route,
+                outcome=_turn_outcome(final),
+                started=started,
+                admitted=admitted,
+                usage=usage,
+            )
+            if _turn_discards_proposal(final):
+                booking_resources.proposals.invalidate_thread(thread_id)
+            if turn_error is not None:
+                yield {
+                    "type": "error",
+                    "code": turn_error,
+                    "message": turn_error_message(
+                        self._resources.config.messages, turn_error,
+                    ),
+                }
+                return
+
+            response_dict = format_chat_response(finalize_output or {})
+
+            proposal = booking_resources.proposals.get_pending_for_thread(thread_id)
+            if proposal is not None:
+                yield {"type": "proposal", **proposal_event(proposal)}
+
+            ai_messages = [m for m in response_dict["messages"] if m["type"] == "ai"]
+            response_text = (
+                ai_messages[-1]["content"] if ai_messages else "No response received."
+            )
+            yield {"type": "done", "response": response_text}
+        finally:
+            self._threads_in_flight.discard(thread_id)
 
     def get_readiness_message(self) -> str:
         """Return guest-facing copy for the current non-ready readiness state.
@@ -515,7 +549,7 @@ class OrchestrationManager:
         """Background loop that initializes and retries on failure.
 
         The loop:
-            - Attempts initialization if the agent is not ready.
+            - Attempts initialization.
             - On success, waits for a stop signal.
             - On failure, logs, resets, and retries with exponential backoff.
             - Backoff sleeps are interruptible: a stop signal exits immediately.
@@ -614,17 +648,30 @@ class OrchestrationManager:
             with attempt:
                 if self._stop_event.is_set():
                     return
-                async with self._lock:
-                    if self._agent is None:
-                        logger.info("Initializing orchestration resources...")
-                        await self._resources.startup_check()
-                        self._agent = build_orchestration_agent(
-                            resources=self._resources,
-                        )
-                        self._readiness = Readiness.READY
-                        logger.info("Orchestration agent ready")
+                logger.info("Initializing orchestration resources...")
+                await self._resources.startup_check()
+                self._agent = build_orchestration_agent(resources=self._resources)
+                self._readiness = Readiness.READY
+                logger.info("Orchestration agent ready")
 
         await self._stop_event.wait()
+
+
+def proposal_event(proposal: Proposal) -> dict[str, Any]:
+    """Build the wire-format proposal payload shared by JSON and SSE responses.
+
+    Args:
+        proposal: Pending proposal to serialize.
+
+    Returns:
+        dict[str, Any]: `proposal_id`, `action`, and `summary`.
+
+    """
+    return {
+        "proposal_id": proposal.proposal_id,
+        "action": proposal.action,
+        "summary": proposal.summary,
+    }
 
 
 def _trace_metadata(customer_id: int) -> dict[str, Any]:

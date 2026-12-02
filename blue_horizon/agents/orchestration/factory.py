@@ -13,7 +13,6 @@ from langchain_core.messages import (
     HumanMessage,
     RemoveMessage,
     SystemMessage,
-    filter_messages,
 )
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
@@ -367,7 +366,7 @@ def build_orchestration_agent(  # noqa: C901, PLR0915
         """
         if state.get("turn_error") is not None:
             return {}
-        replies = _turn_replies(state["messages"])
+        replies = _new_replies(state["messages"])
         text = "\n".join(reply.text for reply in replies)
         if not text.strip():
             # `finalize` records a turn with no reply as failed.
@@ -425,13 +424,13 @@ def build_orchestration_agent(  # noqa: C901, PLR0915
         return {"turn_error": state.get("turn_error") or "internal"}
 
     def finalize_node(state: ConversationState) -> dict[str, Any]:
-        """Prune intermediate tool chatter and drop a failed turn from history.
+        """Drop a failed turn from history and cap the history kept.
 
-        This graph includes tool-using sub-agents. Their intermediate AI/tool
-        messages are useful for execution but should not be retained or returned
-        to the API client. What is kept is every HumanMessage together with the
-        AIMessages that follow it without tool calls, preserving legitimate
-        multi-message replies.
+        The messages channel holds no tool-calling messages to prune: each
+        part node keeps only its sub-agent's final replies (`_new_replies`),
+        and every other node writes plain AIMessages. What is kept is every
+        HumanMessage together with the AIMessages that follow it, preserving
+        legitimate multi-message replies.
 
         A turn has failed when a node recorded ``turn_error``, or when it
         produced no final AIMessage at all, which is recorded as
@@ -460,9 +459,7 @@ def build_orchestration_agent(  # noqa: C901, PLR0915
             to invalidate a proposal the guest never read about.
 
         """
-        turns = _group_turns(
-            filter_messages(state["messages"], exclude_tool_calls=True),
-        )
+        turns = _group_turns(state["messages"])
         turn_error: TurnErrorCode | None = state.get("turn_error")
         if turns and (turn_error is not None or not turns[-1][1]):
             turn_error = turn_error or "internal"
@@ -831,21 +828,6 @@ def _combined_turn_error(failed: Sequence[PartReply]) -> TurnErrorCode:
     return "internal"
 
 
-def _turn_replies(messages: Sequence[BaseMessage]) -> list[AIMessage]:
-    """Return the current turn's replies, without tool-calling messages.
-
-    Args:
-        messages: Conversation history, ending with the current turn.
-
-    Returns:
-        The AIMessages after the last HumanMessage that carry no tool calls,
-        in order. Empty if there is no HumanMessage.
-
-    """
-    turns = _group_turns(filter_messages(messages, exclude_tool_calls=True))
-    return turns[-1][1] if turns else []
-
-
 def _group_turns(
     messages: Sequence[BaseMessage],
 ) -> list[tuple[HumanMessage, list[AIMessage]]]:
@@ -855,7 +837,7 @@ def _group_turns(
     as are message types other than human and AI.
 
     Args:
-        messages: History with tool-call messages already filtered out.
+        messages: Conversation history.
 
     Returns:
         One ``(human_message, replies)`` pair per turn, in order, where

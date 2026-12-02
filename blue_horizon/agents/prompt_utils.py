@@ -7,7 +7,7 @@ from typing import Final
 
 from blue_horizon.agents.exceptions import ConfigurationError
 
-DEFAULT_PACKAGE: Final[str] = "blue_horizon"
+_PACKAGE: Final[str] = "blue_horizon"
 
 
 def prompt_resource_path(folder: str, filename: str) -> str:
@@ -31,16 +31,12 @@ def prompt_resource_path(folder: str, filename: str) -> str:
     return f"{folder}/{filename}" if folder else filename
 
 
-def load_prompt_template(
-    relative_path: str,
-    *,
-    base_package: str = DEFAULT_PACKAGE,
-) -> Template:
+def load_prompt_template(relative_path: str) -> Template:
     """Load a prompt template from a packaged resource.
 
     Args:
-        relative_path: Path to the template relative to the package.
-        base_package: Package containing the template.
+        relative_path: Path to the template relative to the `blue_horizon`
+            package.
 
     Returns:
         Parsed string.Template for the prompt.
@@ -51,21 +47,17 @@ def load_prompt_template(
             defect, not something a retry can fix.
 
     """
-    text = load_packaged_text(relative_path, base_package=base_package)
+    text = load_packaged_text(relative_path)
     return Template(text)
 
 
 @lru_cache(maxsize=10)
-def load_packaged_text(
-    relative_path: str,
-    *,
-    base_package: str = DEFAULT_PACKAGE,
-) -> str:
+def load_packaged_text(relative_path: str) -> str:
     """Read and cache UTF-8 text from a packaged resource.
 
     Args:
-        relative_path: Path to the resource file relative to the package.
-        base_package: Package containing the resource.
+        relative_path: Path to the resource file relative to the
+            `blue_horizon` package.
 
     Returns:
         The decoded text content of the resource.
@@ -78,11 +70,11 @@ def load_packaged_text(
 
     """
     try:
-        traversable = importlib_resources.files(base_package).joinpath(relative_path)
+        traversable = importlib_resources.files(_PACKAGE).joinpath(relative_path)
         return traversable.read_text(encoding="utf-8")
     except FileNotFoundError as exc:
-        msg = f"Resource not found: {base_package}/{relative_path}"
+        msg = f"Resource not found: {_PACKAGE}/{relative_path}"
         raise ConfigurationError(msg) from exc
     except OSError as exc:
-        msg = f"Failed to read resource: {base_package}/{relative_path}"
+        msg = f"Failed to read resource: {_PACKAGE}/{relative_path}"
         raise ConfigurationError(msg) from exc

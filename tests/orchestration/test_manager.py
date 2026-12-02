@@ -20,7 +20,11 @@ from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 
 from blue_horizon.agents.exceptions import ConfigurationError, OperationalError
-from blue_horizon.agents.orchestration.manager import OrchestrationManager, Readiness
+from blue_horizon.agents.orchestration.manager import (
+    OrchestrationManager,
+    Readiness,
+    ThreadBusyError,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
@@ -76,6 +80,7 @@ def _make_manager(
     )
     manager._llm_semaphore = asyncio.Semaphore(1)  # noqa: SLF001
     manager._thread_customers = {}  # noqa: SLF001
+    manager._threads_in_flight = set()  # noqa: SLF001
     mock_resources = MagicMock()
     mock_resources.config.messages.unavailable = unavailable
     mock_resources.config.messages.error = "Could not complete."
@@ -98,7 +103,7 @@ def _make_uninitialized_manager(
 
     Bypasses ``__init__`` (no real resources), but -- unlike
     ``_make_manager`` -- sets up every field ``start()``/``_init_loop``
-    touch: ``_lock``, ``_stop_event``, and a stubbed async
+    touch: ``_stop_event`` and a stubbed async
     ``startup_check()``. Backoff defaults to near-zero so a multi-attempt
     test does not sit through real exponential delays.
 
@@ -122,7 +127,6 @@ def _make_uninitialized_manager(
     manager._llm_semaphore = asyncio.Semaphore(1)  # noqa: SLF001
     manager._thread_customers = {}  # noqa: SLF001
     manager._init_task = None  # noqa: SLF001
-    manager._lock = asyncio.Lock()  # noqa: SLF001
     manager._stop_event = asyncio.Event()  # noqa: SLF001
 
     mock_resources = MagicMock()
@@ -702,6 +706,72 @@ class TestFailedTurn:
         )
         assert result["turn_error"] == "internal"
         assert proposals.invalidate_thread.call_count == 2  # noqa: PLR2004
+
+
+class TestThreadBusy:
+    """A second turn on a thread with one in flight is refused, not run."""
+
+    def test_ainvoke_refuses_second_turn_and_releases_after(self) -> None:
+        """The second turn raises before invalidating the first's proposal."""
+        release = asyncio.Event()
+
+        async def _slow_turn(*_args: object, **_kwargs: object) -> dict[str, Any]:
+            await release.wait()
+            return {"messages": [AIMessage(content="Reply.")], "route": "info"}
+
+        agent = MagicMock()
+        agent.ainvoke = AsyncMock(side_effect=_slow_turn)
+        manager = _make_manager(agent=agent)
+        proposals = cast("MagicMock", manager.get_booking_resources().proposals)
+
+        async def _scenario() -> None:
+            first = asyncio.create_task(
+                manager.ainvoke(thread_id="t1", user_text="hi", customer_id=1),
+            )
+            await _wait_until(lambda: agent.ainvoke.await_count == 1)
+            with pytest.raises(ThreadBusyError):
+                await manager.ainvoke(thread_id="t1", user_text="hi", customer_id=1)
+            assert proposals.invalidate_thread.call_count == 1
+            release.set()
+            await first
+            await manager.ainvoke(thread_id="t1", user_text="again", customer_id=1)
+
+        asyncio.run(_scenario())
+        assert agent.ainvoke.await_count == 2  # noqa: PLR2004
+
+    def test_stream_refuses_second_turn_and_releases_after(self) -> None:
+        """The streaming path refuses the same way, and frees the thread."""
+        release = asyncio.Event()
+
+        async def _slow_events(
+            *_args: object, **_kwargs: object,
+        ) -> AsyncGenerator[dict[str, Any]]:
+            await release.wait()
+            yield {
+                "event": "on_chain_end",
+                "metadata": {"langgraph_node": "finalize"},
+                "data": {"output": {"messages": [AIMessage(content="Reply.")]}},
+            }
+
+        agent = MagicMock()
+        agent.astream_events.side_effect = _slow_events
+        manager = _make_manager(agent=agent)
+        proposals = cast("MagicMock", manager.get_booking_resources().proposals)
+
+        async def _scenario() -> list[dict[str, Any]]:
+            first = asyncio.create_task(_run_stream(manager))
+            await _wait_until(lambda: agent.astream_events.call_count == 1)
+            with pytest.raises(ThreadBusyError):
+                await _run_stream(manager)
+            assert proposals.invalidate_thread.call_count == 1
+            release.set()
+            events = await first
+            await _run_stream(manager)
+            return events
+
+        events = asyncio.run(_scenario())
+        assert events[-1] == {"type": "done", "response": "Reply."}
+        assert agent.astream_events.call_count == 2  # noqa: PLR2004
 
 
 class TestFlaggedTurn:

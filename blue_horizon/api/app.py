@@ -36,8 +36,9 @@ from blue_horizon.agents.booking.receipts import (
 from blue_horizon.agents.exceptions import ThreadCustomerMismatchError
 from blue_horizon.agents.orchestration import (
     OrchestrationManager,
-    Readiness,
+    ThreadBusyError,
     format_chat_response,
+    proposal_event,
     turn_error_message,
 )
 from blue_horizon.config import load_app_config
@@ -53,10 +54,6 @@ logger = logging.getLogger(__name__)
 
 _SSE_MEDIA_TYPE = "text/event-stream"
 _KEEPALIVE_INTERVAL_S = 15.0
-# How long a client should wait before retrying a confirm that failed with
-# BookingUnavailableError. Deliberately short: the dominant cause is a Neon
-# compute resume, normally a few hundred milliseconds, not a lengthy outage.
-_CONFIRM_RETRY_AFTER_S = 5
 
 
 class ChatPayload(BaseModel):
@@ -125,23 +122,6 @@ app = FastAPI(lifespan=lifespan)
 router = APIRouter(prefix="/v1")
 
 
-def _proposal_event(proposal: proposals_module.Proposal) -> dict[str, Any]:
-    """Build the wire-format proposal payload shared by JSON and SSE responses.
-
-    Args:
-        proposal: Pending proposal to serialize.
-
-    Returns:
-        dict[str, Any]: `proposal_id`, `action`, and `summary`.
-
-    """
-    return {
-        "proposal_id": proposal.proposal_id,
-        "action": proposal.action,
-        "summary": proposal.summary,
-    }
-
-
 def _error_message(exc: Exception) -> str:
     """Translate an exception into user-facing copy for an `error` event.
 
@@ -154,6 +134,8 @@ def _error_message(exc: Exception) -> str:
     """
     if isinstance(exc, ThreadCustomerMismatchError):
         return "This conversation belongs to a different guest."
+    if isinstance(exc, ThreadBusyError):
+        return "Your previous message is still being answered."
     return load_app_config().orchestration.messages.error
 
 
@@ -168,6 +150,7 @@ def _error_message(exc: Exception) -> str:
 # readiness gate before _event_stream ever starts.
 _MID_TURN_ERROR_CODE_BY_EXCEPTION: dict[type[Exception], str] = {
     ThreadCustomerMismatchError: "thread_mismatch",
+    ThreadBusyError: "thread_busy",
 }
 
 
@@ -196,15 +179,15 @@ def _error_event(exc: Exception) -> dict[str, Any]:
 
 
 def _chat_retry_after_s() -> int:
-    """Return the `Retry-After` seconds for a 503 from a chat or read endpoint.
+    """Return the `Retry-After` seconds for any 503 this API returns.
 
     Returns:
         int: The configured
         `[orchestration.orchestration].unavailable_retry_after_s`, shared
         across the STARTING and FAILED readiness states -- the init loop
         keeps retrying in both, so there is no basis yet for a longer
-        interval in the FAILED case -- and a chat turn whose booking
-        database was unreachable.
+        interval in the FAILED case -- a chat turn or read whose booking
+        database was unreachable, and a confirm that could not reach it.
 
     """
     return int(
@@ -226,10 +209,9 @@ def _not_ready_response() -> JSONResponse:
         int}``.
 
     """
-    status = "failed" if orchestrator.readiness is Readiness.FAILED else "starting"
     retry_after_s = _chat_retry_after_s()
     body = {
-        "status": status,
+        "status": orchestrator.readiness.value,
         "message": orchestrator.get_readiness_message(),
         "retry_after_s": retry_after_s,
     }
@@ -257,8 +239,7 @@ async def health() -> JSONResponse:
     """
     if orchestrator.is_ready:
         return JSONResponse({"status": "ok"})
-    status = "failed" if orchestrator.readiness is Readiness.FAILED else "starting"
-    return JSONResponse({"status": status}, status_code=503)
+    return JSONResponse({"status": orchestrator.readiness.value}, status_code=503)
 
 
 @router.get("/customers")
@@ -279,11 +260,7 @@ async def list_customers() -> list[dict[str, Any]]:
     try:
         write_pool = resources.get_write_pool()
     except RuntimeError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail=orchestrator.get_readiness_message(),
-            headers={"Retry-After": str(_chat_retry_after_s())},
-        ) from exc
+        raise _not_ready_error() from exc
     seeded_customer_count = (
         load_app_config().load_data.booking_pgsql.seeded_customer_count
     )
@@ -329,11 +306,7 @@ async def list_bookings(customer_id: int) -> dict[str, Any]:
     try:
         write_pool = resources.get_write_pool()
     except RuntimeError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail=orchestrator.get_readiness_message(),
-            headers={"Retry-After": str(_chat_retry_after_s())},
-        ) from exc
+        raise _not_ready_error() from exc
     try:
         with log_context(customer_id=customer_id):
             bookings = await write_ops.list_bookings(
@@ -342,6 +315,21 @@ async def list_bookings(customer_id: int) -> dict[str, Any]:
     except write_ops.BookingUnavailableError as exc:
         raise _database_unreachable(exc) from exc
     return {"bookings": [write_ops.serialize_booking(b) for b in bookings]}
+
+
+def _not_ready_error() -> HTTPException:
+    """Build the 503 for a read endpoint called before the booking agent is up.
+
+    Returns:
+        HTTPException: 503 carrying the readiness message and a
+        `Retry-After` header.
+
+    """
+    return HTTPException(
+        status_code=503,
+        detail=orchestrator.get_readiness_message(),
+        headers={"Retry-After": str(_chat_retry_after_s())},
+    )
 
 
 def _database_unreachable(exc: write_ops.BookingUnavailableError) -> HTTPException:
@@ -381,11 +369,7 @@ async def booking_window() -> dict[str, str]:
     """
     meta = orchestrator.get_booking_resources().rooms_metadata
     if meta is None:
-        raise HTTPException(
-            status_code=503,
-            detail=orchestrator.get_readiness_message(),
-            headers={"Retry-After": str(_chat_retry_after_s())},
-        )
+        raise _not_ready_error()
     return {
         "first_night": meta.first_night.isoformat(),
         "last_check_out": meta.last_check_out.isoformat(),
@@ -420,7 +404,7 @@ async def chat(payload: ChatPayload, request: Request) -> Response:
     Raises:
         HTTPException: 422 if `text` is longer than
             `[chat].max_message_chars`; 409 if `thread_id` is already bound
-            to a different `customer_id`.
+            to a different `customer_id`, or already has a turn in progress.
 
     """
     _check_message_length(payload.text)
@@ -439,7 +423,7 @@ async def chat(payload: ChatPayload, request: Request) -> Response:
                 user_text=payload.text,
                 customer_id=payload.customer_id,
             )
-    except ThreadCustomerMismatchError as exc:
+    except (ThreadCustomerMismatchError, ThreadBusyError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     turn_error = result.get("turn_error")
@@ -451,7 +435,7 @@ async def chat(payload: ChatPayload, request: Request) -> Response:
         payload.thread_id,
     )
     if proposal is not None:
-        response["proposal"] = _proposal_event(proposal)
+        response["proposal"] = proposal_event(proposal)
     return JSONResponse(response)
 
 
@@ -488,6 +472,8 @@ async def _event_stream(payload: ChatPayload) -> AsyncGenerator[str]:
     request. Any exception raised while streaming -- including a
     thread/customer mismatch -- is translated into a single ``error`` event
     instead of silently severing the connection.
+    A turn refused because the thread already has one in progress becomes
+    an ``error`` event with code ``"thread_busy"``.
 
     Args:
         payload: Chat payload containing `thread_id`, `customer_id`, and `text`.
@@ -516,7 +502,7 @@ async def _event_stream(payload: ChatPayload) -> AsyncGenerator[str]:
                     customer_id=payload.customer_id,
                 ):
                     await queue.put(event)
-            except ThreadCustomerMismatchError as exc:
+            except (ThreadCustomerMismatchError, ThreadBusyError) as exc:
                 # The manager already logged the refusal; it is not a defect.
                 await queue.put(_error_event(exc))
             except Exception as exc:
@@ -626,16 +612,18 @@ async def confirm_booking(payload: ProposalActionPayload) -> dict[str, Any]:
             raise HTTPException(
                 status_code=503,
                 detail=str(exc),
-                headers={"Retry-After": str(_CONFIRM_RETRY_AFTER_S)},
+                headers={"Retry-After": str(_chat_retry_after_s())},
             ) from exc
         except write_ops.BookingWriteError as exc:
             await _record_refusal(resources.proposals, payload.proposal_id, exc)
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
         message = receipt_message(outcome)
-        await orchestrator.append_assistant_message(
-            thread_id=outcome.proposal.thread_id, text=message,
-        )
+        # A replayed confirm already wrote its receipt the first time.
+        if not outcome.already_confirmed:
+            await orchestrator.append_assistant_message(
+                thread_id=outcome.proposal.thread_id, text=message,
+            )
     return {
         "status": "confirmed",
         "already_confirmed": outcome.already_confirmed,

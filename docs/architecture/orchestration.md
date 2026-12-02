@@ -168,6 +168,18 @@ drives 50 concurrent sessions against a single OpenAI account: without it, a tra
 spike exhausts the tokens-per-minute quota and every in-flight request fails together
 rather than a few waiting their turn.
 
+A thread runs one turn at a time. `OrchestrationManager` keeps the set of `thread_id`s
+with a turn in progress, and a second turn on one of them raises `ThreadBusyError`
+before it invalidates the thread's proposal or touches the graph. The API answers it
+with `409` on the JSON branch, or an `error` event with code `thread_busy` on the SSE
+branch, and the running turn carries on unaffected. Both turns would otherwise start
+from the same checkpoint, and `finalize` rewrites the whole history, so whichever
+finished second would erase the other's exchange, and its own proposal invalidation
+would retire the first turn's proposal. The second turn is refused rather than queued,
+since the guest has not yet seen the reply it would follow. The set is per process, like
+the checkpointer itself. See
+[Design Decisions](../design-decisions.md#a-retried-turn-erased-the-one-still-running).
+
 The timeouts bound how long a guest waits, not what a turn costs. Each model client also
 caps the tokens one response may generate, with `max_output_tokens` in the router's,
 injection check's, information agent's, and booking agent's `llm` sections. See
@@ -263,8 +275,8 @@ for the reasoning.
 
 ## History length
 
-`finalize` also caps how much history a thread keeps. After dropping tool chatter and
-any failed turn, it keeps only the most recent
+`finalize` also caps how much history a thread keeps. After dropping any failed turn,
+it keeps only the most recent
 `[orchestration.orchestration].max_history_turns` completed turns (default 25), so the
 router and the sub-agent on the next turn see at most that many earlier turns plus the
 new message. Every turn resends the whole history to both, so without the cap the cost

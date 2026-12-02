@@ -5,7 +5,8 @@ stack), the gates covered here are pure: `chat()`, `list_customers()`, and
 `list_bookings()` each check readiness before doing any I/O, so a mocked
 `orchestrator` is sufficient and no real Postgres/OpenAI is needed.
 The same mocked orchestrator also covers how `/v1/chat` reports a turn the
-orchestrator says failed.
+orchestrator says failed or refused as busy, and that a replayed confirm
+writes no second receipt.
 """
 # ruff: noqa: S101
 
@@ -20,12 +21,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 import blue_horizon.api.app as app_module
-from blue_horizon.agents.orchestration import Readiness
+from blue_horizon.agents.orchestration import Readiness, ThreadBusyError
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Iterator
 
 _HTTP_OK = 200
+_HTTP_CONFLICT = 409
 _HTTP_UNPROCESSABLE = 422
 _HTTP_BAD_GATEWAY = 502
 _HTTP_SERVICE_UNAVAILABLE = 503
@@ -429,3 +431,106 @@ class TestBookingWindow:
             "first_night": "2025-12-01",
             "last_check_out": "2026-04-01",
         }
+
+
+# ---------------------------------------------------------------------------
+# /v1/chat on a thread with a turn in flight
+# ---------------------------------------------------------------------------
+
+
+class TestChatThreadBusy:
+    """A turn refused as busy is a 409, or an SSE `thread_busy` error event."""
+
+    def test_json_branch_returns_409(
+        self, client: TestClient, mock_orchestrator: MagicMock,
+    ) -> None:
+        """The plain-JSON branch maps `ThreadBusyError` to 409."""
+        mock_orchestrator.is_ready = True
+        mock_orchestrator.ainvoke = AsyncMock(side_effect=ThreadBusyError("busy"))
+
+        response = client.post(
+            "/v1/chat",
+            json={"thread_id": "t1", "customer_id": 1, "text": "hi"},
+        )
+
+        assert response.status_code == _HTTP_CONFLICT
+        assert response.json()["detail"] == "busy"
+
+    def test_sse_branch_emits_thread_busy_error_event(
+        self, client: TestClient, mock_orchestrator: MagicMock,
+    ) -> None:
+        """The SSE branch streams one `error` event with code `thread_busy`."""
+        mock_orchestrator.is_ready = True
+
+        async def _stream(**_kwargs: object) -> AsyncGenerator[dict[str, Any]]:
+            """Refuse the turn as the manager does for a busy thread.
+
+            Args:
+                **_kwargs: Ignored `ainvoke_stream` arguments.
+
+            Yields:
+                dict[str, Any]: Nothing; raises before the first event.
+
+            Raises:
+                ThreadBusyError: Always.
+
+            """
+            msg = "busy"
+            raise ThreadBusyError(msg)
+            yield {}  # pragma: no cover
+
+        mock_orchestrator.ainvoke_stream = _stream
+
+        with client.stream(
+            "POST",
+            "/v1/chat",
+            json={"thread_id": "t1", "customer_id": 1, "text": "hi"},
+            headers={"Accept": "text/event-stream"},
+        ) as response:
+            assert response.status_code == _HTTP_OK
+            events = [
+                json.loads(line.removeprefix("data: "))
+                for line in response.iter_lines()
+                if line.startswith("data: ")
+            ]
+
+        assert len(events) == 1
+        assert events[0]["type"] == "error"
+        assert events[0]["code"] == "thread_busy"
+
+
+# ---------------------------------------------------------------------------
+# /v1/booking/confirm receipt
+# ---------------------------------------------------------------------------
+
+
+class TestConfirmReceipt:
+    """Only a fresh confirm writes its receipt into the thread."""
+
+    @pytest.mark.parametrize("already_confirmed", [False, True])
+    def test_receipt_appended_only_when_not_replayed(
+        self,
+        client: TestClient,
+        mock_orchestrator: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+        already_confirmed: bool,  # noqa: FBT001
+    ) -> None:
+        """A replayed confirm returns the receipt but leaves history alone."""
+        outcome = MagicMock(already_confirmed=already_confirmed)
+        outcome.proposal.thread_id = "t1"
+        proposals = mock_orchestrator.get_booking_resources.return_value.proposals
+        proposals.confirm = AsyncMock(return_value=outcome)
+        mock_orchestrator.append_assistant_message = AsyncMock()
+        monkeypatch.setattr(app_module, "receipt_message", lambda _o: "Receipt.")
+        monkeypatch.setattr(app_module, "serialize_write_result", lambda _r: {})
+
+        response = client.post(
+            "/v1/booking/confirm",
+            json={"proposal_id": "p1", "customer_id": 1},
+        )
+
+        assert response.status_code == _HTTP_OK
+        assert response.json()["already_confirmed"] is already_confirmed
+        assert response.json()["message"] == "Receipt."
+        append = mock_orchestrator.append_assistant_message
+        assert append.await_count == (0 if already_confirmed else 1)

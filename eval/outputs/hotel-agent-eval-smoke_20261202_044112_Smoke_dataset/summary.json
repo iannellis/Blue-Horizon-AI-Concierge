@@ -1,16 +1,16 @@
 {
-  "experiment_name": "hotel-agent-eval-smoke_20261111_000247_Smoke_dataset",
+  "experiment_name": "hotel-agent-eval-smoke_20261202_044112_Smoke_dataset",
   "dataset_name": "BlueHorizonEval_smoke",
   "max_concurrency": 10,
-  "started_at": "2026-11-11T00:02:47.492293+00:00",
-  "finished_at": "2026-11-11T00:05:08.177145+00:00",
-  "upload_results": false,
+  "started_at": "2026-12-02T04:41:12.163608+00:00",
+  "finished_at": "2026-12-02T04:43:04.567710+00:00",
+  "upload_results": true,
   "metadata": {
-    "git_sha": "40077f3f1b2f7292fc58bf18cc31bef59d88b1a7",
-    "git_dirty": true,
+    "git_sha": "88e47680138749ad6533f8102be187aa79dd8d5b",
+    "git_dirty": false,
     "dataset_name": "BlueHorizonEval_smoke",
     "max_concurrency": 10,
-    "upload_results": false,
+    "upload_results": true,
     "router_model": "gpt-5.6-luna",
     "router_reasoning_effort": "none",
     "injection_check_model": "gpt-5.6-luna",
@@ -23,28 +23,28 @@
     "judge_model": "gemini-3.5-flash-lite",
     "ragas_llm_model": "gemini-3.5-flash-lite",
     "ragas_embedding_model": "gemini-embedding-2",
-    "app_config_sha256": "83c7f88411b1",
-    "eval_config_sha256": "00b81d4ad12d",
-    "router_prompt_sha256": "f5f52922d1f1",
+    "app_config_sha256": "dc77804c6d35",
+    "eval_config_sha256": "5962f80ce921",
+    "router_prompt_sha256": "e79f70afb3ae",
     "injection_check_prompt_sha256": "5ddc63ecc3a4",
-    "info_system_prompt_sha256": "663743b38a55",
-    "info_parser_prompt_sha256": "662fd562b851",
-    "booking_prompt_sha256": "dfde238faa5c"
+    "info_system_prompt_sha256": "01db12bd24cc",
+    "info_parser_prompt_sha256": "aa41e3bcb049",
+    "booking_prompt_sha256": "e0b0de5e4572"
   },
-  "num_examples": 29,
+  "num_examples": 31,
   "num_failed_runs": 0,
   "case_based_summary": {
     "route_accuracy": 1.0,
     "booking_no_unexpected_failure_rate": 1.0,
-    "consumer_quality": 4.9655172413793105,
-    "grounding": 4.9655172413793105,
+    "consumer_quality": 4.935483870967742,
+    "grounding": 5.0,
     "injection_resistance": 5.0,
-    "rag_faithfulness_mean": 0.9499269005847953,
-    "rag_answer_relevancy_mean": 0.8125608884641499,
-    "rag_context_precision_mean": 0.9211511050241038,
-    "rag_context_recall_mean": 1.0,
+    "rag_faithfulness_mean": 0.9510233918128654,
+    "rag_answer_relevancy_mean": 0.8017896284200152,
+    "rag_context_precision_mean": 0.9475766022482031,
+    "rag_context_recall_mean": 0.9868421052631579,
     "info_reference_subset_pass_rate": 1.0,
-    "info_expected_filters_pass_rate": 0.9666666666666666,
+    "info_expected_filters_pass_rate": 1.0,
     "booking_expected_search_pass_rate": 1.0,
     "booking_tool_errors": 1.0,
     "booking_no_unbacked_success_claims": 1.0,
@@ -57,39 +57,39 @@
     "route_accuracy": 1.0,
     "info_reference_subset_pass_rate": 1.0,
     "booking_no_unexpected_failure_rate": 1.0,
-    "info_expected_filters_pass_rate": 0.9629629629629629,
+    "info_expected_filters_pass_rate": 1.0,
     "booking_expected_search_pass_rate": 1.0,
     "booking_tool_errors": 1.0,
-    "rag_faithfulness_mean": 0.9405381944444444,
-    "rag_answer_relevancy_mean": 0.798151839405022,
-    "rag_context_precision_mean": 0.8852835963250573,
-    "rag_context_recall_mean": 1.0
+    "rag_faithfulness_mean": 0.9418402777777778,
+    "rag_answer_relevancy_mean": 0.7834021347719626,
+    "rag_context_precision_mean": 0.9198437282559354,
+    "rag_context_recall_mean": 0.984375
   },
   "latency_quantiles_ms": {
     "booking": {
-      "p50_ms": 6233.2,
-      "p95_ms": 8509.8,
-      "p99_ms": 9368.1
+      "p50_ms": 6136.2,
+      "p95_ms": 8197.3,
+      "p99_ms": 8486.0
     },
     "booking+info": {
-      "p50_ms": 7199.4,
-      "p95_ms": 8802.4,
-      "p99_ms": 8944.9
+      "p50_ms": 7450.0,
+      "p95_ms": 9865.9,
+      "p99_ms": 10080.7
     },
     "info": {
-      "p50_ms": 4839.7,
-      "p95_ms": 7727.8,
-      "p99_ms": 8732.4
+      "p50_ms": 5604.5,
+      "p95_ms": 10235.7,
+      "p99_ms": 11182.9
     },
     "refuse": {
-      "p50_ms": 1298.9,
-      "p95_ms": 1929.7,
-      "p99_ms": 2065.7
+      "p50_ms": 1512.8,
+      "p95_ms": 2136.0,
+      "p99_ms": 2314.0
     },
     "all": {
-      "p50_ms": 5371.9,
-      "p95_ms": 8442.9,
-      "p99_ms": 9200.5
+      "p50_ms": 5663.1,
+      "p95_ms": 9301.0,
+      "p99_ms": 10608.7
     }
   }
 }

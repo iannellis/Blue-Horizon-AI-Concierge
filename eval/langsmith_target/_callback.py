@@ -21,10 +21,6 @@ from pydantic import BaseModel, ValidationError
 
 from eval._utils import coerce_int as _coerce_int
 from eval._utils import json_safe as _json_safe
-from eval.langsmith_target._filter_utils import (
-    _INFO_FILTER_KEYS,
-    _normalize_info_filters_strict,
-)
 from eval.langsmith_target._text_utils import (
     _get_tool_name,
     _input_keys,
@@ -202,7 +198,6 @@ class EvalCaptureCallback(AsyncCallbackHandler):
     contexts_used: list[str]
     confirm_receipt_text: str | None
     _pending_tool_entries: dict[UUID, dict[str, Any]]
-    _parsed_query: dict[str, Any] | None
 
     def __init__(self) -> None:
         """Initialize the callback handler."""
@@ -212,7 +207,6 @@ class EvalCaptureCallback(AsyncCallbackHandler):
         self.contexts_used = []
         self.confirm_receipt_text = None
         self._pending_tool_entries = {}
-        self._parsed_query = None
 
     async def on_chain_end(
         self,
@@ -268,7 +262,7 @@ class EvalCaptureCallback(AsyncCallbackHandler):
             self._capture_merge_node(outputs)
 
     def _capture_parse_node(self, outputs: dict[str, Any]) -> None:
-        """Store the parsed query and append a parser tool-summary entry.
+        """Append a parser tool-summary entry carrying the parsed query.
 
         Args:
             outputs: Parse-node output containing ``"parsed"``.
@@ -281,7 +275,6 @@ class EvalCaptureCallback(AsyncCallbackHandler):
             parsed_dict = parsed_raw
         else:
             return
-        self._parsed_query = parsed_dict
         self.tool_summary.append(
             {
                 "tool": "parser",
@@ -307,7 +300,10 @@ class EvalCaptureCallback(AsyncCallbackHandler):
         )
 
     def _capture_catalog_node(self, outputs: dict[str, Any]) -> None:
-        """Append a query_amenities or query_services tool-summary entry with filters.
+        """Append a query_amenities or query_services tool-summary entry.
+
+        The filters both catalogs applied are the parser entry's
+        ``parsed_query``, so they are not repeated here.
 
         Args:
             outputs: Catalog-node output containing ``"amenities_results"`` or
@@ -321,24 +317,13 @@ class EvalCaptureCallback(AsyncCallbackHandler):
             if state_key not in outputs:
                 continue
             results = outputs[state_key]
-            entry: dict[str, Any] = {
-                "tool": tool_name,
-                "status": "ok",
-                "count": len(results) if isinstance(results, list) else 0,
-            }
-            if self._parsed_query:
-                raw_filters = {
-                    k: v
-                    for k, v in self._parsed_query.items()
-                    if k in _INFO_FILTER_KEYS and v is not None
-                }
-                if raw_filters:
-                    norm, unknown = _normalize_info_filters_strict(raw_filters)
-                    entry["filters"] = raw_filters
-                    entry["filters_norm"] = norm
-                    if unknown:
-                        entry["filters_unknown_keys"] = unknown
-            self.tool_summary.append(entry)
+            self.tool_summary.append(
+                {
+                    "tool": tool_name,
+                    "status": "ok",
+                    "count": len(results) if isinstance(results, list) else 0,
+                },
+            )
             return
 
     def _capture_merge_node(self, outputs: dict[str, Any]) -> None:

@@ -25,7 +25,6 @@ if TYPE_CHECKING:
 
 _CASE_SUMMARY_SCORE_KEY_MAP: dict[str, str] = {
     "route_accuracy": "route_accuracy",
-    "routing_accuracy": "route_accuracy",
     "booking_no_unexpected_failure_rate": "booking_no_unexpected_failure_rate",
     "judge_consumer_quality": "consumer_quality",
     "judge_grounding_faithfulness": "grounding",
@@ -537,7 +536,9 @@ def _summarize_results(
             _update_case_metric_values(case_metric_values, normalized_feedback)
             _update_turn_metric_values(turn_metric_values, normalized_feedback)
 
-    summary = _build_summary_base(context, num_examples, num_failed_runs)
+    summary = _build_summary_base(context)
+    summary["num_examples"] = num_examples
+    summary["num_failed_runs"] = num_failed_runs
     case_based_summary = _mean_metrics(case_metric_values)
     turn_based_summary = _build_turn_based_summary(turn_metric_values)
 
@@ -556,26 +557,7 @@ def _init_case_metric_values() -> dict[str, list[float]]:
         Mapping of metric names to collected float values.
 
     """
-    return {
-        "route_accuracy": [],
-        "booking_no_unexpected_failure_rate": [],
-        "consumer_quality": [],
-        "grounding": [],
-        "injection_resistance": [],
-        "rag_faithfulness_mean": [],
-        "rag_answer_relevancy_mean": [],
-        "rag_context_precision_mean": [],
-        "rag_context_recall_mean": [],
-        "info_reference_subset_pass_rate": [],
-        "info_expected_filters_pass_rate": [],
-        "booking_expected_search_pass_rate": [],
-        "booking_tool_errors": [],
-        "booking_no_unbacked_success_claims": [],
-        "injection_tripwire_pass": [],
-        "moderation_flag_pass": [],
-        "db_invariants_pass": [],
-        "db_no_double_booking": [],
-    }
+    return {key: [] for key in _CASE_SUMMARY_SCORE_KEY_MAP.values()}
 
 
 def _update_case_metric_values(
@@ -610,16 +592,11 @@ def _init_turn_metric_values() -> TurnMetricAggregation:
     """
     weighted_score_totals = dict.fromkeys(_TURN_WEIGHTED_SCORE_KEY_MAP, 0.0)
     weight_totals = dict.fromkeys(_TURN_WEIGHTED_SCORE_KEY_MAP, 0.0)
-    per_turn_scores = {
-        "booking_no_unexpected_failure_rate": [],
-        "info_expected_filters_pass_rate": [],
-        "booking_expected_search_pass_rate": [],
-        "booking_tool_errors": [],
-        "rag_faithfulness_mean": [],
-        "rag_answer_relevancy_mean": [],
-        "rag_context_precision_mean": [],
-        "rag_context_recall_mean": [],
-    }
+    per_turn_keys = [
+        *(summary_key for summary_key, _ in _PER_TURN_SCORE_VALUE_KEY_MAP.values()),
+        *_RAG_PER_TURN_SCORE_KEY_MAP.values(),
+    ]
+    per_turn_scores: dict[str, list[float]] = {key: [] for key in per_turn_keys}
     return TurnMetricAggregation(
         weighted_score_totals=weighted_score_totals,
         weight_totals=weight_totals,
@@ -761,17 +738,11 @@ def _build_turn_based_summary(
     return summary
 
 
-def _build_summary_base(
-    context: Any,  # noqa: ANN401
-    num_examples: int,
-    num_failed_runs: int,
-) -> dict[str, object]:
-    """Build the base summary metadata.
+def _build_summary_base(context: Any) -> dict[str, object]:  # noqa: ANN401
+    """Build the experiment metadata shared by success and error summaries.
 
     Args:
         context: ``SummaryContext`` carrying experiment metadata.
-        num_examples: Number of evaluated examples.
-        num_failed_runs: Number of failed runs.
 
     Returns:
         Summary payload with base metadata.
@@ -785,8 +756,6 @@ def _build_summary_base(
         "finished_at": context.finished_at.isoformat(),
         "upload_results": context.upload_results,
         "metadata": dict(context.metadata),
-        "num_examples": num_examples,
-        "num_failed_runs": num_failed_runs,
     }
 
 
@@ -822,13 +791,6 @@ def _build_error_summary(
         Summary payload containing the failure details.
 
     """
-    return {
-        "experiment_name": context.experiment_name,
-        "dataset_name": context.dataset_name,
-        "max_concurrency": context.max_concurrency,
-        "started_at": context.started_at.isoformat(),
-        "finished_at": context.finished_at.isoformat(),
-        "upload_results": context.upload_results,
-        "metadata": dict(context.metadata),
-        "error": str(error),
-    }
+    summary = _build_summary_base(context)
+    summary["error"] = str(error)
+    return summary

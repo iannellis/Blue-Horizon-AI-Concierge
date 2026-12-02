@@ -23,7 +23,6 @@ from blue_horizon.config import (
 )
 
 BASE_PACKAGE = "eval"
-_EVAL_CONFIG_RESOURCE = "eval_config.toml"
 _STRESS_CONFIG_RESOURCE = "stress_config.toml"
 _BASE_DIR = Path(__file__).resolve().parents[1]
 
@@ -152,7 +151,6 @@ class EvaluatorLimitsConfig(FrozenModel):
         info_filter_failures_max: Max stored failures for info filter checks.
         search_filter_failures_max: Max stored failures for search_rooms
             argument checks.
-        required_tool_failures_max: Max stored failures for required tool checks.
         json_value_max: Maximum characters for JSON-encoded evaluator values.
         rag_per_turn_json_max: Maximum characters for per-turn RAG JSON values.
         tripwire_hits_max: Maximum tripwire hits to store.
@@ -165,7 +163,6 @@ class EvaluatorLimitsConfig(FrozenModel):
     user_max_chars: PositiveInt
     info_filter_failures_max: PositiveInt
     search_filter_failures_max: PositiveInt
-    required_tool_failures_max: PositiveInt
     json_value_max: PositiveInt
     rag_per_turn_json_max: PositiveInt
     tripwire_hits_max: PositiveInt
@@ -436,46 +433,46 @@ def _load_toml(path: Path | str | None, resource_name: str) -> dict[str, object]
     )
 
 
-def eval_config_source_text(path: Path | str | None = None) -> str:
+def eval_config_source_text(path: Path | str) -> str:
     """Read the raw TOML source text backing the evaluation configuration.
 
     Exposed separately from ``load_eval_config`` so callers that need to
     fingerprint the exact configuration in effect (e.g. attaching a content
-    hash to eval-run metadata) can do so without re-parsing it.
+    hash to eval-run metadata) can do so without re-parsing it. There is no
+    default file: the smoke and full configs differ, so a caller must choose.
 
     Args:
-        path: Optional explicit path to a TOML file; defaults to the packaged
-            ``eval_config.toml`` resource.
+        path: Path to the TOML file, e.g. ``eval/eval_config_smoke.toml``.
 
     Returns:
         The raw, unparsed TOML text.
 
     Raises:
-        RuntimeError: If ``path`` is provided but does not point to an
-            existing file.
+        RuntimeError: If ``path`` does not point to an existing file.
 
     """
-    return read_packaged_toml(
-        path, package=BASE_PACKAGE, resource=_EVAL_CONFIG_RESOURCE,
-    )
+    target = Path(path).expanduser().resolve()
+    if not target.is_file():
+        msg = f"Config file not found: {target}"
+        raise RuntimeError(msg)
+    return target.read_text(encoding="utf-8")
 
 
 @lru_cache(maxsize=1)
-def load_eval_config(path: Path | str | None = None) -> EvalConfig:
+def load_eval_config(path: Path | str) -> EvalConfig:
     """Load evaluation configuration from a TOML file.
 
     Args:
-        path: Optional explicit path to a TOML file; defaults to the packaged
-            eval_config.toml resource.
+        path: Path to the TOML file, e.g. ``eval/eval_config_smoke.toml``.
 
     Returns:
         Parsed EvalConfig instance.
 
     Raises:
-        RuntimeError: If the provided path is invalid or TOML cannot be parsed.
+        RuntimeError: If ``path`` does not point to an existing file.
 
     """
-    return EvalConfig.model_validate(_load_toml(path, _EVAL_CONFIG_RESOURCE))
+    return EvalConfig.model_validate(tomllib.loads(eval_config_source_text(path)))
 
 
 @lru_cache(maxsize=1)

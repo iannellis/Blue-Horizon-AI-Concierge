@@ -2,9 +2,8 @@
 
 This package provides deterministic evaluators for routing accuracy, moderation
 flags, injection tripwire detection, expected filters validation, expected room-search
-arguments, reference subset matching,
-required tool calls presence, rooms tool outcomes with database invariant checks,
-LLM-as-judge rubric evaluation, and RAG metrics scoring.
+arguments, reference subset matching, booking outcomes with database invariant
+checks, turn latency, LLM-as-judge rubric evaluation, and RAG metrics scoring.
 
 The evaluators are designed to emit LangSmith-compatible dicts and work with
 the compact run outputs produced by the evaluation target in eval/langsmith_target.

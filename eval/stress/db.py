@@ -20,22 +20,21 @@ from tenacity import (
 )
 
 from blue_horizon.agents.booking.db_utils import is_transient_conn_error
-from eval.booking_db_manager import reset_neon_branch
 from eval.db_invariants import find_overlapping_booking_rooms
+from eval.neon import reset_branch
 
 if TYPE_CHECKING:
     from psycopg_pool import AsyncConnectionPool
 
-    from eval.config import NeonConfig
+    from eval.config import NeonConfig, StressConfig
     from eval.db_invariants import BookingRoomOverlap
-    from eval.stress.models import StressRunConfig
 
 logger = logging.getLogger(__name__)
 
 
 async def _init_branch_and_targets(
     pool: AsyncConnectionPool,
-    cfg: StressRunConfig,
+    cfg: StressConfig,
     neon_cfg: NeonConfig,
     *,
     api_key: str | None,
@@ -63,13 +62,13 @@ async def _init_branch_and_targets(
         neon_cfg.branch_name,
         neon_cfg.project_id,
     )
-    await reset_neon_branch(neon_cfg, api_key=api_key)
+    await reset_branch(neon_cfg, api_key=api_key)
 
     targets: list[dict[str, object]] = []
     async for attempt in AsyncRetrying(
         retry=retry_if_exception(is_transient_conn_error),
-        stop=stop_after_attempt(cfg.db_retry_attempts),
-        wait=wait_exponential(multiplier=cfg.db_retry_delay_s, exp_base=2),
+        stop=stop_after_attempt(cfg.db.db_retry_attempts),
+        wait=wait_exponential(multiplier=cfg.db.db_retry_delay_s, exp_base=2),
         before_sleep=before_sleep_log(logger, logging.WARNING),
         reraise=True,
     ):
@@ -78,17 +77,17 @@ async def _init_branch_and_targets(
                 await _set_search_path(conn, "public")
                 targets = await find_available_targets(
                     conn,
-                    num_targets=cfg.num_targets,
-                    stay_nights=cfg.stay_nights,
-                    start_date=cfg.start_date,
-                    horizon_days=cfg.horizon_days,
+                    num_targets=cfg.targets.num_targets,
+                    stay_nights=cfg.targets.stay_nights,
+                    start_date=cfg.targets.start_date,
+                    horizon_days=cfg.targets.horizon_days,
                 )
 
     if not targets:
         msg = "No bookable targets found"
         raise RuntimeError(msg)
 
-    hot_targets = targets[: max(0, min(cfg.hot_target_count, len(targets)))]
+    hot_targets = targets[: max(0, min(cfg.targets.hot_target_count, len(targets)))]
     logger.info(
         "Branch reset complete: %d targets available (%d hot).",
         len(targets),
@@ -191,7 +190,7 @@ async def find_available_targets(
 
 async def _check_invariants(
     pool: AsyncConnectionPool,
-    cfg: StressRunConfig,
+    cfg: StressConfig,
 ) -> dict[str, object]:
     """Check deterministic database invariants after the stress run.
 
@@ -218,8 +217,8 @@ async def _check_invariants(
     null_status_count = 0
     async for attempt in AsyncRetrying(
         retry=retry_if_exception(is_transient_conn_error),
-        stop=stop_after_attempt(cfg.db_retry_attempts),
-        wait=wait_exponential(multiplier=cfg.db_retry_delay_s, exp_base=2),
+        stop=stop_after_attempt(cfg.db.db_retry_attempts),
+        wait=wait_exponential(multiplier=cfg.db.db_retry_delay_s, exp_base=2),
         before_sleep=before_sleep_log(logger, logging.WARNING),
         reraise=True,
     ):
@@ -248,7 +247,7 @@ async def _check_invariants(
 
 async def _fetch_booked_dates(
     pool: AsyncConnectionPool,
-    cfg: StressRunConfig,
+    cfg: StressConfig,
 ) -> frozenset[tuple[int, date]]:
     """Query the database for all (room_number, date) pairs with status='Booked'.
 
@@ -266,8 +265,8 @@ async def _fetch_booked_dates(
     rows: list[Any] = []
     async for attempt in AsyncRetrying(
         retry=retry_if_exception(is_transient_conn_error),
-        stop=stop_after_attempt(cfg.db_retry_attempts),
-        wait=wait_exponential(multiplier=cfg.db_retry_delay_s, exp_base=2),
+        stop=stop_after_attempt(cfg.db.db_retry_attempts),
+        wait=wait_exponential(multiplier=cfg.db.db_retry_delay_s, exp_base=2),
         before_sleep=before_sleep_log(logger, logging.WARNING),
         reraise=True,
     ):

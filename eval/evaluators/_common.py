@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import cache
 from typing import TYPE_CHECKING, cast
 
+from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel
 
 from eval._utils import truncate
@@ -13,23 +14,6 @@ from eval.models import ExampleTurn, TurnOutput, _validate_list
 if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
     from langsmith.schemas import Example, Run
-
-try:  # Optional dependency for LangChain Gemini integration.
-    from langchain_google_genai import ChatGoogleGenerativeAI as _ChatGoogleGenerativeAI
-
-    _LANGCHAIN_GEMINI_IMPORT_ERROR: Exception | None = None
-except Exception as _exc:  # noqa: BLE001
-    _ChatGoogleGenerativeAI = None
-    _LANGCHAIN_GEMINI_IMPORT_ERROR = _exc
-
-# Required tool names for info agent turns
-_INFO_REQUIRED_TOOLS = (
-    "query_faq",
-    "query_amenities",
-    "query_services",
-    "merge",
-)
-
 
 
 def _iter_turn_outputs(run: Run) -> list[TurnOutput]:
@@ -138,21 +122,13 @@ async def _call_judge_llm_structured[T: BaseModel](
         A validated instance of `response_model`.
 
     Raises:
-        RuntimeError: If the model is unavailable on the Developer API.
+        Exception: Whatever the judge client raises (network, quota, schema
+            validation); callers convert it into a scored judge failure.
 
     """
     llm = _get_judge_llm(model)
     structured_llm = llm.with_structured_output(response_model)
-    try:
-        result = await structured_llm.ainvoke(prompt)
-    except Exception as exc:
-        if _is_model_unavailable_error(exc):
-            msg = (
-                "Judge model is unavailable on Developer API. "
-                "Switch to Vertex AI for this model."
-            )
-            raise RuntimeError(msg) from exc
-        raise
+    result = await structured_llm.ainvoke(prompt)
     # with_structured_output(response_model) (no include_raw) always returns
     # an instance of response_model at runtime; its declared return type is
     # the broader `dict | BaseModel` shared by every schema form the method
@@ -178,36 +154,8 @@ def _get_judge_llm(model: str) -> BaseChatModel:
     Returns:
         LangChain chat model instance.
 
-    Raises:
-        RuntimeError: If the LangChain Gemini integration is unavailable.
-
     """
-    if _ChatGoogleGenerativeAI is None:
-        msg = "langchain-google-genai is required for judge evaluation."
-        raise RuntimeError(msg) from _LANGCHAIN_GEMINI_IMPORT_ERROR
-    return _ChatGoogleGenerativeAI(
+    return ChatGoogleGenerativeAI(
         model=model,
         temperature=0,
     )
-
-
-def _is_model_unavailable_error(exc: Exception) -> bool:
-    """Check whether an exception indicates the model is unavailable.
-
-    Args:
-        exc: Exception raised during the judge request.
-
-    Returns:
-        True if the exception suggests the model is unavailable.
-
-    """
-    message = str(exc).lower()
-    triggers = (
-        "not found",
-        "model",
-        "404",
-        "permission",
-        "developer api",
-        "not available",
-    )
-    return any(trigger in message for trigger in triggers)

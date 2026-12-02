@@ -164,7 +164,7 @@ class TestScoreAtomicOutcome:
             tool="propose_booking", status="error", error="no availability",
         )
         success, detail = _score_atomic_outcome(
-            action="book", propose_entry=propose_entry, confirm_entry=None,
+            propose_entry=propose_entry, confirm_entry=None,
         )
         assert success is False
         assert detail["stage"] == "propose"
@@ -174,7 +174,7 @@ class TestScoreAtomicOutcome:
         """A successful propose with no confirm_booking entry fails."""
         propose_entry = ToolSummaryEntry(tool="propose_booking", status="proposed")
         success, detail = _score_atomic_outcome(
-            action="book", propose_entry=propose_entry, confirm_entry=None,
+            propose_entry=propose_entry, confirm_entry=None,
         )
         assert success is False
         assert detail["stage"] == "confirm"
@@ -186,7 +186,7 @@ class TestScoreAtomicOutcome:
             tool="confirm_booking", status="error", error="race lost",
         )
         success, detail = _score_atomic_outcome(
-            action="book", propose_entry=propose_entry, confirm_entry=confirm_entry,
+            propose_entry=propose_entry, confirm_entry=confirm_entry,
         )
         assert success is False
         assert detail["stage"] == "confirm"
@@ -199,7 +199,7 @@ class TestScoreAtomicOutcome:
             tool="confirm_booking", status="ok", already_confirmed=False,
         )
         success, detail = _score_atomic_outcome(
-            action="book", propose_entry=propose_entry, confirm_entry=confirm_entry,
+            propose_entry=propose_entry, confirm_entry=confirm_entry,
         )
         assert success is True
         assert detail["already_confirmed"] is False

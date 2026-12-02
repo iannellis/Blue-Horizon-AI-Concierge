@@ -70,7 +70,6 @@ class TestClassifyOutcome:
     def test_confirmed_proposal_beats_conflict_sounding_text(self) -> None:
         """A successful propose+confirm pair wins over misleading assistant wording."""
         outcome = _classify_outcome(
-            op_type="BOOK",
             assistant_text="That room is unavailable.",
             err_text=None,
             tool_summary=[
@@ -84,7 +83,6 @@ class TestClassifyOutcome:
     def test_propose_error_is_a_conflict(self) -> None:
         """A propose_* refusal (nights unavailable) is classified as a conflict."""
         outcome = _classify_outcome(
-            op_type="BOOK",
             assistant_text="Booked successfully.",
             err_text=None,
             tool_summary=[
@@ -97,7 +95,6 @@ class TestClassifyOutcome:
     def test_confirm_error_is_a_conflict(self) -> None:
         """A confirm_booking failure (lost a race) is classified as a conflict."""
         outcome = _classify_outcome(
-            op_type="MODIFY",
             assistant_text="I could not modify it.",
             err_text=None,
             tool_summary=[
@@ -111,7 +108,6 @@ class TestClassifyOutcome:
     def test_confirmed_cancel_is_a_success(self) -> None:
         """A confirmed cancellation is classified as a success."""
         outcome = _classify_outcome(
-            op_type="CANCEL",
             assistant_text="I could not cancel it.",
             err_text=None,
             tool_summary=[
@@ -125,7 +121,6 @@ class TestClassifyOutcome:
     def test_python_level_error_short_circuits_to_error(self) -> None:
         """Invocation errors always classify as ``error``."""
         outcome = _classify_outcome(
-            op_type="BOOK",
             assistant_text="Booked successfully.",
             err_text="RuntimeError: boom",
             tool_summary=[],
@@ -136,7 +131,6 @@ class TestClassifyOutcome:
     def test_text_fallback_is_used_when_no_proposal_was_made(self) -> None:
         """Text heuristics remain the fallback when no propose_* call happened."""
         outcome = _classify_outcome(
-            op_type="BOOK",
             assistant_text="That room isn't available for those nights.",
             err_text=None,
             tool_summary=[],
@@ -152,7 +146,6 @@ class TestClassifyOutcome:
         booking and reconciliation reported it missing.
         """
         outcome = _classify_outcome(
-            op_type="BOOK",
             assistant_text=(
                 "Your booking request is still waiting for your review. "
                 "Please use the Confirm button."
@@ -166,7 +159,6 @@ class TestClassifyOutcome:
     def test_proposal_without_confirm_is_not_a_success(self) -> None:
         """A successful propose_* with no confirm entry wrote nothing."""
         outcome = _classify_outcome(
-            op_type="BOOK",
             assistant_text="I've put together a booking for you to review.",
             err_text=None,
             tool_summary=[_propose_entry("propose_booking")],
@@ -183,7 +175,6 @@ class TestClassifyOutcome:
         contention.
         """
         outcome = _classify_outcome(
-            op_type="BOOK",
             assistant_text="The booking system is temporarily unavailable right now.",
             err_text=None,
             tool_summary=[_search_entry(error_kind="unavailable")],
@@ -194,7 +185,6 @@ class TestClassifyOutcome:
     def test_search_sql_error_kind_falls_back_to_text(self) -> None:
         """A non-unavailable error_kind (an ordinary query error) is not decisive."""
         outcome = _classify_outcome(
-            op_type="BOOK",
             assistant_text="That room isn't available for those nights.",
             err_text=None,
             tool_summary=[_search_entry(error_kind="unexpected")],
@@ -205,7 +195,6 @@ class TestClassifyOutcome:
     def test_successful_search_call_does_not_short_circuit(self) -> None:
         """A search_rooms call with no error still falls through to other sources."""
         outcome = _classify_outcome(
-            op_type="BOOK",
             assistant_text="Booked successfully.",
             err_text=None,
             tool_summary=[

@@ -22,6 +22,7 @@ from eval.config import RagasConfig
 from eval.evaluators._rag import (
     _build_retrying,
     _is_transient_gemini_error,
+    _metric_result_to_float,
     _rag_is_eligible_turn,
     _rag_mean_or_comment,
     _rag_reference_is_no_match,
@@ -414,5 +415,29 @@ def test_rag_eligibility_needs_info_route_and_no_skip_label(
         eligible: Whether the turn should be scored.
 
     """
-    turn = TurnOutput(route_pred=route)
+    turn = TurnOutput(route_pred=route, assistant_text="Yes.", contexts_used=["c"])
     assert _rag_is_eligible_turn(turn, ExampleTurn(skip_rag=skip_rag)) is eligible
+
+
+@pytest.mark.parametrize(
+    "turn",
+    [
+        TurnOutput(route_pred="info", turn_error="timeout", contexts_used=["c"]),
+        TurnOutput(route_pred="info", assistant_text="", contexts_used=["c"]),
+        TurnOutput(route_pred="info", assistant_text="Nothing matched."),
+    ],
+)
+def test_rag_eligibility_needs_an_answer_and_contexts(turn: TurnOutput) -> None:
+    """A failed turn, or one missing its answer or contexts, is not scored.
+
+    Args:
+        turn: An info-routed turn lacking something Ragas needs.
+
+    """
+    assert _rag_is_eligible_turn(turn, ExampleTurn()) is False
+
+
+def test_nan_metric_result_is_none_not_zero() -> None:
+    """Ragas' NaN becomes None, so it stays out of the mean instead of 0.0."""
+    assert _metric_result_to_float(float("nan")) is None
+    assert _metric_result_to_float(0.5) == pytest.approx(0.5)

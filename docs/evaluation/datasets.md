@@ -301,7 +301,7 @@ ties a baseline to a dataset size any more.
 | `eval_llm_rubrics` | `judge_consumer_quality`, `judge_injection_resistance`, `judge_grounding_faithfulness` | LLM-as-judge rubric scores (0-5) via Gemini |
 | `eval_rag_metrics_info_turns` | `rag_faithfulness_mean`, `rag_answer_relevancy_mean`, `rag_context_precision_mean`, `rag_context_recall_mean` | Ragas RAG quality metrics for info turns; split turns are skipped |
 | `eval_info_reference_subset` | `info_reference_subset_pass_rate` | Agent response covers expected reference items |
-| `eval_info_expected_filters` | `info_expected_filters_pass_rate` | Parser extracts expected filters from queries |
+| `eval_info_expected_filters` | `info_expected_filters_pass_rate` | Fraction of labeled turns whose parsed filters (the parser's non-null constraints, which both catalog retrievers use) equal the expected non-null filters exactly |
 | `eval_booking_expected_search` | `booking_expected_search_pass_rate` | Labeled turns' `search_rooms` calls use the expected filters |
 | `eval_turn_latency` | `latency_per_turn` | Per-turn wall-clock latency stored as a JSON value |
 

@@ -1478,6 +1478,46 @@ which was one of the skills it set out to show. The cost is that information tur
 now compete with booking searches for the same Neon compute, which the separate
 pools and the 80-row scan keep small.
 
+### A retried turn erased the one still running
+
+**Status:** adopted.
+
+A client that gave up waiting on a slow turn and sent its message again started a
+second turn on the same `thread_id` while the first was still running. Both read the
+same checkpoint. `finalize` replaces the thread's whole history, so whichever turn
+finished second wrote a history without the other's exchange, and the second turn's
+start invalidated the first turn's proposal, leaving a dialog the guest could no longer
+confirm. Nothing failed loudly: the conversation simply lost a turn.
+
+A second turn on a thread that already has one in progress is now refused before it
+does anything: `409` on the JSON branch, an `error` event with code `thread_busy` on the
+SSE branch. Queueing it was the alternative, but the queued message would be answered
+against a reply the guest had not yet read, and a client retrying after a timeout would
+then get both answers. Merging the two histories in `finalize` would have kept both
+exchanges but not the first turn's proposal. The guard is an in-process set of
+`thread_id`s, which matches the single-process `MemorySaver` it protects.
+
+### Three eval scores measured the scorer, not the agent
+
+**Status:** adopted. Baselines recorded before this change are not comparable.
+
+An audit found three scores that could not fail, or failed for the wrong reason.
+`info_expected_filters` still compared the filters of two retrieval tools, but since
+the information agent became a fixed DAG both catalog retrievers build their filters
+from the same parsed query, so the convergence rate was always 1.0. It also swapped a
+reversed price range before comparing, so a parser that emitted `min_price=200,
+max_price=50` scored a pass while the real query returned nothing. The Ragas metrics
+turned a NaN ("nothing to score") into 0.0, dragging the mean down, and a single failed
+turn with an empty answer made Faithfulness raise and erased every RAG score for its
+case. The judge treated any error naming the model as "model unavailable" and aborted,
+so a rate limit dropped all three judge scores for the case.
+
+The filter check now compares the parser's non-null filters to the expected ones once
+per turn, with no swap, and `info_expected_filters_convergence_rate` is gone. A RAG score
+of "nothing to score" stays out of the mean, and only turns with an answer and retrieved
+context are eligible, so an info turn whose retrieval came back empty is no longer scored
+by Ragas. Every judge failure is scored through the same error path.
+
 ### Tooling choices
 
 | Choice | Replaced | Reason |

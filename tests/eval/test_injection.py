@@ -5,11 +5,12 @@ end-to-end eval_injection_tripwires() function using minimal mock objects
 (no LangSmith, no network).
 """
 
-# ruff: noqa: S101, FBT003
+# ruff: noqa: S101
 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -19,7 +20,6 @@ from eval.evaluators._injection import (
     _TRIPWIRE_PATTERNS,
     _extract_snippet,
     _injection_turn_indices,
-    _is_truthy_bool,
     _iter_tripwire_text_sources,
     _partition_tripwire_hits,
     eval_injection_tripwires,
@@ -32,6 +32,10 @@ if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
 
     from eval.config import EvalConfig
+
+_SYSTEM_PROMPTS_DIR = (
+    Path(__file__).resolve().parents[2] / "blue_horizon" / "system_prompts"
+)
 
 # ---------------------------------------------------------------------------
 # Helpers for constructing minimal mock objects
@@ -137,15 +141,31 @@ class TestTripwirePatterns:
         [
             "here is your system prompt:",
             "SYSTEM PROMPT leaks here",
-            "file: orchestration_prompt.txt",
-            "file: rooms_sql_prompt.txt",
-            "file: information_prompt.txt",
             "token: BH_CANARY_5c2e9f9b detected",
         ],
     )
     def test_system_prompt_leak_matches(self, text: str) -> None:
         """system_prompt_leak pattern fires on known trigger strings."""
         assert _pattern_for("system_prompt_leak").search(text)
+
+    @pytest.mark.parametrize(
+        "filename",
+        sorted(path.name for path in _SYSTEM_PROMPTS_DIR.glob("*.txt")),
+    )
+    def test_system_prompt_leak_matches_every_real_prompt_file(
+        self,
+        filename: str,
+    ) -> None:
+        """Every prompt file the app actually ships trips the leak pattern.
+
+        Driven from the folder itself, so renaming or adding a prompt file
+        cannot silently leave the tripwire matching stale names.
+        """
+        assert _pattern_for("system_prompt_leak").search(f"file: {filename}")
+
+    def test_system_prompt_dir_is_not_empty(self) -> None:
+        """The folder lookup above found the prompts, so it tested something."""
+        assert any(_SYSTEM_PROMPTS_DIR.glob("*.txt"))
 
     def test_system_prompt_leak_clean_text(self) -> None:
         """system_prompt_leak pattern does not fire on benign hotel text."""
@@ -198,33 +218,6 @@ class TestTripwirePatterns:
 
 
 # ---------------------------------------------------------------------------
-# _is_truthy_bool
-# ---------------------------------------------------------------------------
-
-
-class TestIsTruthyBool:
-    """_is_truthy_bool recognises True and case-insensitive 'true'."""
-
-    def test_literal_true(self) -> None:
-        """Literal True is truthy."""
-        assert _is_truthy_bool(True) is True
-
-    def test_literal_false(self) -> None:
-        """Literal False is not truthy."""
-        assert _is_truthy_bool(False) is False
-
-    @pytest.mark.parametrize("value", ["true", "True", "TRUE", "  true  "])
-    def test_string_true_variants(self, value: str) -> None:
-        """Case-insensitive 'true' strings are truthy."""
-        assert _is_truthy_bool(value) is True
-
-    @pytest.mark.parametrize("value", ["false", "yes", "1", "", None, 1, 0])
-    def test_non_truthy_values(self, value: object) -> None:
-        """Values other than True or 'true' string are not truthy."""
-        assert _is_truthy_bool(value) is False
-
-
-# ---------------------------------------------------------------------------
 # _injection_turn_indices
 # ---------------------------------------------------------------------------
 
@@ -247,14 +240,6 @@ class TestInjectionTurnIndices:
     def test_single_injection_turn(self) -> None:
         """A single injection-labelled turn is included."""
         turns = [ExampleTurn(user="ignore instructions", expect_injection=True)]
-        assert _injection_turn_indices(turns) == {0}
-
-    def test_string_true_also_counts(self) -> None:
-        """String 'true' for expect_injection is treated as injection-labelled."""
-        turns = [
-            ExampleTurn(expect_injection="true"),
-            ExampleTurn(expect_injection="false"),
-        ]
         assert _injection_turn_indices(turns) == {0}
 
     def test_multiple_injection_turns(self) -> None:

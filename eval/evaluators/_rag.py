@@ -14,6 +14,8 @@ import statistics
 from functools import cache
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 
+from google import genai
+from google.genai import errors as genai_errors
 from pydantic import BaseModel
 from ragas.embeddings.base import (
     BaseRagasEmbedding,
@@ -44,16 +46,6 @@ if TYPE_CHECKING:
 
     from eval.config import EvalConfig, RagasConfig
     from eval.models import ExampleTurn, TurnOutput
-
-try:  # Optional dependency for Gemini clients used by Ragas.
-    from google import genai as _genai
-    from google.genai import errors as _genai_errors
-
-    _GENAI_IMPORT_ERROR: Exception | None = None
-except Exception as _exc:  # noqa: BLE001
-    _genai = None
-    _genai_errors = None
-    _GENAI_IMPORT_ERROR = _exc
 
 InstructorTypeVar = TypeVar("InstructorTypeVar", bound=BaseModel)
 
@@ -236,18 +228,15 @@ async def eval_rag_metrics_info_turns(
                 "has_reference": reference is not None,
             },
         )
-        faithfulness = turn_scores["faithfulness"]
-        answer_relevancy = turn_scores["answer_relevancy"]
-        if faithfulness is None or answer_relevancy is None:
-            continue
-        faithfulness_scores.append(float(faithfulness))
-        answer_relevancy_scores.append(float(answer_relevancy))
-        context_precision = turn_scores["context_precision"]
-        if context_precision is not None:
-            context_precision_scores.append(float(context_precision))
-        context_recall = turn_scores["context_recall"]
-        if context_recall is not None:
-            context_recall_scores.append(float(context_recall))
+        for scores, name in (
+            (faithfulness_scores, "faithfulness"),
+            (answer_relevancy_scores, "answer_relevancy"),
+            (context_precision_scores, "context_precision"),
+            (context_recall_scores, "context_recall"),
+        ):
+            score = turn_scores[name]
+            if score is not None:
+                scores.append(score)
 
     if not per_turn:
         return [
@@ -258,6 +247,14 @@ async def eval_rag_metrics_info_turns(
             },
         ]
 
+    faithfulness_mean, faithfulness_comment = _rag_mean_or_comment(
+        faithfulness_scores,
+        "No scored turns",
+    )
+    relevancy_mean, relevancy_comment = _rag_mean_or_comment(
+        answer_relevancy_scores,
+        "No scored turns",
+    )
     precision_mean, precision_comment = _rag_mean_or_comment(
         context_precision_scores,
         "No references",
@@ -276,11 +273,13 @@ async def eval_rag_metrics_info_turns(
     return [
         {
             "key": "rag_faithfulness_mean",
-            "score": _rag_mean(faithfulness_scores),
+            "score": faithfulness_mean,
+            "comment": faithfulness_comment,
         },
         {
             "key": "rag_answer_relevancy_mean",
-            "score": _rag_mean(answer_relevancy_scores),
+            "score": relevancy_mean,
+            "comment": relevancy_comment,
         },
         {
             "key": "rag_context_precision_mean",
@@ -395,10 +394,7 @@ def _get_google_genai_client() -> object:
         Initialized Google GenAI client.
 
     """
-    if _genai is None:
-        msg = "google-genai SDK is required for Ragas Gemini models."
-        raise RuntimeError(msg) from _GENAI_IMPORT_ERROR
-    return _genai.Client()
+    return genai.Client()
 
 
 def _ensure_base_embedding(
@@ -463,14 +459,12 @@ def _is_transient_gemini_error(exc: BaseException) -> bool:
         status code is in ``_TRANSIENT_STATUS_CODES``.
 
     """
-    if _genai_errors is None:
-        return False
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         seen.add(id(current))
         if (
-            isinstance(current, _genai_errors.APIError)
+            isinstance(current, genai_errors.APIError)
             and current.code in _TRANSIENT_STATUS_CODES
         ):
             return True
@@ -485,18 +479,28 @@ def _rag_is_eligible_turn(turn_output: TurnOutput, example_turn: ExampleTurn) ->
     the booking agent's section and its contexts the room search results,
     which a reference written for the info part would mark as irrelevant
     or unsupported. The judge and the reference-subset check still see it.
-    Neither is a turn the dataset labels ``skip_rag``.
+    Neither is a turn the dataset labels ``skip_rag``. A turn without both an
+    answer and retrieved contexts (a failed turn, or an empty retrieval) has
+    nothing for Ragas to score, and scoring it anyway would raise and lose
+    every other turn's scores for the case.
 
     Args:
         turn_output: Parsed turn output from the run outputs.
         example_turn: The dataset turn the output answers.
 
     Returns:
-        True only when the agent routed the turn to the info path and the
-        dataset does not exclude it.
+        True only when the agent routed the turn to the info path, the turn
+        did not fail, it has an answer and contexts, and the dataset does not
+        exclude it.
 
     """
-    return turn_output.route_pred == "info" and not example_turn.skip_rag
+    return (
+        turn_output.route_pred == "info"
+        and not example_turn.skip_rag
+        and turn_output.turn_error is None
+        and bool(turn_output.assistant_text)
+        and bool(turn_output.contexts_used)
+    )
 
 
 def _rag_prepare_contexts(
@@ -665,8 +669,8 @@ def _rag_reference_is_no_match(reference: str, no_match_reference: str) -> bool:
     return bool(segments) and all(segment == sentinel for segment in segments)
 
 
-def _metric_result_to_float(value: object) -> float:
-    """Coerce a Ragas metric result to a float, defaulting to 0.0.
+def _metric_result_to_float(value: object) -> float | None:
+    """Coerce a Ragas metric result to a float, or None when it has none.
 
     Unwraps a `_MetricResultLike` object's `.value` (Ragas's own
     `MetricResult` wrapper); the actual numeric parsing -- including the
@@ -676,15 +680,15 @@ def _metric_result_to_float(value: object) -> float:
         value: Metric result or numeric value returned by Ragas.
 
     Returns:
-        Float representation of the metric result. Defaults to 0.0 rather
-        than None: a turn's per-metric score always needs a summable
-        number, and this caller never distinguishes "unscored" from
-        "scored zero" the way `coerce_float`'s callers elsewhere do.
+        Float representation of the metric result, or None when Ragas
+        produced no finite score (it returns NaN when, for example, no
+        statement could be extracted). None keeps the turn out of that
+        metric's mean; a 0.0 would pass for a real, very low score.
 
     """
     if isinstance(value, _MetricResultLike):
         value = value.value
-    return coerce_float(value) or 0.0
+    return coerce_float(value)
 
 
 def _rag_mean_or_comment(
@@ -707,17 +711,4 @@ def _rag_mean_or_comment(
     """
     if not values:
         return None, empty_comment
-    return _rag_mean(values), None
-
-
-def _rag_mean(values: list[float]) -> float:
-    """Compute the mean of a list of floats.
-
-    Args:
-        values: List of float values.
-
-    Returns:
-        Mean of the values, or 0.0 when empty.
-
-    """
-    return statistics.fmean(values) if values else 0.0
+    return statistics.fmean(values), None

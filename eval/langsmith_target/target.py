@@ -202,7 +202,4 @@ async def ensure_orchestration_ready(cfg: EvalConfig) -> OrchestrationManager:
             msg = "OrchestrationManager did not become ready within timeout."
             raise RuntimeError(msg) from exc
 
-    if _ORCHESTRATION is None:
-        msg = "OrchestrationManager was not initialized."
-        raise RuntimeError(msg)
     return _ORCHESTRATION

@@ -12,13 +12,13 @@ import statistics
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from eval.stress.models import StressRunConfig
+    from eval.config import StressConfig
 
 logger = logging.getLogger(__name__)
 
 
 def _build_summary(  # noqa: PLR0913
-    cfg: StressRunConfig,
+    cfg: StressConfig,
     *,
     op_logs: list[dict[str, object]],
     invariants: dict[str, object],
@@ -48,10 +48,14 @@ def _build_summary(  # noqa: PLR0913
     latencies = [
         float(cast("float", op["latency_ms"])) for op in op_logs if "latency_ms" in op
     ]
-    lat_sorted = sorted(latencies)
     latency_mean = statistics.fmean(latencies) if latencies else 0.0
     latency_median = statistics.median(latencies) if latencies else 0.0
-    latency_p95 = _percentile(lat_sorted, 0.95) if lat_sorted else 0.0
+    # Python 3.13+ returns the lone value for a single data point.
+    latency_p95 = (
+        statistics.quantiles(latencies, n=100, method="inclusive")[94]
+        if latencies
+        else 0.0
+    )
 
     success_count = sum(1 for op in op_logs if op.get("outcome") == "success")
     conflict_count = sum(1 for op in op_logs if op.get("outcome") == "conflict")
@@ -70,9 +74,9 @@ def _build_summary(  # noqa: PLR0913
         return (count / total_ops) if total_ops else 0.0
 
     summary: dict[str, object] = {
-        "users": cfg.users,
-        "ops_per_user": cfg.ops_per_user,
-        "max_concurrency": cfg.max_concurrency,
+        "users": cfg.workload.users,
+        "ops_per_user": cfg.workload.ops_per_user,
+        "max_concurrency": cfg.workload.max_concurrency,
         "total_ops": total_ops,
         "elapsed_s": round(elapsed_s, 3),
         "ops_per_s": round(ops_per_s, 3),
@@ -106,25 +110,8 @@ def _build_summary(  # noqa: PLR0913
     return summary
 
 
-def _percentile(sorted_vals: list[float], p: float) -> float:
-    """Compute a percentile from a pre-sorted list without numpy.
-
-    Args:
-        sorted_vals: A list of numeric values sorted in ascending order.
-        p: The percentile as a fraction in the inclusive range ``[0, 1]``.
-
-    Returns:
-        The value at index ``int(p * (n - 1))``, or ``0.0`` if empty.
-
-    """
-    if not sorted_vals:
-        return 0.0
-    idx = int(p * (len(sorted_vals) - 1))
-    return float(sorted_vals[idx])
-
-
 def _write_artifacts(
-    cfg: StressRunConfig,
+    cfg: StressConfig,
     *,
     run_id: str,
     op_logs: list[dict[str, object]],
@@ -142,7 +129,7 @@ def _write_artifacts(
         summary: The computed summary dictionary.
 
     """
-    run_dir = cfg.output_dir / run_id
+    run_dir = cfg.output.output_dir / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
 
     ops_path = run_dir / "stress_ops.jsonl"

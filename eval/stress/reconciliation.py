@@ -14,13 +14,13 @@ from eval.stress.db import _fetch_booked_dates
 if TYPE_CHECKING:
     from psycopg_pool import AsyncConnectionPool
 
-    from eval.stress.models import StressRunConfig
+    from eval.config import StressConfig
 
 
 async def _reconcile_with_db(
     pool: AsyncConnectionPool,
     op_logs: list[dict[str, object]],
-    cfg: StressRunConfig,
+    cfg: StressConfig,
 ) -> dict[str, object]:
     """Reconcile op-log expected bookings against the final database state.
 
@@ -45,7 +45,7 @@ async def _reconcile_with_db(
 
     Returns:
         A reconciliation dictionary with counts, detail lists capped at
-        ``cfg.reconcile_max_detail`` entries, and a ``"passed"`` flag that is
+        ``cfg.db.reconcile_max_detail`` entries, and a ``"passed"`` flag that is
         ``True`` only when ``missing_from_db == 0``.
 
     """
@@ -83,9 +83,9 @@ async def _reconcile_with_db(
         "expected_bookings": expected_count,
         "confirmed_in_db": confirmed_count,
         "missing_from_db": len(missing),
-        "missing_from_db_detail": missing[:cfg.reconcile_max_detail],
+        "missing_from_db_detail": missing[:cfg.db.reconcile_max_detail],
         "suspicious_conflicts": len(suspicious),
-        "suspicious_conflicts_detail": suspicious[:cfg.reconcile_max_detail],
+        "suspicious_conflicts_detail": suspicious[:cfg.db.reconcile_max_detail],
         "passed": len(missing) == 0,
     }
 

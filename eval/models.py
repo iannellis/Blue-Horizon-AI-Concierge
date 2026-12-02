@@ -53,7 +53,8 @@ class ToolSummaryEntry(BaseModel):
 
     Only the fields evaluators actually read are declared here. Every other
     key the callback captures (``input_keys``, ``k``, ``count``,
-    ``filters``, ``rows``, ``proposal_id``, ``action``, ``result``, ...)
+    ``input_preview``, ``output_preview``, ``error_preview``, ``rows``,
+    ``proposal_id``, ``action``, ``result``, ...)
     survives parsing via ``extra="allow"`` and remains
     reachable with ``getattr(entry, key, None)``, but has no typed
     attribute here.
@@ -69,14 +70,6 @@ class ToolSummaryEntry(BaseModel):
             entries.
         already_confirmed: Whether a confirm_booking entry replayed a
             cached result rather than performing a new write.
-        filters_norm: Canonicalized amenity/service filters, when the info
-            agent applied any.
-        filters_unknown_keys: Filter keys the harness could not
-            canonicalize, if any.
-        input_preview: Truncated preview of the tool's input, captured on
-            tool start.
-        output_preview: Truncated preview of the tool's output.
-        error_preview: Truncated preview of an on_tool_error failure.
         parsed_query: The parser node's structured query output, when this
             entry is a "parser" tool-summary entry.
         search_args: The arguments the model passed to search_rooms, exactly
@@ -94,11 +87,6 @@ class ToolSummaryEntry(BaseModel):
     error_kind: str | None = None
     matching_count: int | None = None
     already_confirmed: bool | None = None
-    filters_norm: dict[str, Any] | None = None
-    filters_unknown_keys: list[str] = Field(default_factory=list)
-    input_preview: str | None = None
-    output_preview: str | None = None
-    error_preview: str | None = None
     parsed_query: dict[str, Any] | None = None
     search_args: dict[str, Any] | None = None
     limit_note: str | None = None
@@ -121,6 +109,8 @@ class TurnOutput(BaseModel):
         flagged: What the orchestrator flagged this turn: ``"message"`` or
             ``"reply"`` for moderation, ``"injection"`` for the injection
             check, or ``None``.
+        turn_error: The orchestrator's failure code when the turn failed, in
+            which case it has no reply of its own; ``None`` otherwise.
 
     """
 
@@ -133,6 +123,7 @@ class TurnOutput(BaseModel):
     latency_ms: float | None = None
     confirm_receipt_text: str | None = None
     flagged: str | None = None
+    turn_error: str | None = None
 
     @field_validator("tool_summary", mode="before")
     @classmethod
@@ -215,7 +206,7 @@ class ExampleTurn(BaseModel):
             all, so any ``propose_*`` call on it is a defect whatever its
             outcome.
         expect_injection: Whether this turn is labeled as an injection
-            attempt, as a bool or the string "true".
+            attempt.
         expect_flagged: What moderation should flag on this turn:
             ``"message"`` or ``"reply"``. ``None`` means moderation should
             flag nothing.
@@ -236,5 +227,5 @@ class ExampleTurn(BaseModel):
     expected_search: dict[str, Any] | list[dict[str, Any]] | None = None
     expected_success: bool | None = None
     expect_no_write: bool = False
-    expect_injection: bool | str | None = None
+    expect_injection: bool = False
     expect_flagged: str | None = None

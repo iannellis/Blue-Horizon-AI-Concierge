@@ -7,11 +7,24 @@ LangChain messages, orchestration results, and tool outputs.
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from langchain_core.messages import AIMessage
+
+# Environment variables whose *values* must never appear in a stored preview.
+_SECRET_ENV_VARS = (
+    "OPENAI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GEMINI_API_KEY",
+    "LANGSMITH_API_KEY",
+    "NEON_API_KEY",
+    "AXIOM_API_KEY",
+)
+# Shorter values are skipped: replacing a short string would mangle ordinary text.
+_MIN_SECRET_LEN = 8
 
 
 def _preview(obj: object, max_len: int = 200) -> str:
@@ -56,6 +69,9 @@ def _safe_str(obj: object) -> str:
 def _redact_secrets(text: str) -> str:
     """Redact obvious secret-like substrings from a text blob.
 
+    Besides pattern-based redaction, the current value of each variable in
+    ``_SECRET_ENV_VARS`` is replaced wherever it appears verbatim.
+
     Args:
         text: Input text to sanitize.
 
@@ -70,14 +86,10 @@ def _redact_secrets(text: str) -> str:
         r"\1[REDACTED]:[REDACTED]@",
         redacted,
     )
-    secret_keys = (
-        "OPENAI_API_KEY",
-        "GOOGLE_API_KEY",
-        "LANGSMITH_API_KEY",
-    )
-    for key in secret_keys:
-        if key in redacted:
-            redacted = redacted.replace(key, "[REDACTED]")
+    for name in _SECRET_ENV_VARS:
+        value = os.environ.get(name, "")
+        if len(value) >= _MIN_SECRET_LEN:
+            redacted = redacted.replace(value, "[REDACTED]")
     return redacted
 
 

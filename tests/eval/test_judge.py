@@ -12,12 +12,11 @@ import asyncio
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
-import pytest
-
 from eval.evaluators import _judge
 from eval.evaluators._judge import RubricPayload, RubricScore, eval_llm_rubrics
 
 if TYPE_CHECKING:
+    import pytest
     from langsmith.schemas import Example, Run
 
     from eval.config import EvalConfig
@@ -136,17 +135,21 @@ class TestEvalLlmRubricsSuccess:
 class TestEvalLlmRubricsFailure:
     """eval_llm_rubrics() falls back to zero-scored results on judge failure."""
 
-    def test_runtime_error_propagates(
+    def test_model_error_message_is_scored_not_raised(
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """A RuntimeError (model unavailable) is re-raised, not swallowed."""
+        """An error mentioning the model or a 404 is a judge failure, not an abort.
+
+        Any message naming the model used to be re-raised, which aborted the
+        whole experiment on an ordinary judge error.
+        """
 
         async def _fake_structured(
             *, prompt: str, model: str, response_model: type[RubricPayload],
         ) -> RubricPayload:
             _ = prompt, model, response_model
-            msg = "Judge model is unavailable on Developer API."
+            msg = "404 model not found"
             raise RuntimeError(msg)
 
         monkeypatch.setattr(_judge, "_call_judge_llm_structured", _fake_structured)
@@ -154,8 +157,11 @@ class TestEvalLlmRubricsFailure:
         run = _make_run([{"assistant_text": "hi"}])
         example = _make_example([{"user": "hi"}])
 
-        with pytest.raises(RuntimeError, match="unavailable"):
-            asyncio.run(eval_llm_rubrics(run, example, cfg=_make_cfg()))
+        results = asyncio.run(eval_llm_rubrics(run, example, cfg=_make_cfg()))
+        by_key = {r["key"]: r for r in results}
+
+        assert by_key["judge_consumer_quality"]["score"] == 0.0
+        assert "404 model not found" in by_key["judge_consumer_quality"]["comment"]
 
     def test_other_failure_returns_zero_scored_results(
         self,

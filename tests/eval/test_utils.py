@@ -15,7 +15,6 @@ from pydantic import BaseModel
 from eval._utils import (
     coerce_float,
     coerce_int,
-    coerce_strict_bool,
     json_safe,
     json_value,
     truncate,
@@ -194,58 +193,6 @@ class TestCoerceFloat:
     def test_infinity_string_returns_none(self) -> None:
         """A string that parses to infinity is also rejected."""
         assert coerce_float("inf") is None
-
-
-# ---------------------------------------------------------------------------
-# coerce_strict_bool
-# ---------------------------------------------------------------------------
-
-
-class TestCoerceStrictBool:
-    """coerce_strict_bool() converts values using an explicit allowlist."""
-
-    # --- literal bool passthrough ---
-    def test_true_passthrough(self) -> None:
-        """Literal True is returned as True."""
-        assert coerce_strict_bool(True) is True
-
-    def test_false_passthrough(self) -> None:
-        """Literal False is returned as False."""
-        assert coerce_strict_bool(False) is False
-
-    # --- truthy string values ---
-    @pytest.mark.parametrize("value", ["true", "True", "TRUE", "yes", "y", "1"])
-    def test_truthy_string(self, value: str) -> None:
-        """Canonical truthy strings are coerced to True."""
-        assert coerce_strict_bool(value) is True
-
-    # --- falsy string values ---
-    @pytest.mark.parametrize("value", ["false", "False", "FALSE", "no", "n", "0"])
-    def test_falsy_string(self, value: str) -> None:
-        """Canonical falsy strings are coerced to False."""
-        assert coerce_strict_bool(value) is False
-
-    # --- strings with surrounding whitespace ---
-    def test_whitespace_stripped(self) -> None:
-        """Surrounding whitespace is stripped before matching."""
-        assert coerce_strict_bool("  true  ") is True
-
-    # --- non-canonical inputs ---
-    def test_ambiguous_string_returns_none(self) -> None:
-        """An unrecognised string returns None."""
-        assert coerce_strict_bool("maybe") is None
-
-    def test_none_returns_none(self) -> None:
-        """None is not coercible."""
-        assert coerce_strict_bool(None) is None
-
-    def test_integer_one_returns_none(self) -> None:
-        """Plain int 1 is not treated as True (only bool and str accepted)."""
-        assert coerce_strict_bool(1) is None
-
-    def test_integer_zero_returns_none(self) -> None:
-        """Plain int 0 is not treated as False."""
-        assert coerce_strict_bool(0) is None
 
 
 # ---------------------------------------------------------------------------

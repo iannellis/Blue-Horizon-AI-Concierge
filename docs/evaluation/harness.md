@@ -88,6 +88,10 @@ eval/
 | `OPENAI_API_KEY` | Yes | OpenAI API key (agents, embeddings) |
 | `PGSQL_RW_EVAL_DB_URL` | Yes | Read-write (`bh_agent_rw`) connection string for the eval DB |
 | `PGSQL_RO_EVAL_DB_URL` | Yes | Read-only (`bh_agent_ro`) connection string for the eval DB, used exclusively by `search_rooms` |
+
+`run_experiment` refuses to start unless both `PGSQL_*_EVAL_DB_URL` variables are set.
+It used to carry on without them, falling back to `PGSQL_RW_DB_URL`/`PGSQL_RO_DB_URL`,
+which a local `.env` points at Production.
 | `NEON_API_KEY` | Yes | Neon management API key (branch reset) |
 
 CI installs the pinned list with pip. Locally, use uv instead:
@@ -179,7 +183,7 @@ Logs are written to `eval/logs/<experiment_name>.log` and mirrored to stdout.
 
 | Flag | Description |
 |---|---|
-| `--config PATH` | TOML config to use. Defaults to the packaged `eval_config.toml` when omitted. |
+| `--config PATH` | Required. TOML config to use: `eval/eval_config_smoke.toml` or `eval/eval_config_full.toml`. There is no default. |
 | `--case-id CASE_ID` | Restrict the run to one dataset `case_id` (e.g. `case_0117`). May be passed multiple times. |
 | `--router-only` | Run only the `eval_routing_accuracy` evaluator, skipping every other evaluator including the LLM judge and Ragas metrics. Useful for a fast, judge-free routing check. |
 | `--no-upload` | Run entirely locally, bypassing `aevaluate` so zero requests reach LangSmith's trace-ingestion endpoint. |
@@ -253,14 +257,15 @@ For every turn in a case, `run_example`:
    | Field | Captured by | Source |
    |---|---|---|
    | `route_pred` | `on_chain_end` | Orchestrator node output containing a `"route"` key |
-   | `tool_summary` | `on_tool_start` / `on_tool_end` | One entry per tool call: `search_rooms`, `parser`, `query_faq`, `query_amenities`, `query_services`, `merge`. A `search_rooms` entry keeps the arguments the model sent (`search_args`, without defaults) and any `limit_note` |
+   | `tool_summary` | `on_tool_start` / `on_tool_end` | One entry per tool call: `search_rooms`, `parser`, `query_faq`, `query_amenities`, `query_services`, `merge`. A `search_rooms` entry keeps the arguments the model sent (`search_args`, without defaults) and any `limit_note`. The `parser` entry's `parsed_query` holds the constraints both catalog retrievers filter on, so the catalog entries do not repeat them |
    | `contexts_used` | `on_chain_end` (merge node) + `on_tool_end` (`search_rooms`) | Merge node `top_results` text plus the match count and one string per returned room, used by RAG and judge evaluators |
 
 4. **Measures wall-clock latency** with `asyncio.get_running_loop().time()` around the
    `ainvoke` call.
 
 5. **Appends a `turn_output` dict** to the case's `turn_outputs` list:
-   `{assistant_text, route_pred, tool_summary, contexts_used, latency_ms}`.
+   `{assistant_text, turn_error, flagged, route_pred, tool_summary, contexts_used,
+   latency_ms, confirm_receipt_text}`.
 
 ### How evaluators consume turn outputs
 
@@ -272,7 +277,12 @@ Each evaluator receives:
 Evaluators zip `turn_outputs` with `turns` and score each turn independently. For
 example, `eval_routing_accuracy` compares `turn_output["route_pred"]` against
 `turn["expected_route"]`; `eval_rag_metrics_info_turns` passes
-`turn_output["contexts_used"]` and `turn["reference"]` to Ragas.
+`turn_output["contexts_used"]` and `turn["reference"]` to Ragas. Ragas scores only a turn
+that has both an answer and contexts, so a failed turn (`turn_error` set) or an empty
+retrieval is skipped instead of failing the case's other turns. A metric Ragas returns as
+NaN is left out of that metric's mean rather than counted as 0.0. A judge call that fails
+for any reason scores that case's three judge metrics 0.0 with the error as the comment;
+it never aborts the run.
 
 Results are written to `results.jsonl` as LangSmith feedback items, then aggregated into
 `summary.json`, which reports:

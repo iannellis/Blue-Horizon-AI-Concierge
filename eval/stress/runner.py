@@ -1,18 +1,17 @@
 """Entry point for the stress test harness.
 
 Loads configuration, initializes the orchestrator and DB pool, runs the
-workload, and writes artifacts.  Can be executed directly as a script.
+workload, and writes artifacts. Run it with ``python -m eval.stress``.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
-import platform
 import time
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from dotenv import load_dotenv
 
@@ -24,59 +23,45 @@ from eval.langsmith_target import OrchestrationManager
 from eval.langsmith_target._orchestration_utils import wait_for_orchestration_ready
 from eval.stress.artifacts import _build_summary, _write_artifacts
 from eval.stress.db import _check_invariants, _init_branch_and_targets
-from eval.stress.models import StressRunConfig
 from eval.stress.reconciliation import _reconcile_with_db
 from eval.stress.workload import _run_workload
+
+if TYPE_CHECKING:
+    from eval.config import StressEvalConfig
 
 load_dotenv()
 
 logger = logging.getLogger(__name__)
 
 
-def _load_config() -> StressRunConfig:
-    """Load stress configuration from stress_config.toml.
+def _require_eval_urls(stress_config: StressEvalConfig) -> tuple[str, str]:
+    """Return the eval database URLs, refusing to run without both.
+
+    There is deliberately no fallback to ``PGSQL_RW_DB_URL`` /
+    ``PGSQL_RO_DB_URL``: a local ``.env`` points those at Production, and a
+    stress run resets its branch and books rows.
+
+    Args:
+        stress_config: The parsed stress configuration, including the eval
+            database URLs read from the environment.
 
     Returns:
-        A fully populated ``StressRunConfig`` instance.
+        A ``(read_write_url, read_only_url)`` tuple.
 
     Raises:
-        RuntimeError: If a database URL cannot be determined.
+        RuntimeError: If ``PGSQL_RW_EVAL_DB_URL`` or ``PGSQL_RO_EVAL_DB_URL``
+            is not set.
 
     """
-    stress_config = load_stress_config()
-    cfg = stress_config.stress
-
-    db_url = stress_config.pgsql_rw_eval_db_url or load_app_config().pgsql_rw_db_url
+    db_url = stress_config.pgsql_rw_eval_db_url
     if not db_url:
-        msg = "Database URL is required but was not found"
+        msg = "PGSQL_RW_EVAL_DB_URL must be set to run the stress test"
         raise RuntimeError(msg)
-    ro_db_url = stress_config.pgsql_ro_eval_db_url or load_app_config().pgsql_ro_db_url
+    ro_db_url = stress_config.pgsql_ro_eval_db_url
     if not ro_db_url:
-        msg = "Read-only database URL is required but was not found"
+        msg = "PGSQL_RO_EVAL_DB_URL must be set to run the stress test"
         raise RuntimeError(msg)
-
-    return StressRunConfig(
-        users=cfg.workload.users,
-        ops_per_user=cfg.workload.ops_per_user,
-        max_concurrency=cfg.workload.max_concurrency,
-        output_dir=cfg.output.output_dir,
-        log_dir=cfg.output.log_dir,
-        stay_nights=cfg.targets.stay_nights,
-        num_targets=cfg.targets.num_targets,
-        hot_target_count=cfg.targets.hot_target_count,
-        hot_target_probability=cfg.targets.hot_target_probability,
-        start_date=cfg.targets.start_date,
-        horizon_days=cfg.targets.horizon_days,
-        pool_max=cfg.db.pool_max,
-        db_retry_attempts=cfg.db.db_retry_attempts,
-        db_retry_delay_s=cfg.db.db_retry_delay_s,
-        reconcile_max_detail=cfg.db.reconcile_max_detail,
-        book_weight=cfg.workload.book_weight,
-        modify_weight=cfg.workload.modify_weight,
-        cancel_weight=cfg.workload.cancel_weight,
-        db_url=db_url,
-        ro_db_url=ro_db_url,
-    )
+    return db_url, ro_db_url
 
 
 def _override_db_url(db_url: str, ro_db_url: str) -> None:
@@ -113,9 +98,8 @@ async def _start_orchestration(
     ``db_url`` and ``ro_db_url`` are forwarded to :class:`OrchestrationManager`
     so that the booking agent's write pool and reconciliation pool share
     one read-write database, while `search_rooms` reads through the read-only role
-    on the same database. When ``PGSQL_RW_EVAL_DB_URL`` / ``PGSQL_RO_EVAL_DB_URL``
-    are set, these are those eval URLs; without them, they fall back to
-    ``PGSQL_RW_DB_URL`` / ``PGSQL_RO_DB_URL``.
+    on the same database. These are always the ``PGSQL_RW_EVAL_DB_URL`` /
+    ``PGSQL_RO_EVAL_DB_URL`` eval URLs.
 
     Args:
         db_url: Read-write Postgres connection URL used by the booking agent.
@@ -157,17 +141,17 @@ async def run_stress() -> None:
     Raises:
         TimeoutError: If the orchestrator does not become ready within the
             configured ``orchestration.ready_timeout_s``.
-        RuntimeError: If no bookable targets can be found after the branch reset.
+        RuntimeError: If an eval database URL is missing, or no bookable
+            targets can be found after the branch reset.
 
     """
-    cfg = _load_config()
+    stress_cfg = load_stress_config()
+    cfg = stress_cfg.stress
+    db_url, ro_db_url = _require_eval_urls(stress_cfg)
     ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     run_id = f"stress_{ts}"
-    _configure_logging(f"stress_{ts}", cfg.log_dir)
-    _override_db_url(cfg.db_url, cfg.ro_db_url)
-    stress_cfg = load_stress_config()
-    neon_cfg = stress_cfg.neon
-    neon_api_key = stress_cfg.neon_api_key
+    _configure_logging(f"stress_{ts}", cfg.output.log_dir)
+    _override_db_url(db_url, ro_db_url)
     targets: list[dict[str, object]] = []
     hot_targets: list[dict[str, object]] = []
     op_logs: list[dict[str, object]] = []
@@ -180,20 +164,20 @@ async def run_stress() -> None:
     try:
         async with AsyncExitStack() as stack:
             orchestration = await _start_orchestration(
-                db_url=cfg.db_url,
-                ro_db_url=cfg.ro_db_url,
+                db_url=db_url,
+                ro_db_url=ro_db_url,
                 ready_timeout_s=stress_cfg.orchestration.ready_timeout_s,
             )
             stack.push_async_callback(orchestration.stop)
 
-            pool = await open_schema_pool(cfg.db_url, max_size=cfg.pool_max)
+            pool = await open_schema_pool(db_url, max_size=cfg.db.pool_max)
             stack.push_async_callback(pool.close)
 
             targets, hot_targets = await _init_branch_and_targets(
                 pool,
                 cfg,
-                neon_cfg,
-                api_key=neon_api_key,
+                stress_cfg.neon,
+                api_key=stress_cfg.neon_api_key,
             )
             op_logs, user_logs = await _run_workload(
                 orchestration,
@@ -230,8 +214,3 @@ async def run_stress() -> None:
     if caught_exc is not None:
         raise caught_exc
 
-
-if __name__ == "__main__":
-    if platform.system() == "Windows":
-        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-    asyncio.run(run_stress())

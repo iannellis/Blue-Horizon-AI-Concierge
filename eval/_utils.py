@@ -96,27 +96,6 @@ def coerce_float(value: object) -> float | None:
     return result
 
 
-def coerce_strict_bool(value: object) -> bool | None:
-    """Coerce a value to bool using strict, string-only rules.
-
-    Args:
-        value: Raw value to coerce.
-
-    Returns:
-        Boolean value when coercible, otherwise None.
-
-    """
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        normalized = value.strip().lower()
-        if normalized in {"true", "yes", "y", "1"}:
-            return True
-        if normalized in {"false", "no", "n", "0"}:
-            return False
-    return None
-
-
 def json_safe(value: object) -> object:
     """Serialize unsupported types into JSON-safe structures recursively.
 

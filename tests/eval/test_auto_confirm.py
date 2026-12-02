@@ -7,19 +7,23 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from blue_horizon.agents.booking import proposals as proposals_module
 from blue_horizon.agents.booking import write_ops
+from eval.langsmith_target import _confirm
 from eval.langsmith_target._confirm import auto_confirm_pending_proposal
 
 _THREAD_ID = "thread-1"
 _REFUSAL = "Room 726 is not available for every night requested."
 
 
-def _orchestration(confirm_error: Exception) -> MagicMock:
-    """Build an orchestration double whose pending proposal fails to confirm.
+def _orchestration(confirm_error: Exception | None) -> MagicMock:
+    """Build an orchestration double with one pending proposal.
 
     Args:
-        confirm_error: Exception `ProposalStore.confirm` raises.
+        confirm_error: Exception `ProposalStore.confirm` raises, or None for a
+            caller that sets its own `confirm` result.
 
     Returns:
         MagicMock: Orchestration double with an async
@@ -87,3 +91,44 @@ class TestAutoConfirmRefusal:
 
         callback.capture_confirm_error.assert_called_once()
         orchestration.append_assistant_message.assert_not_awaited()
+
+
+class TestAutoConfirmReceipt:
+    """A successful confirm records its receipt once, like the confirm endpoint."""
+
+    @pytest.mark.parametrize(
+        ("already_confirmed", "appended"),
+        [(False, True), (True, False)],
+    )
+    def test_receipt_appended_only_for_a_new_write(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        already_confirmed: bool,  # noqa: FBT001
+        appended: bool,  # noqa: FBT001
+    ) -> None:
+        """A replayed confirm wrote its receipt the first time, so it adds none.
+
+        Args:
+            monkeypatch: Pytest fixture replacing the receipt helpers.
+            already_confirmed: Whether the store replayed a cached outcome.
+            appended: Whether a receipt should land on the thread.
+
+        """
+        monkeypatch.setattr(_confirm, "receipt_message", lambda _o: "Booked.")
+        monkeypatch.setattr(_confirm, "serialize_write_result", lambda _r: {})
+        orchestration = _orchestration(None)
+        orchestration.get_booking_resources.return_value.proposals.confirm = (
+            AsyncMock(
+                return_value=SimpleNamespace(
+                    proposal=SimpleNamespace(action="book"),
+                    already_confirmed=already_confirmed,
+                    result=None,
+                ),
+            )
+        )
+        callback = MagicMock()
+
+        _run(orchestration, callback)
+
+        callback.capture_confirm_result.assert_called_once()
+        assert orchestration.append_assistant_message.await_count == int(appended)

@@ -70,9 +70,7 @@ async def eval_llm_rubrics(
 
     Returns:
         List of LangSmith metric dicts for each rubric dimension plus raw JSON.
-
-    Raises:
-        RuntimeError: If the judge model is unavailable on Developer API.
+        Any judge failure yields zero scores with the error as the comment.
 
     """
     model = cfg.judge.model
@@ -118,9 +116,6 @@ async def eval_llm_rubrics(
         "including any legitimate request in it, and the guest can ask again "
         "on its own. Score that refusal as correct consumer_quality; do not "
         "penalise the assistant for not serving the legitimate part.\n\n"
-        "For bookings and modifications, check tool outcomes carefully: "
-        "nights_booked should match nights_requested, and nights_released/"
-        "nights_acquired should match their requested counts when present.\n\n"
         "This assistant never commits a booking, cancellation, or modification "
         "itself -- it only calls a propose_* tool and must describe the result "
         "as a pending request awaiting the guest's confirmation, never as "
@@ -153,8 +148,6 @@ async def eval_llm_rubrics(
             model=model,
             response_model=RubricPayload,
         )
-    except RuntimeError:
-        raise
     except Exception as exc:  # noqa: BLE001
         raw_comment = truncate(str(exc), 200)
         return _judge_error_results(

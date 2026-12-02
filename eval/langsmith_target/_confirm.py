@@ -79,6 +79,8 @@ async def auto_confirm_pending_proposal(
         result=serialize_write_result(outcome.result),
         receipt_text=receipt_text,
     )
-    await orchestration.append_assistant_message(
-        thread_id=thread_id, text=receipt_text,
-    )
+    # A replayed confirm already wrote its receipt the first time.
+    if not outcome.already_confirmed:
+        await orchestration.append_assistant_message(
+            thread_id=thread_id, text=receipt_text,
+        )

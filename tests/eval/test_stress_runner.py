@@ -36,26 +36,65 @@ class _FakePool:
         self.close_called = True
 
 
-def _make_cfg(tmp_path: Path) -> SimpleNamespace:
-    """Build a minimal stress config for runner tests.
+def _make_stress_eval_cfg(
+    tmp_path: Path,
+    *,
+    rw_url: str | None = "postgres://demo",
+    ro_url: str | None = "postgres://demo-ro",
+) -> SimpleNamespace:
+    """Build a minimal ``StressEvalConfig`` stand-in for runner tests.
 
     Args:
         tmp_path: Temporary directory used for artifact paths.
+        rw_url: Value for ``pgsql_rw_eval_db_url``.
+        ro_url: Value for ``pgsql_ro_eval_db_url``.
 
     Returns:
         Minimal config namespace with the fields used by ``run_stress()``.
 
     """
     return SimpleNamespace(
-        users=2,
-        ops_per_user=3,
-        max_concurrency=2,
-        output_dir=tmp_path,
-        log_dir=tmp_path,
-        db_url="postgres://demo",
-        ro_db_url="postgres://demo-ro",
-        pool_max=2,
+        stress=SimpleNamespace(
+            output=SimpleNamespace(output_dir=tmp_path, log_dir=tmp_path),
+            db=SimpleNamespace(pool_max=2),
+        ),
+        pgsql_rw_eval_db_url=rw_url,
+        pgsql_ro_eval_db_url=ro_url,
+        orchestration=SimpleNamespace(ready_timeout_s=1.0),
+        neon=SimpleNamespace(branch_name="demo", project_id="proj"),
+        neon_api_key="secret",
     )
+
+
+@pytest.mark.parametrize(
+    ("rw_url", "ro_url", "missing"),
+    [
+        (None, "postgres://demo-ro", "PGSQL_RW_EVAL_DB_URL"),
+        ("postgres://demo", None, "PGSQL_RO_EVAL_DB_URL"),
+    ],
+)
+def test_run_stress_refuses_to_run_without_eval_urls(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    rw_url: str | None,
+    ro_url: str | None,
+    missing: str,
+) -> None:
+    """A missing eval URL raises instead of falling back to Production URLs.
+
+    Args:
+        monkeypatch: Pytest fixture for replacing runner collaborators.
+        tmp_path: Temporary directory used for artifact paths.
+        rw_url: Read-write eval URL to configure.
+        ro_url: Read-only eval URL to configure.
+        missing: Variable name the error must name.
+
+    """
+    stress_eval_cfg = _make_stress_eval_cfg(tmp_path, rw_url=rw_url, ro_url=ro_url)
+    monkeypatch.setattr(runner, "load_stress_config", lambda: stress_eval_cfg)
+
+    with pytest.raises(RuntimeError, match=missing):
+        asyncio.run(runner.run_stress())
 
 
 def test_run_stress_writes_failure_artifacts_and_closes_resources(
@@ -69,7 +108,7 @@ def test_run_stress_writes_failure_artifacts_and_closes_resources(
         tmp_path: Temporary directory used for artifact paths.
 
     """
-    cfg = _make_cfg(tmp_path)
+    stress_eval_cfg = _make_stress_eval_cfg(tmp_path)
     fake_orchestration = _FakeOrchestration()
     fake_pool = _FakePool()
     captured: dict[str, Any] = {}
@@ -80,18 +119,9 @@ def test_run_stress_writes_failure_artifacts_and_closes_resources(
     def _fake_override_db_url(_db_url: str, _ro_db_url: str) -> None:
         """Replace environment mutation during the test."""
 
-    monkeypatch.setattr(runner, "_load_config", lambda: cfg)
     monkeypatch.setattr(runner, "_configure_logging", _fake_configure_logging)
     monkeypatch.setattr(runner, "_override_db_url", _fake_override_db_url)
-    monkeypatch.setattr(
-        runner,
-        "load_stress_config",
-        lambda: SimpleNamespace(
-            orchestration=SimpleNamespace(ready_timeout_s=1.0),
-            neon=SimpleNamespace(branch_name="demo", project_id="proj"),
-            neon_api_key="secret",
-        ),
-    )
+    monkeypatch.setattr(runner, "load_stress_config", lambda: stress_eval_cfg)
 
     async def _fake_start_orchestration(
         *,

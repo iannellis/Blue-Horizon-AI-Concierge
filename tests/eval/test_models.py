@@ -62,11 +62,6 @@ class TestToolSummaryEntry:
         entry = ToolSummaryEntry.model_validate({"tool": "search_rooms"})
         assert getattr(entry, "query", "MISSING") == "MISSING"
 
-    def test_filters_unknown_keys_defaults_to_empty_list(self) -> None:
-        """Omitted filters_unknown_keys defaults to [], not None."""
-        entry = ToolSummaryEntry.model_validate({"tool": "query_amenities"})
-        assert entry.filters_unknown_keys == []
-
     def test_model_dump_includes_extras(self) -> None:
         """model_dump() round-trips extras -- _judge.py's transcript relies on it."""
         entry = ToolSummaryEntry.model_validate({"tool": "search_rooms", "k": _K_VALUE})

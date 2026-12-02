@@ -12,7 +12,7 @@ import random
 import statistics
 import time
 from datetime import UTC, datetime
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from blue_horizon.config import load_app_config
@@ -20,7 +20,10 @@ from eval._utils import truncate as _truncate
 from eval.langsmith_target import EvalCaptureCallback, OrchestrationManager
 from eval.langsmith_target._confirm import auto_confirm_pending_proposal
 from eval.langsmith_target._text_utils import _extract_assistant_text_from_result
-from eval.stress.models import OperationBuildResult, StressRunConfig, UserState
+from eval.stress.models import OperationBuildResult, UserState
+
+if TYPE_CHECKING:
+    from eval.config import StressConfig
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +37,7 @@ _PROPOSE_TOOL_NAMES = frozenset(
 
 async def _run_workload(
     orchestration: OrchestrationManager,
-    cfg: StressRunConfig,
+    cfg: StressConfig,
     targets: list[dict[str, object]],
     hot_targets: list[dict[str, object]],
     *,
@@ -56,7 +59,7 @@ async def _run_workload(
     """
     op_logs: list[dict[str, object]] = []
     user_logs: list[dict[str, object]] = []
-    semaphore = asyncio.Semaphore(cfg.max_concurrency)
+    semaphore = asyncio.Semaphore(cfg.workload.max_concurrency)
     # Simulated users beyond this count wrap around and share a guest
     # identity with an earlier user -- acceptable here, since contention
     # across users is the point of a stress run and the UI's own automated
@@ -81,14 +84,14 @@ async def _run_workload(
         local_ops: list[dict[str, object]] = []
 
         async with semaphore:
-            for op_idx in range(cfg.ops_per_user):
+            for op_idx in range(cfg.workload.ops_per_user):
                 op_type = _pick_op_type(cfg)
                 build = _build_operation_request(
                     op_type,
                     state,
                     targets=targets,
                     hot_targets=hot_targets,
-                    hot_target_probability=cfg.hot_target_probability,
+                    hot_target_probability=cfg.targets.hot_target_probability,
                 )
                 tags, metadata = _build_trace_context(
                     run_id=run_id,
@@ -112,7 +115,6 @@ async def _run_workload(
 
                 search_calls = _collect_search_calls(callback.tool_summary)
                 outcome = _classify_outcome(
-                    op_type=build.op_type,
                     assistant_text=assistant_text,
                     err_text=err_text,
                     tool_summary=callback.tool_summary,
@@ -145,7 +147,7 @@ async def _run_workload(
             local_ops=local_ops,
         )
 
-    tasks = [user_task(i) for i in range(cfg.users)]
+    tasks = [user_task(i) for i in range(cfg.workload.users)]
     results = await asyncio.gather(*tasks, return_exceptions=True)
     for i, res in enumerate(results):
         if isinstance(res, BaseException):
@@ -352,7 +354,7 @@ def _choose_new_target(  # noqa: PLR0913
     return random.choice(targets)  # noqa: S311
 
 
-def _pick_op_type(cfg: StressRunConfig) -> str:
+def _pick_op_type(cfg: StressConfig) -> str:
     """Sample an operation type using the configured weights.
 
     Args:
@@ -364,7 +366,11 @@ def _pick_op_type(cfg: StressRunConfig) -> str:
     """
     return random.choices(  # noqa: S311
         population=["BOOK", "MODIFY", "CANCEL"],
-        weights=[cfg.book_weight, cfg.modify_weight, cfg.cancel_weight],
+        weights=[
+            cfg.workload.book_weight,
+            cfg.workload.modify_weight,
+            cfg.workload.cancel_weight,
+        ],
         k=1,
     )[0]
 
@@ -459,7 +465,6 @@ def _collect_search_calls(
 
 def _classify_outcome(
     *,
-    op_type: str,
     assistant_text: str,
     err_text: str | None,
     tool_summary: list[dict[str, object]],
@@ -474,7 +479,6 @@ def _classify_outcome(
     with no tool call behind it), and it never yields ``"success"``.
 
     Args:
-        op_type: Effective operation type (``BOOK``, ``MODIFY``, or ``CANCEL``).
         assistant_text: Assistant response text.
         err_text: Python-level error text from orchestration invocation, if any.
         tool_summary: Captured tool summary entries for the turn, including
@@ -484,7 +488,6 @@ def _classify_outcome(
         One of ``"success"``, ``"conflict"``, or ``"error"``.
 
     """
-    _ = op_type
     if err_text:
         return "error"
 
@@ -635,16 +638,13 @@ def _update_booking_state(
     """
     if build.op_type == "CANCEL":
         if outcome == "success":
-            state.has_booking = False
             state.last_room_number = None
             state.last_check_in = None
             state.last_check_out = None
         # conflict/error: booking still exists; leave state unchanged
-    elif outcome == "success":
-        # BOOK/MODIFY succeeded; speculative room/dates in state are correct
-        state.has_booking = True
-    else:
-        # BOOK/MODIFY conflict or error: revert speculative state update
+    elif outcome != "success":
+        # BOOK/MODIFY conflict or error: revert speculative state update.
+        # On success the speculative room/dates in state are already correct.
         state.last_room_number = build.old_room
         state.last_check_in = build.old_check_in
         state.last_check_out = build.old_check_out

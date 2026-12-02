@@ -55,5 +55,5 @@ python -m eval.run_experiment --config eval/eval_config_full.toml --router-only 
 python -m eval.ci_check eval/outputs/<experiment_name>/results.jsonl
 
 # Concurrency stress test
-python -m eval.stress --config eval/stress_config.toml
+python -m eval.stress
 ```

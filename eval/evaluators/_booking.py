@@ -34,14 +34,6 @@ if TYPE_CHECKING:
     from eval.config import EvalConfig, EvaluatorLimitsConfig
     from eval.models import ToolSummaryEntry
 
-try:  # Optional app import for DB URL lookup.
-    from blue_horizon.config import load_app_config as _load_app_config
-
-    _PGSQL_IMPORT_ERROR: Exception | None = None
-except Exception as _exc:  # noqa: BLE001
-    _load_app_config = None
-    _PGSQL_IMPORT_ERROR = _exc
-
 _EVAL_POOL_LOCK = asyncio.Lock()
 _EVAL_POOL: AsyncConnectionPool[Any] | None = None
 
@@ -440,7 +432,7 @@ def _score_outcome_match(
             "note": "proposal on a turn that asked for no write",
         }
     success, detail = _score_atomic_outcome(
-        action=action, propose_entry=propose_entry, confirm_entry=confirm_entry,
+        propose_entry=propose_entry, confirm_entry=confirm_entry,
     )
     if success == (expected_success is not False):
         return True, None
@@ -487,7 +479,6 @@ def _detect_propose_confirm(
 
 def _score_atomic_outcome(
     *,
-    action: str,
     propose_entry: ToolSummaryEntry,
     confirm_entry: ToolSummaryEntry | None,
 ) -> tuple[bool, dict[str, Any]]:
@@ -499,7 +490,6 @@ def _score_atomic_outcome(
     era's nights-requested/nights-booked counts.
 
     Args:
-        action: Proposal action (`book`, `cancel`, or `modify`).
         propose_entry: The turn's `propose_*` tool summary entry.
         confirm_entry: The turn's `confirm_booking` entry, or ``None`` if the
             proposal was never confirmed (for example, a harness-level
@@ -509,7 +499,6 @@ def _score_atomic_outcome(
         Tuple of (success, details) where details are safe for logging.
 
     """
-    _ = action
     if propose_entry.status == "error":
         return False, {"stage": "propose", "error": propose_entry.error}
     if confirm_entry is None:
@@ -917,6 +906,8 @@ async def _get_eval_db_url(cfg: EvalConfig) -> str:
     reachable through the read-write role (`bh_agent_rw`) -- unlike
     `search_rooms`, they are deliberately off the read-only role's grants. So
     this always resolves the read-write URL, never `pgsql_ro_eval_db_url`.
+    There is no fallback to the app's `PGSQL_RW_DB_URL`, which points at
+    Production locally.
 
     Args:
         cfg: Evaluation configuration with DB URL.
@@ -925,15 +916,10 @@ async def _get_eval_db_url(cfg: EvalConfig) -> str:
         Database URL string.
 
     Raises:
-        RuntimeError: If no database URL is available.
+        RuntimeError: If ``PGSQL_RW_EVAL_DB_URL`` is unset.
 
     """
-    env_url = cfg.pgsql_rw_eval_db_url
-    if env_url:
-        return env_url
-
-    if _load_app_config is None:
-        msg = "Unable to import load_app_config for evaluator DB access."
-        raise RuntimeError(msg) from _PGSQL_IMPORT_ERROR
-
-    return _load_app_config().pgsql_rw_db_url
+    if not cfg.pgsql_rw_eval_db_url:
+        msg = "PGSQL_RW_EVAL_DB_URL must be set for booking DB invariant checks."
+        raise RuntimeError(msg)
+    return cfg.pgsql_rw_eval_db_url

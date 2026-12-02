@@ -211,7 +211,7 @@ def _build_output_paths(base_dir: Path, experiment_name: str) -> RunArtifacts:
 def _build_metadata(
     cfg: EvalConfig,
     app_cfg: AppConfig,
-    eval_config_path: str | None,
+    eval_config_path: str,
     *,
     upload_results: bool,
 ) -> dict[str, object]:
@@ -226,8 +226,7 @@ def _build_metadata(
     Args:
         cfg: Loaded evaluation configuration.
         app_cfg: Loaded application configuration.
-        eval_config_path: The ``--config`` path passed on the command line,
-            or ``None`` when the packaged default was used.
+        eval_config_path: The ``--config`` path passed on the command line.
         upload_results: The effective upload-results setting for this run
             (``cfg.experiment.upload_results`` unless overridden by
             ``--no-upload``), recorded here so the local summary reflects
@@ -328,7 +327,7 @@ def _model_metadata(app_cfg: AppConfig, cfg: EvalConfig) -> dict[str, object]:
 
 def _config_fingerprint_metadata(
     app_cfg: AppConfig,
-    eval_config_path: str | None,
+    eval_config_path: str,
 ) -> dict[str, object]:
     """Fingerprint the config and prompt files that shaped this run.
 
@@ -339,8 +338,7 @@ def _config_fingerprint_metadata(
     Args:
         app_cfg: Loaded application configuration, used to resolve which
             prompt files were actually read.
-        eval_config_path: The ``--config`` path passed on the command line,
-            or ``None`` when the packaged default was used.
+        eval_config_path: The ``--config`` path passed on the command line.
 
     Returns:
         Mapping of short content-hash fingerprints.
@@ -536,9 +534,9 @@ async def _reset_eval_database(cfg: EvalConfig) -> None:
     """Reset the eval database's Neon branch to its parent baseline.
 
     The ``PGSQL_RW_EVAL_DB_URL``/``PGSQL_RO_EVAL_DB_URL`` override is applied
-    separately, unconditionally, near the top of ``main()`` -- every
+    separately, unconditionally, near the top of ``main()``: every
     ``load_app_config()`` call needs it, not just booking-case runs, so it
-    can't wait until here (this function only runs when
+    cannot wait until here (this function only runs when
     ``_has_booking_cases()`` is true).
 
     Args:
@@ -558,45 +556,35 @@ async def _reset_eval_database(cfg: EvalConfig) -> None:
 
 
 def _override_eval_db_url(cfg: EvalConfig) -> None:
-    """Override ``PGSQL_RW_DB_URL``/``PGSQL_RO_DB_URL`` with the eval overrides.
+    """Point ``PGSQL_RW_DB_URL``/``PGSQL_RO_DB_URL`` at the eval branch.
 
-    If ``PGSQL_RW_EVAL_DB_URL`` is present in *cfg*, this function writes its
-    value to ``PGSQL_RW_DB_URL``; if ``PGSQL_RO_EVAL_DB_URL`` is present, its
-    value is written to ``PGSQL_RO_DB_URL``. When either override is applied,
-    the ``load_app_config`` LRU cache is cleared so the next
-    ``load_app_config()`` call picks up the overridden URLs. This ensures the
-    booking agent inside ``OrchestrationManager`` connects to the correct
-    Neon branch database (write pool and read-only pool alike) rather than
-    the default application database.
-
-    Setting only the read-write override and leaving the read-only override
-    unset means ``search_rooms`` keeps using ``PGSQL_RO_DB_URL`` as configured
-    outside the eval run, which may point at a different database than the
-    one being reset -- so the two are logged together to make a partial
-    override obvious.
-
-    If neither ``PGSQL_RW_EVAL_DB_URL`` nor ``PGSQL_RO_EVAL_DB_URL`` is set,
-    this function is a no-op.
+    Writes ``PGSQL_RW_EVAL_DB_URL`` to ``PGSQL_RW_DB_URL`` and
+    ``PGSQL_RO_EVAL_DB_URL`` to ``PGSQL_RO_DB_URL``, then clears the
+    ``load_app_config`` cache so the booking agent and the evaluators connect
+    to the branch this run resets. Both are required: a local ``.env`` points
+    the plain URLs at Production, so silently skipping the override would
+    book and cancel real rows there. Called before any Neon reset or
+    ``load_app_config()`` call.
 
     Args:
         cfg: The loaded evaluation configuration.
 
+    Raises:
+        RuntimeError: If either eval URL is unset.
+
     """
     eval_db_url = cfg.pgsql_rw_eval_db_url
     eval_ro_db_url = cfg.pgsql_ro_eval_db_url
-    if not eval_db_url and not eval_ro_db_url:
-        return
-    if eval_db_url:
-        os.environ["PGSQL_RW_DB_URL"] = eval_db_url
-    if eval_ro_db_url:
-        os.environ["PGSQL_RO_DB_URL"] = eval_ro_db_url
+    if not eval_db_url or not eval_ro_db_url:
+        msg = (
+            "PGSQL_RW_EVAL_DB_URL and PGSQL_RO_EVAL_DB_URL must both be set; "
+            "without them the run would use PGSQL_RW_DB_URL/PGSQL_RO_DB_URL, "
+            "which point at Production locally."
+        )
+        raise RuntimeError(msg)
+    os.environ["PGSQL_RW_DB_URL"] = eval_db_url
+    os.environ["PGSQL_RO_DB_URL"] = eval_ro_db_url
     load_app_config.cache_clear()
-    logger.info(
-        "Eval DB URL override applied: PGSQL_RW_DB_URL updated=%s, "
-        "PGSQL_RO_DB_URL updated=%s.",
-        bool(eval_db_url),
-        bool(eval_ro_db_url),
-    )
 
 
 def _write_summary(path: Path, summary: Mapping[str, object]) -> None:
@@ -630,8 +618,8 @@ def _parse_args() -> argparse.Namespace:
     """Parse command-line arguments for the evaluation run.
 
     Returns:
-        Parsed argument namespace.  The ``config`` attribute holds an optional
-        path string to a TOML configuration file, or ``None`` when omitted.
+        Parsed argument namespace. The ``config`` attribute holds the path
+        string to a TOML configuration file.
 
     """
     parser = argparse.ArgumentParser(
@@ -640,10 +628,10 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--config",
         metavar="PATH",
-        default=None,
+        required=True,
         help=(
-            "Path to a TOML configuration file. "
-            "Defaults to eval/eval_config.toml when omitted."
+            "Path to a TOML configuration file, e.g. "
+            "eval/eval_config_smoke.toml or eval/eval_config_full.toml."
         ),
     )
     parser.add_argument(
@@ -741,10 +729,8 @@ class _LocalRun:
     """Minimal local stand-in for a LangSmith ``Run``, holding only outputs.
 
     Evaluators only ever read ``run.outputs`` (see
-    ``eval.evaluators._common``), so this needs no other fields. Defines
-    ``__getattr__`` purely so ``eval._result_utils``'s duck-typing (which
-    accepts a ``Mapping`` or an object exposing ``__getattr__``) treats this
-    the same way it treats a real LangSmith ``Run``.
+    ``eval.evaluators._common``), so this needs no other fields;
+    ``eval._result_utils`` reads it with ``getattr(run, key, None)``.
 
     Attributes:
         outputs: The target function's output payload for one example.
@@ -752,19 +738,6 @@ class _LocalRun:
     """
 
     outputs: dict[str, object]
-
-    def __getattr__(self, name: str) -> object:
-        """Raise ``AttributeError`` for any field other than ``outputs``.
-
-        Args:
-            name: Attribute name being accessed.
-
-        Raises:
-            AttributeError: Always, for any name reaching this fallback.
-
-        """
-        msg = f"{type(self).__name__!r} object has no attribute {name!r}"
-        raise AttributeError(msg)
 
 
 async def _run_locally(

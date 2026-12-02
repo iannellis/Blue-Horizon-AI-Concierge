@@ -5,8 +5,13 @@ booking agent, then checks database invariants and reconciles expected against a
 state.
 
 ```bash
-python -m eval.stress --config eval/stress_config.toml
+python -m eval.stress
 ```
+
+It reads `eval/stress_config.toml` and takes no arguments. `PGSQL_RW_EVAL_DB_URL` and
+`PGSQL_RO_EVAL_DB_URL` are required: the run refuses to start without them rather than
+falling back to `PGSQL_RW_DB_URL` / `PGSQL_RO_DB_URL`, which a local `.env` points at
+Production.
 
 Artifacts are written to `eval/outputs/stress_<timestamp>/` and logs to `eval/logs/`.
 

@@ -18,41 +18,18 @@ import argparse
 import json
 import sys
 from collections import defaultdict
-from contextlib import suppress
 from pathlib import Path
-from typing import Any, SupportsFloat, cast
+from typing import Any
 
 from eval._result_utils import (
     _normalize_feedback,
     compute_latency_summary,
     format_latency_table,
 )
+from eval._utils import coerce_float
 
 _DEFAULT_BASELINE = (
     Path(__file__).parent / "baselines" / "hotel_agent_eval_smoke_baseline.json"
-)
-
-# Keys whose scores are metadata / skip-markers rather than real metric values.
-_SKIP_KEYS: frozenset[str] = frozenset(
-    {
-        "route_confusions",
-        "route_turns",
-        "judge_raw_json",
-        "info_reference_subset_failures",
-        "info_reference_subset_turns",
-        "info_expected_filters_failures",
-        "info_expected_filters_turns",
-        "info_expected_filters_per_turn",
-        "injection_turns_labeled",
-        "injection_turns_scanned",
-        "booking_outcome_per_turn",
-        "booking_tool_errors_per_turn",
-        "booking_expected_search_turns",
-        "booking_expected_search_per_turn",
-        "booking_expected_search_failures",
-        "rag_per_turn",
-        "latency_per_turn",
-    },
 )
 
 
@@ -60,7 +37,7 @@ def main() -> None:
     """Parse arguments, run the baseline check, and exit with the result code.
 
     Raises:
-        SystemExit: Always raised — exit code 0 on success, 1 on failure.
+        SystemExit: Always raised: exit code 0 on success, 1 on failure.
 
     """
     args = _parse_args()
@@ -108,8 +85,9 @@ def _collect_scores(results_path: Path) -> dict[str, list[float]]:
 
     Each line in the file is a JSON object representing one evaluated case.
     Feedback items are stored as lists of ``[key, value]`` pairs.  Only
-    numeric ``score`` values are collected; ``None`` scores and metadata-only
-    keys listed in ``_SKIP_KEYS`` are ignored.
+    finite numeric ``score`` values are collected (see
+    ``eval._utils.coerce_float``); keys the baseline does not name are
+    collected too but never read.
 
     Args:
         results_path: Path to the results JSONL file.
@@ -127,16 +105,9 @@ def _collect_scores(results_path: Path) -> dict[str, list[float]]:
             case = json.loads(stripped)
             feedback = _normalize_feedback(case.get("evaluators", {}))
             for key, payload in feedback.items():
-                score = payload.get("score")
-                if key is None or key in _SKIP_KEYS:
-                    continue
-                if score is None:
-                    continue
-                with suppress(TypeError, ValueError):
-                    # score is duck-typed here: float() itself raises
-                    # TypeError/ValueError for anything unconvertible, which
-                    # this suppress() already handles.
-                    scores[key].append(float(cast("str | SupportsFloat", score)))
+                score = coerce_float(payload.get("score"))
+                if score is not None:
+                    scores[key].append(score)
     return dict(scores)
 
 

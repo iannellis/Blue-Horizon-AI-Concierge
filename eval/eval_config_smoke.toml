@@ -29,8 +29,6 @@ user_max_chars = 1200
 info_filter_failures_max = 25
 # Max stored failures included in evaluator outputs for search_rooms arguments.
 search_filter_failures_max = 25
-# Max stored failures included in evaluator outputs for required tool usage.
-required_tool_failures_max = 25
 # Maximum characters to keep when JSON-encoding evaluator detail values.
 json_value_max = 4000
 # Maximum characters to keep for large per-turn RAG detail JSON.

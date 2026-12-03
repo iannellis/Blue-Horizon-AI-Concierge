@@ -175,8 +175,9 @@ passes its invariants only when all five are zero.
 | `bookings_missing_confirmation_number` | `db_confirmed_bookings_have_receipt` | Non-cancelled bookings with no confirmation number |
 | `available_nights_without_price` | `db_no_available_with_null_price` | `'Available'` room-nights with no price |
 
-Runs before 2026-12 checked only the first two. The other three were added when the
-stress test and the eval harness were moved onto one shared set of queries.
+Stress summaries written before December 2026 report only the first two. The other
+three were added when the stress test and the eval harness moved onto one shared set
+of queries in `eval/db_invariants.py`.
 
 ### Double-booking violations
 

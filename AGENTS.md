@@ -126,6 +126,7 @@ is dismantling a guarantee.
 | `blue_horizon/load_data/` | PostgreSQL loaders (`booking_pgsql.py`, whose pure DataFrame preparation lives in `booking_prepare.py`, and `information_pgsql.py`, which builds the pgvector `info_docs` table and runs after it), `common.py` (infrastructure both loaders share: `repo_root`, `get_pgsql_conn_string`, `regrant_booking_agent_role`, `read_pickle_dataframe`), plus `schema.sql`, `maintenance_booking_guard.sql`, and `regrant_booking_agent_role.sql` |
 | `eval/` | LangSmith harness, evaluators, full and smoke datasets, concurrency stress test |
 | `eval/neon.py` | Neon branch reset utility, called by the eval and stress harnesses and by CI through `python -m eval.neon`; not imported anywhere under `blue_horizon/` |
+| `eval/eval_db.py` | `use_eval_database()`, which points a harness run at the `PGSQL_*_EVAL_DB_URL` branch and refuses to run without both, and `open_pool()` |
 | `eval/orchestration.py` | Harness driver for `OrchestrationManager`: start and wait for readiness, auto-confirm proposals through `ProposalStore.confirm()`, read a turn's reply; shared by the LangSmith target and the stress test |
 | `eval/models.py` | Typed eval wire format (`TurnOutput`, `ToolSummaryEntry`, `ExampleTurn`), parsed once per evaluator |
 | `tests/` | Mirrors the package layout; `db_integration` marker for DB-backed tests |

@@ -20,14 +20,14 @@ from tenacity import (
 )
 
 from blue_horizon.agents.booking.db_utils import is_transient_conn_error
-from eval.db_invariants import find_overlapping_booking_rooms
+from eval.db_invariants import count_invariant_violations
 from eval.neon import reset_branch
 
 if TYPE_CHECKING:
     from psycopg_pool import AsyncConnectionPool
 
     from eval.config import NeonConfig, StressConfig
-    from eval.db_invariants import BookingRoomOverlap
+    from eval.db_invariants import InvariantViolationCounts
 
 logger = logging.getLogger(__name__)
 
@@ -194,27 +194,33 @@ async def check_invariants(
 ) -> dict[str, object]:
     """Check deterministic database invariants after the stress run.
 
-    ``double_booking_violations`` keeps its historical key name for
-    artifact/report continuity, but its query changed completely: the old
-    ``room_availability`` grouped-by-``(room_number, date)`` check was a
-    tautology (that table carries a ``UNIQUE (room_id, date)`` constraint, so
-    the query could never return a row) and always reported zero regardless
-    of what the workload did. It now checks for real overlapping
-    ``booking_rooms`` ranges on the same room via
-    ``eval.db_invariants.find_overlapping_booking_rooms`` -- the same helper
-    ``eval.evaluators._booking._check_booking_db_invariants`` calls, so both
-    checks can never drift out of sync with each other.
+    Runs the same five checks as the booking evaluator, through
+    ``eval.db_invariants.count_invariant_violations``.
+    ``double_booking_violations`` and ``null_status_count`` keep their
+    historical key names for artifact/report continuity.
+    ``double_booking_violations`` no longer comes from the old
+    ``room_availability`` grouped-by-``(room_number, date)`` check, which was
+    a tautology (that table carries a ``UNIQUE (room_id, date)`` constraint,
+    so the query could never return a row); it counts real overlapping
+    ``booking_rooms`` ranges on the same room.
 
     Args:
         pool: The open database connection pool pointing at the Neon branch.
         cfg: The stress run configuration supplying retry settings.
 
     Returns:
-        A dictionary describing invariant counts and pass/fail status.
+        A dictionary with one violation count per invariant
+        (``double_booking_violations``, ``null_status_count``,
+        ``duplicate_confirmation_numbers``,
+        ``bookings_missing_confirmation_number``,
+        ``available_nights_without_price``) and ``passed``, true only when
+        every count is zero.
+
+    Raises:
+        RuntimeError: If the retry loop ends without running the checks.
 
     """
-    overlap_rows: list[BookingRoomOverlap] = []
-    null_status_count = 0
+    violations: InvariantViolationCounts | None = None
     async for attempt in AsyncRetrying(
         retry=retry_if_exception(is_transient_conn_error),
         stop=stop_after_attempt(cfg.db.db_retry_attempts),
@@ -226,22 +232,22 @@ async def check_invariants(
             async with pool.connection() as conn:
                 await _set_search_path(conn, "public")
                 async with conn.cursor() as cur:
-                    overlap_rows = await find_overlapping_booking_rooms(cur)
+                    violations = await count_invariant_violations(cur)
 
-                    await cur.execute(
-                        "SELECT COUNT(*) AS c"
-                        " FROM room_availability WHERE status IS NULL",
-                    )
-                    row = await cur.fetchone()
-                    if row is None:
-                        msg = "Expected a count row for null status invariant query"
-                        raise RuntimeError(msg)
-                    null_status_count = cast("int", row[0])
-
+    if violations is None:
+        msg = "Invariant checks did not run."
+        raise RuntimeError(msg)
     return {
-        "double_booking_violations": len(overlap_rows),
-        "null_status_count": int(null_status_count),
-        "passed": len(overlap_rows) == 0 and int(null_status_count) == 0,
+        "double_booking_violations": violations.db_no_double_booking,
+        "null_status_count": violations.db_no_null_status,
+        "duplicate_confirmation_numbers": violations.db_confirmation_numbers_unique,
+        "bookings_missing_confirmation_number": (
+            violations.db_confirmed_bookings_have_receipt
+        ),
+        "available_nights_without_price": (
+            violations.db_no_available_with_null_price
+        ),
+        "passed": not any(violations),
     }
 
 

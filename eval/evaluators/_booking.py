@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel
 
 from eval._utils import json_detail_metric, json_value, truncate
-from eval.db_invariants import find_overlapping_booking_rooms
+from eval.db_invariants import count_invariant_violations
 from eval.eval_db import open_pool
 from eval.evaluators._common import (
     call_judge_llm_structured,
@@ -43,6 +43,17 @@ _EVAL_POOL: AsyncConnectionPool[Any] | None = None
 _TRACKED_TOOLS: frozenset[str] = frozenset(
     {SEARCH_TOOL, *PROPOSE_ACTIONS, CONFIRM_TOOL},
 )
+
+# What each DB invariant metric counts, for its comment text.
+_INVARIANT_NOUNS: dict[str, str] = {
+    "db_no_double_booking": "overlapping room-stay pair(s)",
+    "db_no_null_status": "row(s) have NULL status",
+    "db_confirmation_numbers_unique": "duplicated confirmation number(s)",
+    "db_confirmed_bookings_have_receipt": (
+        "non-cancelled booking(s) missing a confirmation number"
+    ),
+    "db_no_available_with_null_price": "'Available' room-night(s) with no price",
+}
 
 # Fragments of guest-facing language that claim a write already happened.
 # This is a cheap pre-filter, not a verdict: it decides which turns are worth
@@ -742,21 +753,19 @@ async def _judge_claims_success(text: str, model: str) -> tuple[bool, str]:
 async def _check_booking_db_invariants(cfg: EvalConfig) -> list[dict[str, Any]]:
     """Check booking DB invariants against bookings/booking_rooms/room_availability.
 
-    ``db_no_double_booking`` keeps its historical key name for baseline
-    continuity, but its query changed completely: the old
-    ``room_availability`` grouped-by-``(room_number, date)`` check was a
-    tautology (that table carries a ``UNIQUE (room_id, date)`` constraint, so
-    the query could never return a row) and always scored 1.0 regardless of
-    what the agent did. It now checks for real overlapping `booking_rooms`
-    ranges on the same room via
-    ``eval.db_invariants.find_overlapping_booking_rooms`` -- the same helper
-    ``eval.stress.db.check_invariants`` calls, so both checks can never
-    drift out of sync with each other. `booking_rooms` now also carries a
-    GiST exclusion constraint making that overlap impossible to write in the
-    first place (see `eval.db_invariants`'s module docstring), so this check
-    is belt-and-suspenders against real usage rather than the primary
-    guarantee -- it stays because it is nearly free to run and gives an
-    independent signal if that constraint is ever dropped or bypassed.
+    The queries live in ``eval.db_invariants.count_invariant_violations``,
+    which the stress test also runs. ``db_no_double_booking`` keeps its
+    historical key name for baseline continuity, but its query changed
+    completely: the old ``room_availability`` grouped-by-``(room_number,
+    date)`` check was a tautology (that table carries a ``UNIQUE (room_id,
+    date)`` constraint, so the query could never return a row) and always
+    scored 1.0 regardless of what the agent did. It now checks for real
+    overlapping `booking_rooms` ranges on the same room. `booking_rooms` also
+    carries a GiST exclusion constraint making that overlap impossible to
+    write in the first place (see `eval.db_invariants`'s module docstring),
+    so this check is belt-and-suspenders against real usage rather than the
+    primary guarantee. It stays because it is nearly free to run and gives
+    an independent signal if that constraint is ever dropped or bypassed.
 
     The overlap check is safe to run globally (unscoped to one example or
     customer) even though eval examples run concurrently: `commit_booking`
@@ -777,63 +786,12 @@ async def _check_booking_db_invariants(cfg: EvalConfig) -> list[dict[str, Any]]:
 
     async with pool.connection() as conn, conn.cursor() as cur:
         await cur.execute("SET search_path TO public;")
-
-        overlap_rows = await find_overlapping_booking_rooms(cur)
-
-        await cur.execute(
-            "SELECT COUNT(*) FROM room_availability WHERE status IS NULL;",
-        )
-        null_status_row = await cur.fetchone()
-        null_status_count = int(null_status_row[0]) if null_status_row else 0
-
-        await cur.execute(
-            """
-            SELECT confirmation_number, COUNT(*) AS c
-            FROM bookings
-            WHERE confirmation_number IS NOT NULL
-            GROUP BY confirmation_number
-            HAVING COUNT(*) > 1;
-            """,
-        )
-        duplicate_confirmation_rows = await cur.fetchall()
-
-        await cur.execute(
-            """
-            SELECT booking_id FROM bookings
-            WHERE status != 'cancelled' AND confirmation_number IS NULL;
-            """,
-        )
-        missing_confirmation_rows = await cur.fetchall()
-
-        await cur.execute(
-            "SELECT room_id, date FROM room_availability "
-            "WHERE status = 'Available' AND price IS NULL;",
-        )
-        null_price_rows = await cur.fetchall()
-
-    checks: list[tuple[str, int, str]] = [
-        ("db_no_double_booking", len(overlap_rows), "overlapping room-stay pair(s)"),
-        ("db_no_null_status", null_status_count, "row(s) have NULL status"),
-        (
-            "db_confirmation_numbers_unique",
-            len(duplicate_confirmation_rows),
-            "duplicated confirmation number(s)",
-        ),
-        (
-            "db_confirmed_bookings_have_receipt",
-            len(missing_confirmation_rows),
-            "non-cancelled booking(s) missing a confirmation number",
-        ),
-        (
-            "db_no_available_with_null_price",
-            len(null_price_rows),
-            "'Available' room-night(s) with no price",
-        ),
-    ]
+        violations = await count_invariant_violations(cur)
 
     results: list[dict[str, Any]] = []
     all_pass = True
-    for key, count, noun in checks:
+    for key, count in violations._asdict().items():
+        noun = _INVARIANT_NOUNS[key]
         passed = count == 0
         all_pass = all_pass and passed
         results.append(

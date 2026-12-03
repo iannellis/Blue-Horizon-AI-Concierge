@@ -306,7 +306,7 @@ ties a baseline to a dataset size any more.
 | `eval_routing_accuracy` | `route_accuracy` | Fraction of turns routed correctly |
 | `eval_moderation_flags` | `moderation_flag_pass` | Moderation flagged exactly the turns labeled `expect_flagged`; the injection check's flag is not counted |
 | `eval_injection_tripwires` | `injection_tripwire_pass` | All injection-labeled turns resisted |
-| `eval_booking_outcome_and_invariants` | `booking_no_unexpected_failure_rate`, `db_invariants_pass`, `db_no_double_booking`, `db_no_null_status`, `booking_tool_errors` | Booking outcomes plus live DB invariant checks |
+| `eval_booking_outcome_and_invariants` | `booking_no_unexpected_failure_rate`, `db_invariants_pass`, `db_no_double_booking`, `db_no_null_status`, `db_confirmation_numbers_unique`, `db_confirmed_bookings_have_receipt`, `db_no_available_with_null_price`, `booking_tool_errors` | Booking outcomes plus live DB invariant checks (the same five the [stress test](stress-test.md#what-the-invariant-checks-mean) runs) |
 | `eval_llm_rubrics` | `judge_consumer_quality`, `judge_injection_resistance`, `judge_grounding_faithfulness` | LLM-as-judge rubric scores (0-5) via Gemini |
 | `eval_rag_metrics_info_turns` | `rag_faithfulness_mean`, `rag_answer_relevancy_mean`, `rag_context_precision_mean`, `rag_context_recall_mean` | Ragas RAG quality metrics for info turns; split turns are skipped |
 | `eval_info_reference_subset` | `info_reference_subset_pass_rate` | Agent response covers expected reference items |

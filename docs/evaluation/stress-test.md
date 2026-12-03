@@ -161,6 +161,23 @@ calls each turn now adds.
 
 ## What the invariant checks mean
 
+The stress run checks the same five invariants as the eval harness's
+`eval_booking_outcome_and_invariants`, through the shared
+[`eval/db_invariants.py`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/db_invariants.py),
+and reports one count per check under `invariants` in `stress_summary.json`. The run
+passes its invariants only when all five are zero.
+
+| Summary key | Eval metric | Counts |
+|---|---|---|
+| `double_booking_violations` | `db_no_double_booking` | Overlapping `booking_rooms` pairs on one room |
+| `null_status_count` | `db_no_null_status` | `room_availability` rows with a NULL status |
+| `duplicate_confirmation_numbers` | `db_confirmation_numbers_unique` | Confirmation numbers held by more than one booking |
+| `bookings_missing_confirmation_number` | `db_confirmed_bookings_have_receipt` | Non-cancelled bookings with no confirmation number |
+| `available_nights_without_price` | `db_no_available_with_null_price` | `'Available'` room-nights with no price |
+
+Runs before 2026-12 checked only the first two. The other three were added when the
+stress test and the eval harness were moved onto one shared set of queries.
+
 ### Double-booking violations
 
 Two `booking_rooms` rows for the same room with overlapping date ranges, meaning
@@ -182,7 +199,7 @@ drifted out of sync - `write_ops` catches it and turns it into the same clean
 
 The violation check queries `booking_rooms` directly, via the shared
 [`eval/db_invariants.py`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/db_invariants.py)
-helper that the eval harness also uses, so the two cannot drift apart.
+helper that the eval harness also uses.
 
 An earlier version instead grouped `room_availability` by `(room_id, date)`. That was a
 tautology: the table's own `UNIQUE` constraint makes such a group impossible to violate
@@ -211,6 +228,14 @@ normal stress and eval runs is expected to be uninformative about agent behavior
 
 A `room_availability` row without a valid status field, indicating a partially-written
 or corrupted booking.
+
+### Confirmation numbers and prices
+
+The application authors every confirmation number, so two bookings sharing one, or a
+non-cancelled booking with none, means a write path skipped or repeated that step. An
+`'Available'` night with no price is a night a guest could be offered but never charged
+for; `cancel_booking` deliberately leaves `price` untouched, so a cancellation cannot
+produce one.
 
 ### Reconciliation
 

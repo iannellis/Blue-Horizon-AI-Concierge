@@ -251,7 +251,7 @@ async def list_customers(
     """List the `seeded_customer_count` guests available for automated assignment.
 
     `customers` holds every source customer (see
-    `blue_horizon.load_data.booking_pgsql.prepare_customers_dataframe`), not
+    `blue_horizon.load_data.booking_prepare.prepare_customers_dataframe`), not
     just the assignable identities, so this deliberately limits to the
     lowest ids rather than selecting every row.
 

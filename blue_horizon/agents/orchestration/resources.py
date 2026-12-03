@@ -10,7 +10,8 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
 from blue_horizon.agents._lifecycle import require
 from blue_horizon.agents._llm import build_chat_model
-from blue_horizon.agents.booking import BookingSqlResources, build_booking_agent
+from blue_horizon.agents.booking.factory import build_booking_agent
+from blue_horizon.agents.booking.resources import BookingSqlResources
 from blue_horizon.agents.exceptions import ConfigurationError, OperationalError
 from blue_horizon.agents.information import InfoRagResources, build_info_agent
 from blue_horizon.agents.orchestration.models import (

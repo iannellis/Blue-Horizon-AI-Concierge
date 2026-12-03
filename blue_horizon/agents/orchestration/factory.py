@@ -19,7 +19,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.types import Send
 
-from blue_horizon.agents.booking import database_unavailable_this_turn
+from blue_horizon.agents.booking.factory import database_unavailable_this_turn
 from blue_horizon.agents.booking.write_ops import BookingUnavailableError
 from blue_horizon.agents.orchestration.models import (
     ConversationState,

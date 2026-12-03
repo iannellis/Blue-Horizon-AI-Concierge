@@ -11,15 +11,13 @@ over HTTP.
 import asyncio
 import logging
 import sys
-from collections.abc import AsyncGenerator, Coroutine
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastmcp import Context, FastMCP
 from fastmcp.server.middleware.rate_limiting import RateLimitingMiddleware
-from psycopg_pool import AsyncConnectionPool
 
 # Prefect Horizon neither installs blue_horizon nor puts the repo root on the path.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -35,6 +33,11 @@ from blue_horizon.agents.booking import (
 )
 from blue_horizon.config import load_app_config
 from blue_horizon.logging_setup import configure_logging, log_context, stop_log_shipping
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, Coroutine
+
+    from psycopg_pool import AsyncConnectionPool
 
 # Run every coroutine on a selector loop: psycopg's async mode can't use the
 # Proactor loop that Windows uses by default.

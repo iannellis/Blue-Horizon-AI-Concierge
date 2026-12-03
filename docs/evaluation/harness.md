@@ -14,6 +14,7 @@ eval/
 ├── config.py                   # Pydantic config models and TOML loader
 ├── neon.py                     # Neon branch reset (also a CLI: python -m eval.neon)
 ├── eval_db.py                  # Eval DB URL override and pool helper
+├── orchestration.py            # Start an OrchestrationManager, auto-confirm, read replies
 ├── db_invariants.py            # Shared DB invariant queries
 ├── _result_utils.py            # Result aggregation and latency utilities
 ├── _utils.py                   # Shared helpers (json_safe, truncate, …)
@@ -218,9 +219,11 @@ run_experiment.py
     │
     ├── run_example(example)          ← called once per dataset example (concurrent)
     │   ├── ensure_orchestration_ready()   ← lazy-init shared OrchestrationManager singleton
+    │   │                                     (orchestration.start_orchestration)
     │   └── for each turn:
     │       ├── EvalCaptureCallback()      ← fresh capture handler per turn
     │       ├── orchestration_mgr.ainvoke(user_text, callbacks=[callback])
+    │       ├── auto_confirm_pending_proposal()  ← stand-in for a Confirm click
     │       └── collect turn_output dict
     │
     └── evaluator(run_output, example)  ← called once per case after run_example
@@ -230,7 +233,9 @@ run_experiment.py
 ### OrchestrationManager singleton
 
 A single `OrchestrationManager` is started once at the beginning of the run and shared
-across all concurrent `run_example` calls via an async lock. This matches how the agent
+across all concurrent `run_example` calls via an async lock. It is started by
+`eval/orchestration.py`'s `start_orchestration`, the same helper the
+[stress test](stress-test.md) uses. This matches how the agent
 runs in production and avoids re-initializing the LangGraph graph, database pools, and
 embeddings client for every example.
 

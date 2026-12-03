@@ -134,22 +134,24 @@ def test_run_stress_writes_failure_artifacts_and_closes_resources(
 
     async def _fake_start_orchestration(
         *,
-        db_url: str,
+        rw_db_url: str,
         ro_db_url: str,
         ready_timeout_s: float,
+        poll_interval_s: float,
     ) -> _FakeOrchestration:
         """Return a fake orchestration manager.
 
         Args:
-            db_url: Read-write database URL forwarded by the runner.
+            rw_db_url: Read-write database URL forwarded by the runner.
             ro_db_url: Read-only database URL forwarded by the runner.
             ready_timeout_s: Ready timeout forwarded by the runner.
+            poll_interval_s: Readiness poll interval forwarded by the runner.
 
         Returns:
             Fake orchestration manager.
 
         """
-        _ = db_url, ro_db_url, ready_timeout_s
+        _ = rw_db_url, ro_db_url, ready_timeout_s, poll_interval_s
         return fake_orchestration
 
     async def _fake_open_pool(
@@ -257,7 +259,7 @@ def test_run_stress_writes_failure_artifacts_and_closes_resources(
         captured["user_logs"] = user_logs
         captured["summary"] = summary
 
-    monkeypatch.setattr(runner, "_start_orchestration", _fake_start_orchestration)
+    monkeypatch.setattr(runner, "start_orchestration", _fake_start_orchestration)
     monkeypatch.setattr(runner, "open_pool", _fake_open_pool)
     monkeypatch.setattr(
         runner,

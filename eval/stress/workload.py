@@ -17,12 +17,15 @@ from uuid import uuid4
 
 from blue_horizon.config import load_app_config
 from eval._utils import truncate
-from eval.langsmith_target import EvalCaptureCallback, OrchestrationManager
-from eval.langsmith_target._confirm import auto_confirm_pending_proposal
-from eval.langsmith_target._text_utils import extract_assistant_text_from_result
+from eval.langsmith_target import EvalCaptureCallback
+from eval.orchestration import (
+    auto_confirm_pending_proposal,
+    extract_assistant_text_from_result,
+)
 from eval.stress.models import OperationBuildResult, UserState
 
 if TYPE_CHECKING:
+    from blue_horizon.agents.orchestration import OrchestrationManager
     from eval.config import StressConfig
 
 logger = logging.getLogger(__name__)

@@ -608,8 +608,9 @@ class EvalCaptureCallback(AsyncCallbackHandler):
         `receipt_text` is stored separately on `confirm_receipt_text` rather
         than folded into `assistant_text`: in the real app this receipt is a
         distinct, app-authored chat message that appears *after* the
-        assistant's own turn (see `_confirm.auto_confirm_pending_proposal`),
-        never something the model itself said or could have referenced.
+        assistant's own turn (see
+        `eval.orchestration.auto_confirm_pending_proposal`), never something
+        the model itself said or could have referenced.
 
         Args:
             action: Which kind of write was confirmed (`book`, `cancel`, or

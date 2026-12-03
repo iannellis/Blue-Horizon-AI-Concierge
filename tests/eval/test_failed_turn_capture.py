@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from langchain_core.messages import AIMessage, HumanMessage
 
-from eval.langsmith_target._text_utils import extract_assistant_text_from_result
+from eval.orchestration import extract_assistant_text_from_result
 from eval.stress.workload import _invoke_orchestration
 
 if TYPE_CHECKING:

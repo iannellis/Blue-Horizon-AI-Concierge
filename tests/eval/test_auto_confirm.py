@@ -11,8 +11,8 @@ import pytest
 
 from blue_horizon.agents.booking import proposals as proposals_module
 from blue_horizon.agents.booking import write_ops
-from eval.langsmith_target import _confirm
-from eval.langsmith_target._confirm import auto_confirm_pending_proposal
+from eval import orchestration as eval_orchestration
+from eval.orchestration import auto_confirm_pending_proposal
 
 _THREAD_ID = "thread-1"
 _REFUSAL = "Room 726 is not available for every night requested."
@@ -114,8 +114,8 @@ class TestAutoConfirmReceipt:
             appended: Whether a receipt should land on the thread.
 
         """
-        monkeypatch.setattr(_confirm, "receipt_message", lambda _o: "Booked.")
-        monkeypatch.setattr(_confirm, "serialize_write_result", lambda _r: {})
+        monkeypatch.setattr(eval_orchestration, "receipt_message", lambda _o: "Booked.")
+        monkeypatch.setattr(eval_orchestration, "serialize_write_result", lambda _r: {})
         orchestration = _orchestration(None)
         orchestration.get_booking_resources.return_value.proposals.confirm = (
             AsyncMock(

@@ -13,6 +13,10 @@ It reads `eval/stress_config.toml` and takes no arguments. `PGSQL_RW_EVAL_DB_URL
 falling back to `PGSQL_RW_DB_URL` / `PGSQL_RO_DB_URL`, which a local `.env` points at
 Production.
 
+It drives the agent through the same `eval/orchestration.py` helpers as the LangSmith
+harness: `start_orchestration` starts the `OrchestrationManager`, and
+`auto_confirm_pending_proposal` confirms each proposal as a guest clicking Confirm would.
+
 Artifacts are written to `eval/outputs/stress_<timestamp>/` and logs to `eval/logs/`.
 
 ## Configuration

@@ -8,13 +8,11 @@ Public API:
 
 """
 
-from blue_horizon.agents.orchestration import OrchestrationManager
 from eval.langsmith_target._callback import EvalCaptureCallback
 from eval.langsmith_target.target import ensure_orchestration_ready, run_example
 
 __all__ = [
     "EvalCaptureCallback",
-    "OrchestrationManager",
     "ensure_orchestration_ready",
     "run_example",
 ]

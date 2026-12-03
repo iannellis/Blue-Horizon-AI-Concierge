@@ -12,14 +12,16 @@ import logging
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from blue_horizon.agents.orchestration import OrchestrationManager
 from blue_horizon.config import load_app_config
 from eval.langsmith_target._callback import EvalCaptureCallback
-from eval.langsmith_target._confirm import auto_confirm_pending_proposal
-from eval.langsmith_target._orchestration_utils import wait_for_orchestration_ready
-from eval.langsmith_target._text_utils import extract_assistant_text_from_result
+from eval.orchestration import (
+    auto_confirm_pending_proposal,
+    extract_assistant_text_from_result,
+    start_orchestration,
+)
 
 if TYPE_CHECKING:
+    from blue_horizon.agents.orchestration import OrchestrationManager
     from eval.config import EvalConfig
 
 logger = logging.getLogger(__name__)
@@ -118,7 +120,7 @@ async def run_example(
         )
         if auto_confirm:
             # The harness's stand-in for a human clicking Confirm -- see
-            # eval.langsmith_target._confirm for why this cannot be skipped
+            # eval.orchestration for why this cannot be skipped
             # in favor of reading proposals.py state directly.
             await auto_confirm_pending_proposal(
                 orchestration_mgr,
@@ -160,12 +162,13 @@ async def run_example(
 async def ensure_orchestration_ready(cfg: EvalConfig) -> OrchestrationManager:
     """Ensure the shared orchestration manager is initialized and ready.
 
-    The manager is constructed with ``pgsql_rw_eval_db_url`` and
-    ``pgsql_ro_eval_db_url`` from the eval config so that the booking agent's
-    write pool and evaluator pool connections use the same read-write
-    database that ``search_rooms`` reads from via the read-only role. When either
-    override is not set, the corresponding value is ``None`` and the agent
-    falls back to ``PGSQL_RW_DB_URL`` / ``PGSQL_RO_DB_URL``.
+    Started once per process and shared by every concurrent `run_example`
+    call. The manager is constructed with ``pgsql_rw_eval_db_url`` and
+    ``pgsql_ro_eval_db_url`` from the eval config, so the booking agent's
+    write pool uses the same read-write database that ``search_rooms`` reads
+    from via the read-only role. `run_experiment.main` refuses to start
+    unless both are set (see `eval.eval_db.use_eval_database`); there is no
+    fallback to ``PGSQL_RW_DB_URL`` / ``PGSQL_RO_DB_URL``.
 
     Args:
         cfg: Evaluation configuration with orchestration settings and DB URLs.
@@ -174,29 +177,27 @@ async def ensure_orchestration_ready(cfg: EvalConfig) -> OrchestrationManager:
         The shared OrchestrationManager instance.
 
     Raises:
-        RuntimeError: If the orchestration manager does not become ready in time.
+        RuntimeError: If either eval database URL is unset, or the
+            orchestration manager does not become ready in time.
 
     """
     global _ORCHESTRATION  # noqa: PLW0603
-    if _ORCHESTRATION is not None and _ORCHESTRATION.is_ready:
+    if _ORCHESTRATION is not None:
         return _ORCHESTRATION
 
     async with _ORCHESTRATION_LOCK:
-        if _ORCHESTRATION is None:
-            _ORCHESTRATION = OrchestrationManager(
-                pgsql_rw_db_url=cfg.pgsql_rw_eval_db_url,
-                pgsql_ro_db_url=cfg.pgsql_ro_eval_db_url,
-            )
-        if _ORCHESTRATION.is_ready:
+        if _ORCHESTRATION is not None:
             return _ORCHESTRATION
-        await _ORCHESTRATION.start()
-
-        timeout_s = cfg.orchestration.ready_timeout_s
+        rw_db_url = cfg.pgsql_rw_eval_db_url
+        ro_db_url = cfg.pgsql_ro_eval_db_url
+        if not rw_db_url or not ro_db_url:
+            msg = "PGSQL_RW_EVAL_DB_URL and PGSQL_RO_EVAL_DB_URL must both be set."
+            raise RuntimeError(msg)
         try:
-            await wait_for_orchestration_ready(
-                _ORCHESTRATION,
-                timeout_s=timeout_s,
-                manager_name="OrchestrationManager",
+            _ORCHESTRATION = await start_orchestration(
+                rw_db_url=rw_db_url,
+                ro_db_url=ro_db_url,
+                ready_timeout_s=cfg.orchestration.ready_timeout_s,
             )
         except TimeoutError as exc:
             msg = "OrchestrationManager did not become ready within timeout."

@@ -16,8 +16,7 @@ from dotenv import load_dotenv
 from eval._utils import configure_run_logging
 from eval.config import load_stress_config
 from eval.eval_db import open_pool, use_eval_database
-from eval.langsmith_target import OrchestrationManager
-from eval.langsmith_target._orchestration_utils import wait_for_orchestration_ready
+from eval.orchestration import start_orchestration
 from eval.stress.artifacts import build_summary, write_artifacts
 from eval.stress.db import check_invariants, init_branch_and_targets
 from eval.stress.reconciliation import reconcile_with_db
@@ -26,50 +25,6 @@ from eval.stress.workload import run_workload
 load_dotenv()
 
 logger = logging.getLogger(__name__)
-
-
-async def _start_orchestration(
-    *,
-    db_url: str,
-    ro_db_url: str,
-    ready_timeout_s: float,
-) -> OrchestrationManager:
-    """Start the orchestrator and wait for readiness with a configured timeout.
-
-    ``db_url`` and ``ro_db_url`` are forwarded to :class:`OrchestrationManager`
-    so that the booking agent's write pool and reconciliation pool share
-    one read-write database, while `search_rooms` reads through the read-only role
-    on the same database. These are always the ``PGSQL_RW_EVAL_DB_URL`` /
-    ``PGSQL_RO_EVAL_DB_URL`` eval URLs.
-
-    Args:
-        db_url: Read-write Postgres connection URL used by the booking agent.
-        ro_db_url: Read-only Postgres connection URL used by `search_rooms`.
-        ready_timeout_s: Maximum number of seconds to wait for readiness.
-
-    Returns:
-        A ready ``OrchestrationManager`` instance.
-
-    Raises:
-        TimeoutError: If readiness is not reached within the configured timeout.
-
-    """
-    orchestration = OrchestrationManager(
-        pgsql_rw_db_url=db_url, pgsql_ro_db_url=ro_db_url,
-    )
-    await orchestration.start()
-    try:
-        await wait_for_orchestration_ready(
-            orchestration,
-            timeout_s=ready_timeout_s,
-            manager_name="OrchestrationManager",
-            poll_interval_s=0.1,
-        )
-    except Exception:
-        await orchestration.stop()
-        raise
-
-    return orchestration
 
 
 async def run_stress() -> None:
@@ -103,10 +58,11 @@ async def run_stress() -> None:
     start_time = time.perf_counter()
     try:
         async with AsyncExitStack() as stack:
-            orchestration = await _start_orchestration(
-                db_url=db_url,
+            orchestration = await start_orchestration(
+                rw_db_url=db_url,
                 ro_db_url=ro_db_url,
                 ready_timeout_s=stress_cfg.orchestration.ready_timeout_s,
+                poll_interval_s=0.1,
             )
             stack.push_async_callback(orchestration.stop)
 

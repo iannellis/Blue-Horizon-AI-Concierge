@@ -88,7 +88,7 @@ jobs:
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
         run: |
-          python -m eval.booking_db_manager \
+          python -m eval.neon \
             --project-id orange-art-94985227 --branch-name Production
 
       # Sequenced after the reset, never before: the fresh process must

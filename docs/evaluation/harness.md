@@ -12,7 +12,8 @@ eval/
 ├── ci_check.py                 # Baseline comparison tool for CI
 ├── create_langsmith_dataset.py # Upload JSONL cases to a LangSmith dataset
 ├── config.py                   # Pydantic config models and TOML loader
-├── booking_db_manager.py       # Neon branch reset helper
+├── neon.py                     # Neon branch reset (also a CLI: python -m eval.neon)
+├── eval_db.py                  # Eval DB URL override and pool helper
 ├── db_invariants.py            # Shared DB invariant queries
 ├── _result_utils.py            # Result aggregation and latency utilities
 ├── _utils.py                   # Shared helpers (json_safe, truncate, …)
@@ -64,7 +65,7 @@ eval/
     any PostgreSQL instance, but the eval and stress harnesses reset a database branch
     to its parent baseline **before every run**, so that each run starts from identical
     inventory and results are comparable across runs. That reset goes through the Neon
-    management API, driven by `eval/booking_db_manager.py` and the `[neon]` section of
+    management API, driven by `eval/neon.py` and the `[neon]` section of
     the eval config, which names the project id and the branch to restore.
 
     Consequences of pointing the harness at a plain PostgreSQL server:
@@ -73,7 +74,7 @@ eval/
     - Even with the reset stubbed out, results drift between runs, because bookings
       committed by one run remain and change what the next run can book.
 
-    Running elsewhere means replacing `booking_db_manager.reset_branch` with an
+    Running elsewhere means replacing `eval.neon.reset_branch` with an
     equivalent restore-to-baseline step, not merely skipping it. Note also that the
     branch named in the config is reset *in place*, which is why
     `PGSQL_ROOT_PARENT_DB_URL` is a separate variable that must never point at it. See
@@ -211,7 +212,7 @@ python -m eval.run_experiment --config eval/eval_config_full.toml --router-only 
 ```
 run_experiment.py
 │
-├── booking_db_manager.py  ← reset Neon branch to clean snapshot
+├── neon.reset_branch()  ← reset Neon branch to clean snapshot
 │
 └── aevaluate(run_example, evaluators=[...])
     │

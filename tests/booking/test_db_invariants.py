@@ -75,7 +75,7 @@ pytestmark = pytest.mark.db_integration
 if platform.system() == "Windows":
     # psycopg's async mode cannot run on Windows's default ProactorEventLoop
     # (the loop `asyncio.run()` otherwise selects). Matches the same fix in
-    # `test_write_ops.py` / `eval/booking_db_manager.py`.
+    # `test_write_ops.py` / `eval/neon.py`.
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 @pytest.fixture

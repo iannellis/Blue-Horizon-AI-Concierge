@@ -7,7 +7,6 @@ import asyncio
 import inspect
 import json
 import logging
-import os
 import platform
 import re
 from collections.abc import Mapping
@@ -29,8 +28,8 @@ from eval._result_utils import (
     summarize_results,
 )
 from eval._utils import configure_run_logging, json_safe
-from eval.booking_db_manager import reset_neon_branch
 from eval.config import load_eval_config
+from eval.eval_db import use_eval_database
 from eval.evaluators import (
     eval_booking_expected_search,
     eval_booking_outcome_and_invariants,
@@ -44,6 +43,7 @@ from eval.evaluators import (
     eval_turn_latency,
 )
 from eval.langsmith_target import run_example
+from eval.neon import reset_branch
 from eval.run_metadata import build_metadata
 
 if TYPE_CHECKING:
@@ -293,8 +293,9 @@ def _has_booking_cases(examples: Iterable[Example]) -> bool:
 async def _reset_eval_database(cfg: EvalConfig) -> None:
     """Reset the eval database's Neon branch to its parent baseline.
 
-    The ``PGSQL_RW_EVAL_DB_URL``/``PGSQL_RO_EVAL_DB_URL`` override is applied
-    separately, unconditionally, near the top of ``main()``: every
+    The ``PGSQL_RW_EVAL_DB_URL``/``PGSQL_RO_EVAL_DB_URL`` override
+    (``eval.eval_db.use_eval_database``) is applied separately,
+    unconditionally, near the top of ``main()``: every
     ``load_app_config()`` call needs it, not just booking-case runs, so it
     cannot wait until here (this function only runs when
     ``_has_booking_cases()`` is true).
@@ -311,40 +312,8 @@ async def _reset_eval_database(cfg: EvalConfig) -> None:
         cfg.neon.branch_name,
         cfg.neon.project_id,
     )
-    await reset_neon_branch(cfg.neon, api_key=cfg.neon_api_key)
+    await reset_branch(cfg.neon, api_key=cfg.neon_api_key)
     logger.info("Eval database ready (Neon branch reset complete).")
-
-
-def _override_eval_db_url(cfg: EvalConfig) -> None:
-    """Point ``PGSQL_RW_DB_URL``/``PGSQL_RO_DB_URL`` at the eval branch.
-
-    Writes ``PGSQL_RW_EVAL_DB_URL`` to ``PGSQL_RW_DB_URL`` and
-    ``PGSQL_RO_EVAL_DB_URL`` to ``PGSQL_RO_DB_URL``, then clears the
-    ``load_app_config`` cache so the booking agent and the evaluators connect
-    to the branch this run resets. Both are required: a local ``.env`` points
-    the plain URLs at Production, so silently skipping the override would
-    book and cancel real rows there. Called before any Neon reset or
-    ``load_app_config()`` call.
-
-    Args:
-        cfg: The loaded evaluation configuration.
-
-    Raises:
-        RuntimeError: If either eval URL is unset.
-
-    """
-    eval_db_url = cfg.pgsql_rw_eval_db_url
-    eval_ro_db_url = cfg.pgsql_ro_eval_db_url
-    if not eval_db_url or not eval_ro_db_url:
-        msg = (
-            "PGSQL_RW_EVAL_DB_URL and PGSQL_RO_EVAL_DB_URL must both be set; "
-            "without them the run would use PGSQL_RW_DB_URL/PGSQL_RO_DB_URL, "
-            "which point at Production locally."
-        )
-        raise RuntimeError(msg)
-    os.environ["PGSQL_RW_DB_URL"] = eval_db_url
-    os.environ["PGSQL_RO_DB_URL"] = eval_ro_db_url
-    load_app_config.cache_clear()
 
 
 def _write_summary(path: Path, summary: Mapping[str, object]) -> None:
@@ -717,7 +686,7 @@ async def main() -> None:
     """Run the LangSmith experiment and persist local artifacts."""
     args = _parse_args()
     cfg = load_eval_config(path=args.config)
-    _override_eval_db_url(cfg)
+    use_eval_database(cfg)
     app_cfg = load_app_config()
     started_at = datetime.now(UTC)
     dataset_name = cfg.experiment.dataset_name

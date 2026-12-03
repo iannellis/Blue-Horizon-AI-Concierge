@@ -116,11 +116,20 @@ def test_run_stress_writes_failure_artifacts_and_closes_resources(
     def _fake_configure_logging(*_args: object, **_kwargs: object) -> None:
         """Replace runner logging setup during the test."""
 
-    def _fake_override_db_url(_db_url: str, _ro_db_url: str) -> None:
-        """Replace environment mutation during the test."""
+    def _fake_use_eval_database(settings: SimpleNamespace) -> tuple[str, str]:
+        """Replace environment mutation during the test.
+
+        Args:
+            settings: Stress config namespace carrying the eval URLs.
+
+        Returns:
+            The configured ``(read_write_url, read_only_url)`` pair.
+
+        """
+        return settings.pgsql_rw_eval_db_url, settings.pgsql_ro_eval_db_url
 
     monkeypatch.setattr(runner, "configure_run_logging", _fake_configure_logging)
-    monkeypatch.setattr(runner, "_override_db_url", _fake_override_db_url)
+    monkeypatch.setattr(runner, "use_eval_database", _fake_use_eval_database)
     monkeypatch.setattr(runner, "load_stress_config", lambda: stress_eval_cfg)
 
     async def _fake_start_orchestration(
@@ -143,7 +152,7 @@ def test_run_stress_writes_failure_artifacts_and_closes_resources(
         _ = db_url, ro_db_url, ready_timeout_s
         return fake_orchestration
 
-    async def _fake_open_schema_pool(
+    async def _fake_open_pool(
         db_url: str,
         *,
         max_size: int,
@@ -249,7 +258,7 @@ def test_run_stress_writes_failure_artifacts_and_closes_resources(
         captured["summary"] = summary
 
     monkeypatch.setattr(runner, "_start_orchestration", _fake_start_orchestration)
-    monkeypatch.setattr(runner, "open_schema_pool", _fake_open_schema_pool)
+    monkeypatch.setattr(runner, "open_pool", _fake_open_pool)
     monkeypatch.setattr(
         runner,
         "init_branch_and_targets",

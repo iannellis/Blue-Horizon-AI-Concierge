@@ -8,7 +8,7 @@ No database connection is required: only environment parsing is exercised.
 import pytest
 from pydantic import ValidationError
 
-from eval.config import _EvalDbSettings  # pyright: ignore[reportPrivateUsage]
+from eval.config import EvalDbSettings
 
 _OVERRIDE_VARS = ("PGSQL_RW_EVAL_DB_URL", "PGSQL_RO_EVAL_DB_URL")
 
@@ -28,12 +28,12 @@ class TestEvalDbOverrides:
         """Setting an override to an empty string fails validation."""
         monkeypatch.setenv(env_var, "")
         with pytest.raises(ValidationError):
-            _EvalDbSettings(_env_file=None)  # pyright: ignore[reportCallIssue]
+            EvalDbSettings(_env_file=None)  # pyright: ignore[reportCallIssue]
 
     def test_unset_overrides_stay_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """With neither variable set, both overrides are ``None``."""
         for env_var in _OVERRIDE_VARS:
             monkeypatch.delenv(env_var, raising=False)
-        settings = _EvalDbSettings(_env_file=None)  # pyright: ignore[reportCallIssue]
+        settings = EvalDbSettings(_env_file=None)  # pyright: ignore[reportCallIssue]
         assert settings.pgsql_rw_eval_db_url is None
         assert settings.pgsql_ro_eval_db_url is None

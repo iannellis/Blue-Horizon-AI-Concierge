@@ -7,18 +7,15 @@ workload, and writes artifacts. Run it with ``python -m eval.stress``.
 from __future__ import annotations
 
 import logging
-import os
 import time
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
 
 from dotenv import load_dotenv
 
-from blue_horizon.config import load_app_config
 from eval._utils import configure_run_logging
-from eval.booking_db_manager import open_schema_pool
 from eval.config import load_stress_config
+from eval.eval_db import open_pool, use_eval_database
 from eval.langsmith_target import OrchestrationManager
 from eval.langsmith_target._orchestration_utils import wait_for_orchestration_ready
 from eval.stress.artifacts import build_summary, write_artifacts
@@ -26,65 +23,9 @@ from eval.stress.db import check_invariants, init_branch_and_targets
 from eval.stress.reconciliation import reconcile_with_db
 from eval.stress.workload import run_workload
 
-if TYPE_CHECKING:
-    from eval.config import StressEvalConfig
-
 load_dotenv()
 
 logger = logging.getLogger(__name__)
-
-
-def _require_eval_urls(stress_config: StressEvalConfig) -> tuple[str, str]:
-    """Return the eval database URLs, refusing to run without both.
-
-    There is deliberately no fallback to ``PGSQL_RW_DB_URL`` /
-    ``PGSQL_RO_DB_URL``: a local ``.env`` points those at Production, and a
-    stress run resets its branch and books rows.
-
-    Args:
-        stress_config: The parsed stress configuration, including the eval
-            database URLs read from the environment.
-
-    Returns:
-        A ``(read_write_url, read_only_url)`` tuple.
-
-    Raises:
-        RuntimeError: If ``PGSQL_RW_EVAL_DB_URL`` or ``PGSQL_RO_EVAL_DB_URL``
-            is not set.
-
-    """
-    db_url = stress_config.pgsql_rw_eval_db_url
-    if not db_url:
-        msg = "PGSQL_RW_EVAL_DB_URL must be set to run the stress test"
-        raise RuntimeError(msg)
-    ro_db_url = stress_config.pgsql_ro_eval_db_url
-    if not ro_db_url:
-        msg = "PGSQL_RO_EVAL_DB_URL must be set to run the stress test"
-        raise RuntimeError(msg)
-    return db_url, ro_db_url
-
-
-def _override_db_url(db_url: str, ro_db_url: str) -> None:
-    """Write the resolved URLs into the environment and clear the config cache.
-
-    ``OrchestrationResources.__init__`` calls ``load_app_config()`` unconditionally,
-    which requires ``PGSQL_RW_DB_URL`` and ``PGSQL_RO_DB_URL`` to be present in the
-    environment.  In CI the stress test only receives ``PGSQL_RW_EVAL_DB_URL`` /
-    ``PGSQL_RO_EVAL_DB_URL``; this function bridges the gap by copying the
-    already-resolved URLs into ``PGSQL_RW_DB_URL`` / ``PGSQL_RO_DB_URL`` before the
-    orchestrator is created.
-
-    Args:
-        db_url: Resolved read-write database URL to set as ``PGSQL_RW_DB_URL``.
-        ro_db_url: Resolved read-only database URL to set as ``PGSQL_RO_DB_URL``.
-
-    """
-    os.environ["PGSQL_RW_DB_URL"] = db_url
-    os.environ["PGSQL_RO_DB_URL"] = ro_db_url
-    load_app_config.cache_clear()
-    logger.info(
-        "Eval DB URL override applied: PGSQL_RW_DB_URL and PGSQL_RO_DB_URL updated.",
-    )
 
 
 async def _start_orchestration(
@@ -147,11 +88,10 @@ async def run_stress() -> None:
     """
     stress_cfg = load_stress_config()
     cfg = stress_cfg.stress
-    db_url, ro_db_url = _require_eval_urls(stress_cfg)
+    db_url, ro_db_url = use_eval_database(stress_cfg)
     ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     run_id = f"stress_{ts}"
     configure_run_logging(f"stress_{ts}", cfg.output.log_dir)
-    _override_db_url(db_url, ro_db_url)
     targets: list[dict[str, object]] = []
     hot_targets: list[dict[str, object]] = []
     op_logs: list[dict[str, object]] = []
@@ -170,7 +110,7 @@ async def run_stress() -> None:
             )
             stack.push_async_callback(orchestration.stop)
 
-            pool = await open_schema_pool(db_url, max_size=cfg.db.pool_max)
+            pool = await open_pool(db_url, max_size=cfg.db.pool_max)
             stack.push_async_callback(pool.close)
 
             targets, hot_targets = await init_branch_and_targets(

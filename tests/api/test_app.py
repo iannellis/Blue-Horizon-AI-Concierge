@@ -43,7 +43,7 @@ pytestmark = pytest.mark.db_integration
 if platform.system() == "Windows":
     # psycopg's async mode cannot run on Windows's default ProactorEventLoop.
     # Set before `TestClient` (and its internal anyio portal thread) or any
-    # direct pool below is created, matching `eval/booking_db_manager.py`.
+    # direct pool below is created, matching `eval/neon.py`.
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 _READY_TIMEOUT_S = 90.0

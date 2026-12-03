@@ -1,11 +1,14 @@
 """Neon branch reset utility.
 
 Resets a named Neon branch to its parent's data state via the Neon
-management API. Used by `eval.booking_db_manager` to reset the Development
-branch before a `db_integration` test run or an eval, and by CI
-(`ci.yml`) the same way. Not imported anywhere under `blue_horizon/`: the
-serving app has no Neon management awareness, and never ships this module
-to the deployed container.
+management API. The eval and stress harnesses call `reset_branch` directly
+before a run. CI (`ci.yml`) resets the Development branch before a
+`db_integration` test run, and `nightly-reset.yml` resets Production, both
+through this module's CLI,
+``python -m eval.neon --project-id ... --branch-name ...``, which reads
+``NEON_API_KEY`` from the environment or a ``.env`` file. Not imported
+anywhere under `blue_horizon/`: the serving app has no Neon management
+awareness, and never ships this module to the deployed container.
 
 The restore API call itself is asynchronous on Neon's side: it returns as
 soon as the request is accepted, before the branch's data (and anything
@@ -17,15 +20,18 @@ ready once this returns.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import logging
+import os
+import platform
 import time
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import httpx2
+from dotenv import load_dotenv
 
-if TYPE_CHECKING:
-    from eval.config import NeonConfig
+from eval.config import NeonConfig
 
 _log = logging.getLogger(__name__)
 
@@ -262,3 +268,36 @@ async def _wait_for_operation(
             )
             raise RuntimeError(msg)
         await asyncio.sleep(poll_interval_s)
+
+
+async def _main() -> None:
+    """Parse CLI args and reset the Neon branch for evaluation.
+
+    Requires ``--project-id`` and ``--branch-name`` to identify the branch;
+    argparse refuses to run and reports which one is missing rather than
+    silently falling back to a default. Retry settings use the
+    ``NeonConfig`` defaults. Reads ``NEON_API_KEY`` from the environment or
+    a ``.env`` file.
+
+    """
+    load_dotenv()
+    parser = argparse.ArgumentParser(description="Reset a Neon branch for evaluation.")
+    parser.add_argument(
+        "--project-id",
+        required=True,
+        help="Neon project ID (from the console URL).",
+    )
+    parser.add_argument(
+        "--branch-name",
+        required=True,
+        help="Neon branch name to reset.",
+    )
+    args = parser.parse_args()
+    neon_cfg = NeonConfig(project_id=args.project_id, branch_name=args.branch_name)
+    await reset_branch(neon_cfg, api_key=os.environ.get("NEON_API_KEY"))
+
+
+if __name__ == "__main__":
+    if platform.system() == "Windows":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    asyncio.run(_main())

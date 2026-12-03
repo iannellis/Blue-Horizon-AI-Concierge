@@ -17,11 +17,11 @@ import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 
 from eval._utils import json_detail_metric, json_value, truncate
 from eval.db_invariants import find_overlapping_booking_rooms
+from eval.eval_db import open_pool
 from eval.evaluators._common import (
     call_judge_llm_structured,
     get_example_turns,
@@ -30,6 +30,7 @@ from eval.evaluators._common import (
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
+    from psycopg_pool import AsyncConnectionPool
 
     from eval.config import EvalConfig, EvaluatorLimitsConfig
     from eval.models import ToolSummaryEntry
@@ -886,15 +887,7 @@ async def _ensure_eval_pool(cfg: EvalConfig) -> AsyncConnectionPool[Any]:
     async with _EVAL_POOL_LOCK:
         if _EVAL_POOL is not None:
             return _EVAL_POOL
-        conninfo = await _get_eval_db_url(cfg)
-        pool = AsyncConnectionPool(
-            conninfo=conninfo,
-            min_size=1,
-            max_size=2,
-            timeout=30,
-            open=False,
-        )
-        await pool.open()
+        pool = await open_pool(await _get_eval_db_url(cfg))
         _EVAL_POOL = pool
         return pool
 

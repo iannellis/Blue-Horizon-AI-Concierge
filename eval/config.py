@@ -47,7 +47,7 @@ def _resolve_output_paths(value: object) -> Path:
     return _resolve_path(value, base_dir=_BASE_DIR)
 
 
-class _EvalDbSettings(BaseSettings):
+class EvalDbSettings(BaseSettings):
     """Shared read-write/read-only eval database URL overrides.
 
     Both `EvalConfig` and `StressEvalConfig` declare the same pair of
@@ -336,7 +336,7 @@ class StressConfig(FrozenModel):
 class NeonConfig(FrozenModel):
     """Neon branch configuration for eval/stress branch resets.
 
-    Consumed by `eval.neon.reset_branch` (via `eval.booking_db_manager`),
+    Consumed by `eval.neon.reset_branch` (and its `python -m eval.neon` CLI),
     which resets a named branch to its parent baseline before a
     `db_integration` test run, an eval, or a stress run. Lives in `eval/`,
     not `blue_horizon/`: the serving app never resets a branch itself.
@@ -370,7 +370,7 @@ class NeonConfig(FrozenModel):
     http_timeout_s: Annotated[float, Field(gt=0.0)] = 30.0
 
 
-class EvalConfig(_EvalDbSettings):
+class EvalConfig(EvalDbSettings):
     """Parsed evaluation configuration container.
 
     TOML configuration is loaded via ``load_eval_config()``.  Environment
@@ -394,7 +394,7 @@ class EvalConfig(_EvalDbSettings):
     ragas: RagasConfig
 
 
-class StressEvalConfig(_EvalDbSettings):
+class StressEvalConfig(EvalDbSettings):
     """Parsed stress-test configuration container.
 
     TOML configuration is loaded via ``load_stress_config()``.  Environment

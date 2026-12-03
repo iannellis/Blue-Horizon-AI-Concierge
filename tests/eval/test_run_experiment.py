@@ -12,10 +12,10 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from eval.eval_db import use_eval_database
 from eval.evaluators._booking import _get_eval_db_url
 from eval.run_experiment import (
     _has_booking_cases,
-    _override_eval_db_url,
     _parse_args,
     _score_example_locally,
 )
@@ -66,7 +66,7 @@ class TestEvalDbUrlsRequired:
         """
         monkeypatch.setenv("PGSQL_RW_DB_URL", "postgresql://production")
         with pytest.raises(RuntimeError, match="PGSQL_RO_EVAL_DB_URL"):
-            _override_eval_db_url(_db_cfg(rw, ro))
+            use_eval_database(_db_cfg(rw, ro))
         assert os.environ["PGSQL_RW_DB_URL"] == "postgresql://production"
 
     def test_override_applies_both_urls(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -78,7 +78,7 @@ class TestEvalDbUrlsRequired:
         """
         monkeypatch.setenv("PGSQL_RW_DB_URL", "postgresql://production")
         monkeypatch.setenv("PGSQL_RO_DB_URL", "postgresql://production-ro")
-        _override_eval_db_url(_db_cfg("postgresql://rw", "postgresql://ro"))
+        use_eval_database(_db_cfg("postgresql://rw", "postgresql://ro"))
         assert os.environ["PGSQL_RW_DB_URL"] == "postgresql://rw"
         assert os.environ["PGSQL_RO_DB_URL"] == "postgresql://ro"
 

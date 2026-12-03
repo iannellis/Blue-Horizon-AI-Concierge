@@ -174,7 +174,7 @@ jobs:
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
         run: |
-          python -m eval.booking_db_manager \
+          python -m eval.neon \
             --project-id orange-art-94985227 --branch-name Development
 
       - name: Run DB-backed tests

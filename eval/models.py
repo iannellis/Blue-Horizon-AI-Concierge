@@ -12,6 +12,9 @@ site.
 Every model uses ``extra="allow"``: both producers evolve independently of
 this file, and an unrecognised key should survive a round trip rather than
 be silently dropped.
+
+The tool names that appear in a ``ToolSummaryEntry.tool`` are defined here
+too, once, for the capture callback, the evaluators, and the stress harness.
 """
 
 from __future__ import annotations
@@ -19,6 +22,23 @@ from __future__ import annotations
 from typing import Any
 
 from pydantic import AliasChoices, BaseModel, Field, ValidationError, field_validator
+
+# The booking agent's read-only room search tool, as named in
+# `blue_horizon.agents.booking.factory`.
+SEARCH_TOOL: str = "search_rooms"
+
+# The tool-summary entry the harness's auto-confirm injects after a turn.
+# Not a model tool: `confirm()` runs outside LangChain, so the capture
+# callback records it under this name.
+CONFIRM_TOOL: str = "confirm_booking"
+
+# Maps each propose_* tool name to the proposal action it creates, matching
+# `blue_horizon.agents.booking.proposals.ProposalAction`.
+PROPOSE_ACTIONS: dict[str, str] = {
+    "propose_booking": "book",
+    "propose_cancellation": "cancel",
+    "propose_modification": "modify",
+}
 
 
 def validate_list[T: BaseModel](model: type[T], raw: object) -> list[T]:

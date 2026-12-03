@@ -25,17 +25,9 @@ from eval.langsmith_target._text_utils import (
     input_keys,
     preview,
 )
+from eval.models import CONFIRM_TOOL, PROPOSE_ACTIONS, SEARCH_TOOL
 
 _ROUTE_KEY = "route"  # key from orchestration.py
-
-# Matches blue_horizon.agents.booking.factory._SEARCH_TOOL_NAME.
-_SEARCH_TOOL_NAME = "search_rooms"
-
-# Maps a propose_* tool name to the proposal action it creates -- mirrors
-# eval.evaluators._booking._PROPOSE_ACTIONS and proposals.ProposalAction.
-_PROPOSE_TOOL_NAMES: frozenset[str] = frozenset(
-    {"propose_booking", "propose_cancellation", "propose_modification"},
-)
 
 
 def _parse_tool_message_content(output: Any) -> Any:  # noqa: ANN401
@@ -434,7 +426,7 @@ class EvalCaptureCallback(AsyncCallbackHandler):
             k_value = coerce_int(raw_k)
             if k_value is not None:
                 entry["k"] = k_value
-            if tool_name == _SEARCH_TOOL_NAME:
+            if tool_name == SEARCH_TOOL:
                 entry["search_args"] = json_safe(dict(inputs))
         self._pending_tool_entries[run_id] = entry
 
@@ -463,12 +455,12 @@ class EvalCaptureCallback(AsyncCallbackHandler):
         if tool_name is None and isinstance(entry, dict):
             tool_name = entry.get("tool")
 
-        if tool_name == _SEARCH_TOOL_NAME:
+        if tool_name == SEARCH_TOOL:
             actual_output = _parse_tool_message_content(output)
             if isinstance(actual_output, Mapping):
                 self._capture_search_rooms(actual_output, entry)
             return
-        if tool_name in _PROPOSE_TOOL_NAMES:
+        if tool_name in PROPOSE_ACTIONS:
             actual_output = _parse_tool_message_content(output)
             if isinstance(actual_output, Mapping):
                 self._capture_propose(tool_name, actual_output, entry)
@@ -520,7 +512,7 @@ class EvalCaptureCallback(AsyncCallbackHandler):
         if payload is None:
             return
         summary = dict(base_entry or {})
-        summary["tool"] = _SEARCH_TOOL_NAME
+        summary["tool"] = SEARCH_TOOL
         summary["status"] = payload.status or summary.get("status") or "ok"
         summary["matching_count"] = payload.matching_count
         if isinstance(payload.rooms, list) and payload.rooms:
@@ -625,7 +617,7 @@ class EvalCaptureCallback(AsyncCallbackHandler):
         """
         self.tool_summary.append(
             {
-                "tool": "confirm_booking",
+                "tool": CONFIRM_TOOL,
                 "status": "ok",
                 "action": action,
                 "already_confirmed": already_confirmed,
@@ -645,7 +637,7 @@ class EvalCaptureCallback(AsyncCallbackHandler):
         """
         self.tool_summary.append(
             {
-                "tool": "confirm_booking",
+                "tool": CONFIRM_TOOL,
                 "status": "error",
                 "action": action,
                 "error": error,

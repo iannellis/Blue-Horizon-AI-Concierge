@@ -18,6 +18,7 @@ from uuid import uuid4
 from blue_horizon.config import load_app_config
 from eval._utils import truncate
 from eval.langsmith_target import EvalCaptureCallback
+from eval.models import CONFIRM_TOOL, PROPOSE_ACTIONS, SEARCH_TOOL
 from eval.orchestration import (
     auto_confirm_pending_proposal,
     extract_assistant_text_from_result,
@@ -29,13 +30,6 @@ if TYPE_CHECKING:
     from eval.config import StressConfig
 
 logger = logging.getLogger(__name__)
-
-# Tool names that create a proposal -- mirrors eval.evaluators._booking and
-# proposals.ProposalAction, though the stress harness only cares whether one
-# was made, not which of BOOK/CANCEL/MODIFY it was.
-_PROPOSE_TOOL_NAMES = frozenset(
-    {"propose_booking", "propose_cancellation", "propose_modification"},
-)
 
 
 async def run_workload(
@@ -459,7 +453,7 @@ def _collect_search_calls(
     for entry in tool_summary:
         if not isinstance(entry, dict):
             continue
-        if entry.get("tool") != "search_rooms":
+        if entry.get("tool") != SEARCH_TOOL:
             continue
         search_calls.append(entry)
 
@@ -559,9 +553,9 @@ def _last_propose_and_confirm(
         if not isinstance(entry, dict):
             continue
         tool = entry.get("tool")
-        if tool in _PROPOSE_TOOL_NAMES:
+        if tool in PROPOSE_ACTIONS:
             propose_entry = entry
-        elif tool == "confirm_booking":
+        elif tool == CONFIRM_TOOL:
             confirm_entry = entry
     return propose_entry, confirm_entry
 

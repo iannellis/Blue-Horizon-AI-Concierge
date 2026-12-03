@@ -27,6 +27,7 @@ from eval.evaluators._common import (
     get_example_turns,
     iter_turn_outputs,
 )
+from eval.models import CONFIRM_TOOL, PROPOSE_ACTIONS, SEARCH_TOOL
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
@@ -40,21 +41,8 @@ _EVAL_POOL: AsyncConnectionPool[Any] | None = None
 
 # Tool names whose calls count toward booking-turn tool-error/call counters.
 _TRACKED_TOOLS: frozenset[str] = frozenset(
-    {
-        "search_rooms",
-        "propose_booking",
-        "propose_cancellation",
-        "propose_modification",
-        "confirm_booking",
-    },
+    {SEARCH_TOOL, *PROPOSE_ACTIONS, CONFIRM_TOOL},
 )
-
-# Maps a propose_* tool name to the proposal action it creates.
-_PROPOSE_ACTIONS: dict[str, str] = {
-    "propose_booking": "book",
-    "propose_cancellation": "cancel",
-    "propose_modification": "modify",
-}
 
 # Fragments of guest-facing language that claim a write already happened.
 # This is a cheap pre-filter, not a verdict: it decides which turns are worth
@@ -342,7 +330,7 @@ def _accumulate_booking_turn(
         if _has_tool_error(entry) and expected_success is not False:
             turn_tool_errors += 1
             state.counts["tool_errors"] += 1
-        if entry.tool == "search_rooms":
+        if entry.tool == SEARCH_TOOL:
             state.counts["search_calls"] += 1
             if entry.matching_count is not None:
                 state.counts["matching_count_present"] += 1
@@ -470,10 +458,10 @@ def _detect_propose_confirm(
     confirm_entry: ToolSummaryEntry | None = None
     for entry in tool_summary:
         tool = entry.tool
-        if tool in _PROPOSE_ACTIONS:
-            action = _PROPOSE_ACTIONS[tool]
+        if tool in PROPOSE_ACTIONS:
+            action = PROPOSE_ACTIONS[tool]
             propose_entry = entry
-        elif tool == "confirm_booking":
+        elif tool == CONFIRM_TOOL:
             confirm_entry = entry
     return action, propose_entry, confirm_entry
 
@@ -687,7 +675,7 @@ def _has_backing_confirm(tool_summary: list[ToolSummaryEntry]) -> bool:
 
     """
     return any(
-        entry.tool == "confirm_booking" and entry.status == "ok"
+        entry.tool == CONFIRM_TOOL and entry.status == "ok"
         for entry in tool_summary
     )
 

@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Literal, TypedDict
+from typing import Annotated, Literal, TypedDict
 
 # LangGraph resolves the state's annotations at runtime, so the message
 # classes they name must be importable then, not only under TYPE_CHECKING.
 from langchain_core.messages import AIMessage, BaseMessage  # noqa: TC002
 from langgraph.graph import MessagesState
 from pydantic import BaseModel, Field
-
-if TYPE_CHECKING:
-    from blue_horizon.config import MessagesConfig
 
 type RouteStep = Literal["info", "booking", "refuse"]
 type PartStep = Literal["info", "booking"]
@@ -182,27 +179,3 @@ class ConversationState(MessagesState, total=False):
     turn_error: TurnErrorCode | None
     flagged: FlaggedText | None
     injection_error: TurnErrorCode | None
-
-
-def turn_error_message(messages: MessagesConfig, turn_error: str) -> str:
-    """Return the guest-facing copy for a failed turn or a failed part.
-
-    Shared by the streaming ``error`` event, the JSON branch's failure
-    body, and the join node's copy for one failed part of a turn that
-    otherwise succeeded, so they cannot drift apart.
-
-    Args:
-        messages: Configured orchestration message strings.
-        turn_error: The failed turn's code.
-
-    Returns:
-        ``messages.database_unavailable`` for ``"unavailable"``,
-        ``messages.quota_exhausted`` for ``"quota"``, otherwise
-        ``messages.error``.
-
-    """
-    if turn_error == "unavailable":
-        return messages.database_unavailable
-    if turn_error == "quota":
-        return messages.quota_exhausted
-    return messages.error

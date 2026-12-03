@@ -46,11 +46,6 @@ def get_data_path() -> Path:
     return (repo_root() / app_config.load_data.booking_pgsql.data_path).resolve()
 
 
-logging.basicConfig(
-    level=logging.INFO,
-    stream=sys.stdout,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-)
 logger = logging.getLogger(__name__)
 
 
@@ -483,4 +478,9 @@ def reload_sql_tables() -> None:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO,
+        stream=sys.stdout,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     reload_sql_tables()

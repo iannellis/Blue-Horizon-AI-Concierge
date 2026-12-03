@@ -21,12 +21,12 @@ from langgraph.types import Send
 
 from blue_horizon.agents.booking.factory import database_unavailable_this_turn
 from blue_horizon.agents.booking.write_ops import BookingUnavailableError
+from blue_horizon.agents.orchestration.formatting import turn_error_message
 from blue_horizon.agents.orchestration.models import (
     ConversationState,
     PartInput,
     PartReply,
     RoutePart,
-    turn_error_message,
 )
 
 if TYPE_CHECKING:

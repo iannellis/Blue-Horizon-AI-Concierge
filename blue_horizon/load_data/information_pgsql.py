@@ -44,11 +44,6 @@ if TYPE_CHECKING:
     from blue_horizon.config import InfoEmbeddingsConfig
 
 
-logging.basicConfig(
-    level=logging.INFO,
-    stream=sys.stdout,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-)
 logger = logging.getLogger(__name__)
 
 TABLE_NAME = "info_docs"
@@ -367,4 +362,9 @@ def insert_info_docs(
 
 
 if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO,
+        stream=sys.stdout,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     main()

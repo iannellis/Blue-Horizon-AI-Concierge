@@ -29,8 +29,11 @@ from blue_horizon.agents.exceptions import (
     ThreadCustomerMismatchError,
 )
 from blue_horizon.agents.orchestration.factory import build_orchestration_agent
-from blue_horizon.agents.orchestration.formatting import format_chat_response
-from blue_horizon.agents.orchestration.models import turn_error_message
+from blue_horizon.agents.orchestration.formatting import (
+    format_chat_response,
+    proposal_event,
+    turn_error_message,
+)
 from blue_horizon.agents.orchestration.resources import OrchestrationResources
 
 if TYPE_CHECKING:
@@ -40,7 +43,6 @@ if TYPE_CHECKING:
     from langgraph.graph.state import CompiledStateGraph
     from tenacity import RetryCallState
 
-    from blue_horizon.agents.booking.proposals import Proposal
     from blue_horizon.agents.booking.resources import BookingSqlResources
     from blue_horizon.agents.orchestration.models import ConversationState
 
@@ -655,23 +657,6 @@ class OrchestrationManager:
                 logger.info("Orchestration agent ready")
 
         await self._stop_event.wait()
-
-
-def proposal_event(proposal: Proposal) -> dict[str, Any]:
-    """Build the wire-format proposal payload shared by JSON and SSE responses.
-
-    Args:
-        proposal: Pending proposal to serialize.
-
-    Returns:
-        dict[str, Any]: `proposal_id`, `action`, and `summary`.
-
-    """
-    return {
-        "proposal_id": proposal.proposal_id,
-        "action": proposal.action,
-        "summary": proposal.summary,
-    }
 
 
 def _trace_metadata(customer_id: int) -> dict[str, Any]:

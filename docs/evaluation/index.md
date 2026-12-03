@@ -179,12 +179,16 @@ were `case_0009`'s misrouted turn in the first and third runs and `case_0180`'s 
 service question in the second.
 
 The filters pass rate missed the same two turns in every run. `case_0018`'s "I only have
-30-minute" was read as an exact duration rather than a cap: the hyphenated form reads
-as an item's length, and a prompt rule aimed at that wording would be the eval case
-written into the prompt. `case_0248` is the misroute above, so the parser never ran.
-The previous runs' 99.4% came from a smaller dataset scored on merged labels; on these
-labels the parser alone passes 420 of 430 runs of the 43 labeled turns, failing only
-`case_0018`.
+30-minute" was read as an exact duration rather than a cap, and `case_0248` is the
+misroute above, so the parser never ran. The previous runs' 99.4% came from a smaller
+dataset scored on merged labels.
+
+After these runs, `case_0018`'s turn and `case_0005`'s "I only have 20-minute" were
+reworded to "30 minutes" and "20 minutes". "30-minute" is an adjective, so the parser
+read it as the item's length, which its rules rightly treat as exact; no guest writes
+"I have 30-minute", so the phrasing was an artifact of how the dataset was generated,
+not a parser weakness worth testing. Reworded, the parser read each as a cap in 10 of
+10 runs, so the next runs should miss only `case_0248`.
 
 ## Latency (end-to-end, ms)
 

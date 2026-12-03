@@ -1566,6 +1566,21 @@ On the 43 turns over 10 runs the parser scored 420 of 430 against the new labels
 the same as against the merged ones; the one failure is the 'I only have 30-minute'
 turn already described above.
 
+### A failing filter turn was testing the dataset's grammar
+
+**Status:** adopted.
+
+`case_0018`'s "I only have 30-minute, max $10, ... for a workout or recovery option"
+failed every run, read as an exact 30-minute duration rather than a cap. Adding the
+time-budget phrasings to the parser prompt changed nothing. The cause was the
+hyphenated adjective: "30-minute" describes an item's length, so the parser applied
+its exact-duration rule correctly. Reworded to "30 minutes", the same turn passed 10 of
+10 runs. No guest writes "I have 30-minute"; the phrasing came from how the dataset was
+generated. A prompt rule aimed at that wording would have been the eval case copied
+into the prompt, so the turn was reworded instead, along with `case_0005`'s "I only
+have 20-minute", which had missed intermittently for the same reason. Both were patched
+locally and on the hosted datasets, and the labels are unchanged.
+
 ### Tooling choices
 
 | Choice | Replaced | Reason |

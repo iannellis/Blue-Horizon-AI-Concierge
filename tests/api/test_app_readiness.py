@@ -147,7 +147,7 @@ class TestChatNotReady:
 
 
 class TestDataEndpointsNotReady:
-    """`/v1/customers` and `/v1/bookings` return 503, not an uncaught 500."""
+    """`/v1/customers`, `/v1/bookings`, and confirm return 503, not a 500."""
 
     def test_list_customers_returns_503(
         self, client: TestClient, mock_orchestrator: MagicMock,
@@ -176,6 +176,24 @@ class TestDataEndpointsNotReady:
         )
 
         response = client.get("/v1/bookings", params={"customer_id": 1})
+
+        assert response.status_code == _HTTP_SERVICE_UNAVAILABLE
+        assert response.headers["retry-after"]
+        assert response.json()["detail"] == "Still starting up."
+
+    def test_confirm_returns_503(
+        self, client: TestClient, mock_orchestrator: MagicMock,
+    ) -> None:
+        """A confirm during startup, such as from a pre-restart dialog, is a 503."""
+        mock_orchestrator.get_readiness_message.return_value = "Still starting up."
+        booking_resources = mock_orchestrator.get_booking_resources.return_value
+        booking_resources.get_write_pool.side_effect = RuntimeError(
+            "BookingSqlResources is not initialized; call await startup_check() first",
+        )
+
+        response = client.post(
+            "/v1/booking/confirm", json={"proposal_id": "p1", "customer_id": 1},
+        )
 
         assert response.status_code == _HTTP_SERVICE_UNAVAILABLE
         assert response.headers["retry-after"]

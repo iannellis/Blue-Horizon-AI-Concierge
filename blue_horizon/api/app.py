@@ -592,28 +592,28 @@ async def confirm_booking(payload: ProposalActionPayload) -> dict[str, Any]:
             the refusal in the thread's history; 503 with a
             `Retry-After` header if the database could not be reached at
             all, in which case the proposal was left pending and confirming
-            again is safe.
+            again is safe, or if the booking agent is still starting up.
 
     """
     # Outside a chat turn, so nothing has bound the guest to the log yet.
     with log_context(customer_id=payload.customer_id):
         resources = orchestrator.get_booking_resources()
         try:
+            write_pool = resources.get_write_pool()
+        except RuntimeError as exc:
+            raise _not_ready_error() from exc
+        try:
             outcome = await resources.proposals.confirm(
                 proposal_id=payload.proposal_id,
                 customer_id=payload.customer_id,
-                write_pool=resources.get_write_pool(),
+                write_pool=write_pool,
             )
         except proposals_module.ProposalNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except proposals_module.ProposalOwnershipError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except write_ops.BookingUnavailableError as exc:
-            raise HTTPException(
-                status_code=503,
-                detail=str(exc),
-                headers={"Retry-After": str(_chat_retry_after_s())},
-            ) from exc
+            raise _database_unreachable(exc) from exc
         except write_ops.BookingWriteError as exc:
             await _record_refusal(resources.proposals, payload.proposal_id, exc)
             raise HTTPException(status_code=409, detail=str(exc)) from exc

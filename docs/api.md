@@ -168,7 +168,7 @@ chat message on the same thread supersedes any pending proposal.
 | `404` | Unknown or expired (`ProposalNotFoundError`) | Already gone |
 | `403` | Belongs to a different guest (`ProposalOwnershipError`) | Unchanged |
 | `409` | The write was evaluated and refused - most commonly, another guest took one of the nights in the meantime, or the write would take the guest past the [room-night limit](architecture/booking-agent.md#room-night-limit). On a defect, the write's total differed from the dialog's and nothing was written. `detail` carries the app-authored reason verbatim | Retired |
-| `503` | The database could not be reached at all; nothing was decided either way. `Retry-After` header included, set from `[orchestration.orchestration].unavailable_retry_after_s` | **Kept pending** - confirming again is safe and is a real retry, not a duplicate |
+| `503` | The database could not be reached at all; nothing was decided either way. Also returned during the startup window, before the proposal is even looked up. `Retry-After` header included, set from `[orchestration.orchestration].unavailable_retry_after_s` | **Kept pending** - confirming again is safe and is a real retry, not a duplicate. After a restart the store is empty, so the retry answers `404` |
 
 The `503` case is why a client should keep its confirm dialog open (Confirm still
 enabled) rather than treating every non-200 the same way: the proposal survives it on

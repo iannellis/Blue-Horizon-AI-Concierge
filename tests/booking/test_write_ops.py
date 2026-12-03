@@ -553,17 +553,16 @@ class TestCancelBooking:
 
         asyncio.run(_run())
 
-    def test_trim_echoing_unchanged_edge_is_not_treated_as_both_ends(
+    def test_retried_trim_is_refused_and_keeps_remaining_nights(
         self, rw_db_url: str,
     ) -> None:
-        """A trim that restates the untouched edge still resolves as a trim.
+        """Running a trim a second time refuses, rather than cancelling the rest.
 
-        Regression test for a real bug found by running the eval suite: a
-        guest saying "shorten to <check-in> through <new check-out>"
-        naturally restates the unchanged check-in alongside the edge that
-        actually moved. `CancelRoomInstruction` carrying both dates was
-        rejected outright as an unsupported both-ends trim, even though one
-        of them was identical to the stay's current check-in.
+        A confirm whose commit landed but whose ack was lost leaves the
+        proposal pending, so the guest's second Confirm runs the same trim
+        again. When the commit treated an edge equal to the stay's current
+        one as an echo to drop, that second run became a full cancellation of
+        the nights the guest kept.
         """
 
         async def _run() -> None:
@@ -579,21 +578,21 @@ class TestCancelBooking:
                 try:
                     new_check_out = request.check_out - dt.timedelta(days=1)
                     instruction = write_ops.CancelRoomInstruction(
-                        booking_room_id=booking_room_id,
-                        new_check_in=request.check_in,  # unchanged, merely echoed
-                        new_check_out=new_check_out,
+                        booking_room_id=booking_room_id, new_check_out=new_check_out,
                     )
-                    result = await write_ops.cancel_booking(
+                    await write_ops.cancel_booking(
                         pool,
                         customer_id=customer_id,
                         booking_id=committed.booking_id,
                         rooms=[instruction],
                     )
-                    assert result.fully_cancelled is False
-                    trimmed_status, _ = await _availability_status(
-                        pool, room_id=request.room_id, on_date=new_check_out,
-                    )
-                    assert trimmed_status == "Available"
+                    with pytest.raises(write_ops.BookingWriteError, match="Trim end"):
+                        await write_ops.cancel_booking(
+                            pool,
+                            customer_id=customer_id,
+                            booking_id=committed.booking_id,
+                            rooms=[instruction],
+                        )
                     kept_status, _ = await _availability_status(
                         pool, room_id=request.room_id, on_date=request.check_in,
                     )

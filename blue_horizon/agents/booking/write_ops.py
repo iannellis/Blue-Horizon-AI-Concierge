@@ -17,6 +17,7 @@ ownership is tracked through `booking_rooms.booking_id`, not through a
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -558,7 +559,7 @@ async def commit_booking(
 
     Returns:
         CommitResult: The new booking's id, confirmation number, and priced
-        room-stays.
+        room-stays, ordered by `room_id` and then check-in date.
 
     Raises:
         BookingWriteError: If any requested night is no longer `Available`
@@ -576,6 +577,9 @@ async def commit_booking(
             first attempt (see `reraise_operational_as_unavailable`).
 
     """
+    # One global lock order, so two bookings naming the same rooms in
+    # different orders cannot deadlock, which psycopg reports as an outage.
+    rooms = sorted(rooms, key=lambda room: (room.room_id, room.check_in))
     with reraise_operational_as_unavailable():
         async with pool.connection() as conn:
             async with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
@@ -1321,6 +1325,44 @@ async def _apply_cancel_instruction(
     return refund
 
 
+def drop_echoed_edges(
+    instruction: CancelRoomInstruction,
+    *,
+    check_in: dt.date,
+    check_out: dt.date,
+) -> CancelRoomInstruction:
+    """Unset any edge of a model-supplied instruction that restates the stay's own.
+
+    A guest asking to "shorten to <check-in> through <new check-out>" makes
+    the model repeat the unchanged edge alongside the one that moved, which
+    `resolve_trim` would reject as a trim from both ends. Applied once, when
+    the proposal is priced, and never at commit: there, a retried trim whose
+    first attempt already landed would see its new edge as an echo of the
+    stay's current one, and cancel the rest of the stay.
+
+    Args:
+        instruction: The instruction as the model supplied it.
+        check_in: The room-stay's current check-in date.
+        check_out: The room-stay's current check-out date.
+
+    Returns:
+        CancelRoomInstruction: The same instruction, with any edge equal to
+        the stay's current edge unset.
+
+    """
+    return dataclasses.replace(
+        instruction,
+        new_check_in=(
+            None if instruction.new_check_in == check_in else instruction.new_check_in
+        ),
+        new_check_out=(
+            None
+            if instruction.new_check_out == check_out
+            else instruction.new_check_out
+        ),
+    )
+
+
 def resolve_trim(
     instruction: CancelRoomInstruction,
     *,
@@ -1329,16 +1371,13 @@ def resolve_trim(
 ) -> TrimRanges | None:
     """Resolve a cancel-or-trim instruction into the ranges it releases and keeps.
 
-    An edge that merely echoes the room-stay's current `check_in` or
-    `check_out` is dropped first: a caller describing "shorten to
-    <check-in> through <new check-out>" naturally repeats the unchanged edge
-    alongside the edge that actually moved, and should not be rejected for
-    restating a date it did not intend to change. What remains after that
-    determines the outcome: neither edge set means the whole stay is
-    released (`None`); exactly one edge set means a trim from that end; both
-    edges set is rejected, since the `booking_rooms` shape is one contiguous
-    range per row and a mid-stay hole cannot be expressed without splitting
-    it in two.
+    Neither edge set means the whole stay is released (`None`); exactly one
+    edge set means a trim from that end; both edges set is rejected, since
+    the `booking_rooms` shape is one contiguous range per row and a mid-stay
+    hole cannot be expressed without splitting it in two. An edge equal to
+    the stay's current one is not a trim and is rejected: model input has
+    already had such echoes removed by `drop_echoed_edges`, so here one can
+    only mean the trim was already applied, as on a retried confirm.
 
     Shared by `_apply_cancel_instruction`, which locks and writes under
     `FOR UPDATE`, and `preview_refund`, which only reads for the
@@ -1361,11 +1400,6 @@ def resolve_trim(
     """
     new_check_in = instruction.new_check_in
     new_check_out = instruction.new_check_out
-    if new_check_in == check_in:
-        new_check_in = None
-    if new_check_out == check_out:
-        new_check_out = None
-
     if new_check_in is None and new_check_out is None:
         return None
     if new_check_in is not None and new_check_out is not None:

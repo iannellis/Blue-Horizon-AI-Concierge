@@ -169,6 +169,17 @@ lock both pass the pending check before either retires the proposal, and both wr
 trim confirmed twice would read the already-trimmed stay as a full cancellation and
 cancel the rest of it.
 
+**A trim never widens into a full cancellation.** The model often restates the edge it
+is not changing ("shorten to the 1st through the 3rd"). `propose_cancellation` drops
+such restated edges once, with `write_ops.drop_echoed_edges`, before storing the
+instruction. The commit's `resolve_trim` does not drop them: there, an edge equal to the
+stay's own can only mean the trim already landed, as when a guest confirms again after a
+lost acknowledgment, so it refuses instead of cancelling the remaining nights.
+
+**A booking locks its rooms in `room_id` order.** `commit_booking` sorts the requested
+rooms before taking `FOR UPDATE` locks, so two bookings that name the same rooms in
+different orders cannot deadlock.
+
 **A cancellation or modification may name each room-stay once.** The `propose_*`
 tools and the `write_ops` functions both refuse a repeated `booking_room_id`
 (`write_ops.require_distinct_room_stays`). A trim listed twice would subtract its

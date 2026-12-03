@@ -1600,6 +1600,32 @@ the router cannot know that. The case exists to test a broad question with a pri
 cap, so it was reworded to "What is there to do here for under $100?", locally and on
 the hosted dataset, with the label unchanged.
 
+### A retried trim could cancel the rest of the stay
+
+**Status:** adopted.
+
+A trim whose commit landed but whose acknowledgment was lost leaves its proposal
+pending, so the guest's second Confirm runs the same `cancel_booking` again. The per-proposal
+lock only covers two confirms at once, not one after the other. `resolve_trim` treated
+an edge equal to the stay's current edge as a date the model had merely restated and
+dropped it. On the retry, the trim's new check-out now was the stay's check-out, so the
+instruction became "cancel the whole stay". The pricing check usually caught it, as a
+false "price changed" refusal for a trim that had succeeded. When the refund the guest
+was shown happened to equal what the remaining nights cost, which repeated nightly rates
+make common, the retry cancelled the nights the guest had kept.
+
+Restated edges are now dropped once, by `write_ops.drop_echoed_edges`, when
+`propose_cancellation` prices the request. The stored instruction is a plain one-edge
+trim, and `resolve_trim` rejects an edge that equals the stay's own. A retried trim that
+already landed is now refused ("Trim end must fall strictly within the existing stay"),
+and the reservations panel shows the trimmed stay. Extending the reconciliation read to
+cancellations was the alternative, but a trimmed row carries no record of the trim, so
+the read could not tell "already applied" apart from "never asked".
+
+In the same pass, `commit_booking` now locks rooms in `room_id` order. Two bookings
+naming the same rooms in opposite orders could deadlock, and psycopg reports a deadlock
+as an `OperationalError`, which the guest saw as "could not reach the database".
+
 ### Tooling choices
 
 | Choice | Replaced | Reason |

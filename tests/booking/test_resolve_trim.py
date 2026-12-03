@@ -1,4 +1,4 @@
-"""Tests for `blue_horizon.agents.booking.write_ops.resolve_trim`.
+"""Tests for `write_ops.resolve_trim` and `write_ops.drop_echoed_edges`.
 
 `resolve_trim` is pure date arithmetic shared by `_apply_cancel_instruction`
 (which locks and writes) and `write_ops.preview_refund` (which only reads,
@@ -20,6 +20,7 @@ from blue_horizon.agents.booking.write_ops import (
     BookingWriteError,
     CancelRoomInstruction,
     TrimRanges,
+    drop_echoed_edges,
     resolve_trim,
 )
 
@@ -94,13 +95,32 @@ class TestResolveTrim:
         with pytest.raises(BookingWriteError, match="Trim end"):
             resolve_trim(instruction, check_in=_CHECK_IN, check_out=_CHECK_OUT)
 
-    def test_check_in_echoing_current_value_is_dropped(self) -> None:
-        """A restated, unchanged check-in is treated as unset, not a trim."""
-        new_check_out = dt.date(2026, 9, 7)
+    def test_trim_already_applied_is_rejected_not_a_full_cancel(self) -> None:
+        """A retried trim that already landed is refused, not widened.
+
+        After the first attempt, the stay's check-out equals the trim's new
+        check-out. Treating that as an echo would cancel the rest of the stay.
+        """
+        trimmed_out = dt.date(2026, 9, 7)
         instruction = CancelRoomInstruction(
-            booking_room_id=1,
-            new_check_in=_CHECK_IN,
-            new_check_out=new_check_out,
+            booking_room_id=1, new_check_out=trimmed_out,
+        )
+        with pytest.raises(BookingWriteError, match="Trim end"):
+            resolve_trim(instruction, check_in=_CHECK_IN, check_out=trimmed_out)
+
+
+class TestDropEchoedEdges:
+    """drop_echoed_edges() unsets edges the model restated unchanged."""
+
+    def test_check_in_echo_leaves_back_trim(self) -> None:
+        """A restated check-in alongside a new check-out becomes a back trim."""
+        new_check_out = dt.date(2026, 9, 7)
+        instruction = drop_echoed_edges(
+            CancelRoomInstruction(
+                booking_room_id=1, new_check_in=_CHECK_IN, new_check_out=new_check_out,
+            ),
+            check_in=_CHECK_IN,
+            check_out=_CHECK_OUT,
         )
         assert resolve_trim(
             instruction, check_in=_CHECK_IN, check_out=_CHECK_OUT,
@@ -111,13 +131,15 @@ class TestResolveTrim:
             remaining_out=new_check_out,
         )
 
-    def test_check_out_echoing_current_value_is_dropped(self) -> None:
-        """A restated, unchanged check-out is treated as unset, not a trim."""
+    def test_check_out_echo_leaves_front_trim(self) -> None:
+        """A restated check-out alongside a new check-in becomes a front trim."""
         new_check_in = dt.date(2026, 9, 4)
-        instruction = CancelRoomInstruction(
-            booking_room_id=1,
-            new_check_in=new_check_in,
-            new_check_out=_CHECK_OUT,
+        instruction = drop_echoed_edges(
+            CancelRoomInstruction(
+                booking_room_id=1, new_check_in=new_check_in, new_check_out=_CHECK_OUT,
+            ),
+            check_in=_CHECK_IN,
+            check_out=_CHECK_OUT,
         )
         assert resolve_trim(
             instruction, check_in=_CHECK_IN, check_out=_CHECK_OUT,
@@ -128,10 +150,14 @@ class TestResolveTrim:
             remaining_out=_CHECK_OUT,
         )
 
-    def test_both_edges_echoing_current_values_cancels_whole_stay(self) -> None:
+    def test_both_edges_echoed_cancels_whole_stay(self) -> None:
         """Both edges restated unchanged is equivalent to no edges set."""
-        instruction = CancelRoomInstruction(
-            booking_room_id=1, new_check_in=_CHECK_IN, new_check_out=_CHECK_OUT,
+        instruction = drop_echoed_edges(
+            CancelRoomInstruction(
+                booking_room_id=1, new_check_in=_CHECK_IN, new_check_out=_CHECK_OUT,
+            ),
+            check_in=_CHECK_IN,
+            check_out=_CHECK_OUT,
         )
         assert (
             resolve_trim(instruction, check_in=_CHECK_IN, check_out=_CHECK_OUT)

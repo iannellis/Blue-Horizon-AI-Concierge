@@ -166,10 +166,14 @@ async def price_cancellation(
             msg = "That room-stay is not on this booking."
             raise write_ops.BookingWriteError(msg)
 
-        instruction = write_ops.CancelRoomInstruction(
-            booking_room_id=request["booking_room_id"],
-            new_check_in=request.get("new_check_in"),
-            new_check_out=request.get("new_check_out"),
+        instruction = write_ops.drop_echoed_edges(
+            write_ops.CancelRoomInstruction(
+                booking_room_id=request["booking_room_id"],
+                new_check_in=request.get("new_check_in"),
+                new_check_out=request.get("new_check_out"),
+            ),
+            check_in=row.check_in,
+            check_out=row.check_out,
         )
         refund = await write_ops.preview_refund(pool, row, instruction)
         instructions.append(instruction)

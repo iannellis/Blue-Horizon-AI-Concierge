@@ -31,7 +31,7 @@ import pytest
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-from blue_horizon.agents.booking import write_ops
+from blue_horizon.agents.booking import serialization, write_ops
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
@@ -473,8 +473,8 @@ class TestBookingConfirmDismiss:
 
         priced = asyncio.run(_price())
         summary = {
-            "rooms": [write_ops.serialize_priced_stay(priced)],
-            "total": write_ops.fmt_money(priced.total_amount),
+            "rooms": [serialization.serialize_priced_stay(priced)],
+            "total": serialization.fmt_money(priced.total_amount),
         }
 
         proposals = orchestrator.get_booking_resources().proposals
@@ -540,9 +540,9 @@ class TestBookingConfirmDismiss:
                 return (await write_ops.price_rooms(pool, [request]))[0]
 
         priced = asyncio.run(_price())
-        true_total = write_ops.fmt_money(priced.total_amount)
+        true_total = serialization.fmt_money(priced.total_amount)
         summary = {
-            "rooms": [write_ops.serialize_priced_stay(priced)],
+            "rooms": [serialization.serialize_priced_stay(priced)],
             "total": true_total,
         }
 

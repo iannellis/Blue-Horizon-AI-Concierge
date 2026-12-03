@@ -6,6 +6,16 @@ The only code paths that write a booking.
 
 ::: blue_horizon.agents.booking.write_ops
 
+## Read queries
+
+Read-only lookups of bookings and customers on the read-write pool.
+
+::: blue_horizon.agents.booking.queries
+
+## Serialization
+
+::: blue_horizon.agents.booking.serialization
+
 ## Proposal store
 
 ::: blue_horizon.agents.booking.proposals

@@ -352,7 +352,7 @@ class LoadDataBookingConfig(FrozenModel):
             Every other source customer is still loaded, just with a higher
             id. This is the single source of truth for that count: the UI's
             automated identity picker
-            (`blue_horizon.agents.booking.write_ops.list_customers`) and the
+            (`blue_horizon.agents.booking.queries.list_customers`) and the
             `eval`/stress harnesses' simulated-guest selection both assume
             this exact range, so it must never drift out of sync between
             them.
@@ -621,7 +621,8 @@ class AppConfig(BaseSettings):
         pgsql_rw_db_url: PostgreSQL connection URL from environment
             (``PGSQL_RW_DB_URL``) for branch DB, authenticated as the
             read-write booking agent role (``bh_agent_rw``). Used by
-            write_ops, list_bookings, and the customers/bookings endpoints.
+            write_ops, the read queries in `booking.queries`, and the
+            customers/bookings endpoints.
             Required and non-blank, like `pgsql_ro_db_url`, so a missing or
             empty one fails configuration loading rather than a later
             connection attempt.

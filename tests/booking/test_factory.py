@@ -32,7 +32,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from blue_horizon.agents.booking import factory, write_ops
+from blue_horizon.agents.booking import factory, queries, write_ops
 from blue_horizon.agents.booking.factory import build_booking_agent
 from blue_horizon.agents.booking.search import build_search_args_model
 from blue_horizon.config import BookingSqlConfig
@@ -389,7 +389,7 @@ def test_price_cancellation_refuses_a_repeated_room_stay() -> None:
         check_out=dt.date(2026, 3, 4),
         total_amount=Decimal("300.00"),
     )
-    booking = write_ops.BookingSummary(
+    booking = queries.BookingSummary(
         booking_id=1,
         status="confirmed",
         confirmation_number="BH000001",

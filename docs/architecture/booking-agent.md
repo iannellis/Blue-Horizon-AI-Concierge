@@ -199,7 +199,7 @@ was written the first time) or, if the first attempt's `COMMIT` actually landed 
 only the acknowledgment was lost, discover the guest's own booking already exists.
 
 That lost-acknowledgment case is settled by a **reconciliation read**,
-`write_ops.find_booking_for_rooms`, called from the confirm path only for a `"book"`
+`queries.find_booking_for_rooms`, called from the confirm path only for a `"book"`
 action whose retry raises `BookingUnavailableError` again. It looks up whether every
 requested room-stay already belongs to one booking owned by the guest, and it is
 **exact, not heuristic**: the `booking_rooms_no_overlap` GiST exclusion constraint makes

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from blue_horizon.agents.booking import write_ops
+from blue_horizon.agents.booking import serialization, write_ops
 
 if TYPE_CHECKING:
     from blue_horizon.agents.booking import proposals as proposals_module
@@ -30,19 +30,19 @@ def serialize_write_result(result: proposals_module.WriteResult) -> dict[str, An
         return {
             "booking_id": result.booking_id,
             "confirmation_number": result.confirmation_number,
-            "rooms": [write_ops.serialize_priced_stay(r) for r in result.rooms],
-            "total_amount": write_ops.fmt_money(result.total_amount),
+            "rooms": [serialization.serialize_priced_stay(r) for r in result.rooms],
+            "total_amount": serialization.fmt_money(result.total_amount),
         }
     if isinstance(result, write_ops.CancelResult):
         return {
             "booking_id": result.booking_id,
-            "refunded_amount": write_ops.fmt_money(result.refunded_amount),
+            "refunded_amount": serialization.fmt_money(result.refunded_amount),
             "fully_cancelled": result.fully_cancelled,
         }
     return {
         "booking_id": result.booking_id,
-        "rooms": [write_ops.serialize_priced_stay(r) for r in result.rooms],
-        "total_amount": write_ops.fmt_money(result.total_amount),
+        "rooms": [serialization.serialize_priced_stay(r) for r in result.rooms],
+        "total_amount": serialization.fmt_money(result.total_amount),
     }
 
 
@@ -63,16 +63,16 @@ def receipt_message(outcome: proposals_module.ConfirmOutcome) -> str:
     if isinstance(result, write_ops.CommitResult):
         return (
             f"Booking confirmed. Confirmation number {result.confirmation_number}. "
-            f"Total charged: ${write_ops.fmt_money(result.total_amount)}."
+            f"Total charged: ${serialization.fmt_money(result.total_amount)}."
         )
     if isinstance(result, write_ops.CancelResult):
         return (
-            f"Cancellation confirmed. ${write_ops.fmt_money(result.refunded_amount)} "
-            "refunded."
+            "Cancellation confirmed. "
+            f"${serialization.fmt_money(result.refunded_amount)} refunded."
         )
     return (
         "Modification confirmed. "
-        f"New total: ${write_ops.fmt_money(result.total_amount)}."
+        f"New total: ${serialization.fmt_money(result.total_amount)}."
     )
 
 

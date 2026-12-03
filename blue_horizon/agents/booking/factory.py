@@ -41,7 +41,7 @@ from pydantic import Field
 
 from blue_horizon.agents._lifecycle import require
 from blue_horizon.agents._llm import build_chat_model
-from blue_horizon.agents.booking import write_ops
+from blue_horizon.agents.booking import queries, serialization, write_ops
 from blue_horizon.agents.booking.search import (
     SEARCH_TOOL_DESCRIPTION,
     date_window_problem,
@@ -199,11 +199,11 @@ def build_booking_agent(
 
         """
         customer_id, _ = _identity_from_config(config)
-        bookings = await write_ops.list_bookings(
+        bookings = await queries.list_bookings(
             resources.get_write_pool(), customer_id=customer_id,
         )
         logger.info("list_my_bookings returned %d bookings", len(bookings))
-        return {"bookings": [write_ops.serialize_booking(b) for b in bookings]}
+        return {"bookings": [serialization.serialize_booking(b) for b in bookings]}
 
     @tool(parse_docstring=True)
     async def propose_booking(
@@ -258,8 +258,8 @@ def build_booking_agent(
 
         total = sum((stay.total_amount for stay in priced), Decimal("0.00"))
         summary = {
-            "rooms": [write_ops.serialize_priced_stay(stay) for stay in priced],
-            "total": write_ops.fmt_money(total),
+            "rooms": [serialization.serialize_priced_stay(stay) for stay in priced],
+            "total": serialization.fmt_money(total),
         }
         proposal = resources.proposals.create(
             thread_id=thread_id,
@@ -307,7 +307,7 @@ def build_booking_agent(
         except write_ops.BookingWriteError as exc:
             return _tool_refusal("propose_cancellation", exc, booking_id=booking_id)
 
-        summary = {"rooms": summary_rooms, "total": write_ops.fmt_money(total)}
+        summary = {"rooms": summary_rooms, "total": serialization.fmt_money(total)}
         proposal = resources.proposals.create(
             thread_id=thread_id,
             customer_id=customer_id,
@@ -367,7 +367,7 @@ def build_booking_agent(
         except write_ops.BookingWriteError as exc:
             return _tool_refusal("propose_modification", exc, booking_id=booking_id)
 
-        summary = {"changes": summary_changes, "total": write_ops.fmt_money(total)}
+        summary = {"changes": summary_changes, "total": serialization.fmt_money(total)}
         proposal = resources.proposals.create(
             thread_id=thread_id,
             customer_id=customer_id,
@@ -568,7 +568,7 @@ async def _find_owned_booking(
     *,
     customer_id: int,
     booking_id: int,
-) -> write_ops.BookingSummary:
+) -> queries.BookingSummary:
     """Load one of a guest's bookings by id, refusing bookings they don't own.
 
     Args:
@@ -577,7 +577,7 @@ async def _find_owned_booking(
         booking_id: Booking to look up.
 
     Returns:
-        write_ops.BookingSummary: The matching booking.
+        queries.BookingSummary: The matching booking.
 
     Raises:
         write_ops.BookingWriteError: If no booking with that id belongs to
@@ -586,7 +586,7 @@ async def _find_owned_booking(
             row to attach it to.
 
     """
-    bookings = await write_ops.list_bookings(pool, customer_id=customer_id)
+    bookings = await queries.list_bookings(pool, customer_id=customer_id)
     for booking in bookings:
         if booking.booking_id == booking_id:
             return booking
@@ -597,7 +597,7 @@ async def _find_owned_booking(
 async def _price_cancellation(
     pool: AsyncConnectionPool[Any],
     *,
-    booking: write_ops.BookingSummary,
+    booking: queries.BookingSummary,
     rooms: list[CancelRoomRequest] | None,
 ) -> tuple[list[write_ops.CancelRoomInstruction] | None, list[dict[str, Any]], Decimal]:
     """Price a cancellation without locking or writing, for the confirmation dialog.
@@ -621,7 +621,7 @@ async def _price_cancellation(
 
     if rooms is None:
         summary_rooms = [
-            write_ops.serialize_priced_stay(room) for room in booking.rooms
+            serialization.serialize_priced_stay(room) for room in booking.rooms
         ]
         return None, summary_rooms, booking.total_amount
 
@@ -647,7 +647,7 @@ async def _price_cancellation(
         summary_rooms.append(
             {
                 "room_number": row.room_number,
-                "amount": write_ops.fmt_money(refund),
+                "amount": serialization.fmt_money(refund),
             },
         )
 
@@ -657,7 +657,7 @@ async def _price_cancellation(
 async def _price_modification(
     pool: AsyncConnectionPool[Any],
     *,
-    booking: write_ops.BookingSummary,
+    booking: queries.BookingSummary,
     changes: list[ModifyRoomRequest],
 ) -> tuple[list[write_ops.ModifyRoomInstruction], list[dict[str, Any]], Decimal]:
     """Price a modification without locking or writing, for the confirmation dialog.
@@ -725,8 +725,8 @@ async def _price_modification(
         changed_total += priced.total_amount
         summary_changes.append(
             {
-                "before": write_ops.serialize_priced_stay(before),
-                "after": write_ops.serialize_priced_stay(priced),
+                "before": serialization.serialize_priced_stay(before),
+                "after": serialization.serialize_priced_stay(priced),
             },
         )
 
@@ -734,7 +734,7 @@ async def _price_modification(
 
 
 def _room_nights(
-    booking: write_ops.BookingSummary,
+    booking: queries.BookingSummary,
     instructions: Sequence[write_ops.ModifyRoomInstruction],
 ) -> int:
     """Count a booking's room-nights with a modification's changes applied.

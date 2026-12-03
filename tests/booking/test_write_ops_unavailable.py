@@ -17,7 +17,7 @@ import psycopg
 import pytest
 from psycopg_pool import PoolTimeout
 
-from blue_horizon.agents.booking import write_ops
+from blue_horizon.agents.booking import queries, write_ops
 
 # ---------------------------------------------------------------------------
 # Fakes
@@ -194,13 +194,13 @@ class TestListReadsPoolAcquisitionFailure:
         """A checkout timeout in `list_bookings` becomes `BookingUnavailableError`."""
         pool = _pool_that_fails_to_connect(PoolTimeout("couldn't get a connection"))
         with pytest.raises(write_ops.BookingUnavailableError):
-            asyncio.run(write_ops.list_bookings(pool, customer_id=1))
+            asyncio.run(queries.list_bookings(pool, customer_id=1))
 
     def test_list_customers_raises_unavailable(self) -> None:
         """A checkout timeout in `list_customers` becomes `BookingUnavailableError`."""
         pool = _pool_that_fails_to_connect(PoolTimeout("couldn't get a connection"))
         with pytest.raises(write_ops.BookingUnavailableError):
-            asyncio.run(write_ops.list_customers(pool, seeded_customer_count=15))
+            asyncio.run(queries.list_customers(pool, seeded_customer_count=15))
 
 
 # ---------------------------------------------------------------------------
@@ -231,7 +231,7 @@ class TestFindBookingForRoomsPoolAcquisitionFailure:
         pool = _pool_that_fails_to_connect(exc)
         with pytest.raises(write_ops.BookingUnavailableError):
             asyncio.run(
-                write_ops.find_booking_for_rooms(
+                queries.find_booking_for_rooms(
                     pool, customer_id=1, rooms=[_ROOM_REQUEST],
                 ),
             )
@@ -242,7 +242,7 @@ class TestFindBookingForRoomsPoolAcquisitionFailure:
             psycopg.OperationalError("connection timeout expired"),
         )
         result = asyncio.run(
-            write_ops.find_booking_for_rooms(pool, customer_id=1, rooms=[]),
+            queries.find_booking_for_rooms(pool, customer_id=1, rooms=[]),
         )
         assert result is None
 

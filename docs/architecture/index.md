@@ -43,6 +43,8 @@ blue_horizon/          # Main application package
       search.py          # search_rooms argument model and its two fixed, parameterized queries
       search_runner.py   # Runs a search with retry; shared with the MCP server
       write_ops.py       # commit_booking / cancel_booking / modify_booking -- the only writers
+      queries.py         # Read-only list_bookings / list_customers / find_booking_for_rooms
+      serialization.py   # JSON-safe display serializers and fmt_money; no write_ops import
       proposals.py       # In-process ProposalStore: propose -> confirm/dismiss lifecycle
       receipts.py        # App-authored confirmation/cancellation/modification receipt text
     orchestration/     # LangGraph router and manager

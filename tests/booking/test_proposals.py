@@ -3,8 +3,8 @@
 These tests are DB-independent: `ProposalStore.create()`, `dismiss()`, and
 the pending-lookup/TTL/supersession machinery never touch the database, and
 `confirm()`'s dispatch to `write_ops` is exercised here with the
-`write_ops.commit_booking`/`cancel_booking`/`modify_booking`/
-`find_booking_for_rooms` functions monkeypatched out, since their actual
+`write_ops.commit_booking`/`cancel_booking`/`modify_booking` and
+`queries.find_booking_for_rooms` functions monkeypatched out, since their actual
 correctness against a live database is covered separately by
 `tests/booking/test_write_ops.py` (`db_integration`). What is under test here
 is the store's own contract: single confirm-use, ownership, supersession,
@@ -706,7 +706,7 @@ class TestConfirm:
             proposals_module.write_ops, "commit_booking", fake_commit_booking,
         )
         monkeypatch.setattr(
-            proposals_module.write_ops,
+            proposals_module.queries,
             "find_booking_for_rooms",
             _fake_find_booking_for_rooms_returns_none,
         )
@@ -768,7 +768,7 @@ class TestConfirm:
             proposals_module.write_ops, "commit_booking", fake_commit_booking,
         )
         monkeypatch.setattr(
-            proposals_module.write_ops,
+            proposals_module.queries,
             "find_booking_for_rooms",
             fake_find_booking_for_rooms,
         )
@@ -838,7 +838,7 @@ class TestConfirm:
             proposals_module.write_ops, "commit_booking", fake_commit_booking,
         )
         monkeypatch.setattr(
-            proposals_module.write_ops,
+            proposals_module.queries,
             "find_booking_for_rooms",
             fake_find_booking_for_rooms,
         )
@@ -904,7 +904,7 @@ class TestConfirm:
             proposals_module.write_ops, "cancel_booking", fake_cancel_booking,
         )
         monkeypatch.setattr(
-            proposals_module.write_ops,
+            proposals_module.queries,
             "find_booking_for_rooms",
             fake_find_booking_for_rooms,
         )
@@ -957,7 +957,7 @@ class TestConfirm:
             proposals_module.write_ops, "commit_booking", flaky_commit_booking,
         )
         monkeypatch.setattr(
-            proposals_module.write_ops,
+            proposals_module.queries,
             "find_booking_for_rooms",
             _fake_find_booking_for_rooms_returns_none,
         )
@@ -1014,7 +1014,7 @@ class TestConfirm:
             proposals_module.write_ops, "commit_booking", fake_commit_booking,
         )
         monkeypatch.setattr(
-            proposals_module.write_ops,
+            proposals_module.queries,
             "find_booking_for_rooms",
             _fake_find_booking_for_rooms_returns_none,
         )
@@ -1069,7 +1069,7 @@ class TestConfirm:
             proposals_module.write_ops, "commit_booking", fake_commit_booking,
         )
         monkeypatch.setattr(
-            proposals_module.write_ops,
+            proposals_module.queries,
             "find_booking_for_rooms",
             _fake_find_booking_for_rooms_returns_none,
         )

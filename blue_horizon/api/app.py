@@ -27,7 +27,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from blue_horizon.agents.booking import proposals as proposals_module
-from blue_horizon.agents.booking import write_ops
+from blue_horizon.agents.booking import queries, serialization, write_ops
 from blue_horizon.agents.booking.receipts import (
     receipt_message,
     refusal_message,
@@ -265,7 +265,7 @@ async def list_customers() -> list[dict[str, Any]]:
         load_app_config().load_data.booking_pgsql.seeded_customer_count
     )
     try:
-        customers = await write_ops.list_customers(
+        customers = await queries.list_customers(
             write_pool, seeded_customer_count=seeded_customer_count,
         )
     except write_ops.BookingUnavailableError as exc:
@@ -309,12 +309,12 @@ async def list_bookings(customer_id: int) -> dict[str, Any]:
         raise _not_ready_error() from exc
     try:
         with log_context(customer_id=customer_id):
-            bookings = await write_ops.list_bookings(
+            bookings = await queries.list_bookings(
                 write_pool, customer_id=customer_id,
             )
     except write_ops.BookingUnavailableError as exc:
         raise _database_unreachable(exc) from exc
-    return {"bookings": [write_ops.serialize_booking(b) for b in bookings]}
+    return {"bookings": [serialization.serialize_booking(b) for b in bookings]}
 
 
 def _not_ready_error() -> HTTPException:

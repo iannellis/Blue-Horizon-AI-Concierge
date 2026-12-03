@@ -23,7 +23,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from blue_horizon.agents.booking import write_ops
+from blue_horizon.agents.booking import queries, write_ops
 
 if TYPE_CHECKING:
     from psycopg_pool import AsyncConnectionPool
@@ -416,7 +416,7 @@ class ProposalStore:
             # second, different-shaped one would tell the guest something
             # this code never actually established.
             if proposal.action == "book":
-                reconciled = await write_ops.find_booking_for_rooms(
+                reconciled = await queries.find_booking_for_rooms(
                     write_pool,
                     customer_id=proposal.customer_id,
                     rooms=cast("list[write_ops.RoomRequest]", proposal.details),

@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from psycopg.rows import dict_row
 
-from blue_horizon.agents.booking import write_ops
+from blue_horizon.agents.booking import queries, write_ops
 from tests.booking.conftest import (
     cancel_hand_inserted_booking,
     insert_booking_room,
@@ -198,7 +198,7 @@ async def _first_booking_room_id(
         int: `booking_room_id` of the booking's first room-stay.
 
     """
-    bookings = await write_ops.list_bookings(pool, customer_id=customer_id)
+    bookings = await queries.list_bookings(pool, customer_id=customer_id)
     matching = next(b for b in bookings if b.booking_id == booking_id)
     booking_room_id = matching.rooms[0].booking_room_id
     assert booking_room_id is not None
@@ -306,7 +306,7 @@ class TestCommitBooking:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 request, _ = await _find_available_block(pool, nights=1)
 
-                before = await write_ops.list_bookings(
+                before = await queries.list_bookings(
                     pool, customer_id=customer_id,
                 )
                 active_before = len(
@@ -321,7 +321,7 @@ class TestCommitBooking:
                         await write_ops.commit_booking(
                             pool, customer_id=customer_id, rooms=[request],
                         )
-                    bookings = await write_ops.list_bookings(
+                    bookings = await queries.list_bookings(
                         pool, customer_id=customer_id,
                     )
                     active = [b for b in bookings if b.status != "cancelled"]
@@ -382,7 +382,7 @@ class TestCommitBooking:
             async with small_pool(rw_db_url) as pool:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 request, total = await _find_available_block(pool, nights=1)
-                before = await write_ops.list_bookings(pool, customer_id=customer_id)
+                before = await queries.list_bookings(pool, customer_id=customer_id)
 
                 with pytest.raises(write_ops.PricingMismatchError) as caught:
                     await write_ops.commit_booking(
@@ -397,7 +397,7 @@ class TestCommitBooking:
                     pool, room_id=request.room_id, on_date=request.check_in,
                 )
                 assert status == "Available"
-                after = await write_ops.list_bookings(pool, customer_id=customer_id)
+                after = await queries.list_bookings(pool, customer_id=customer_id)
                 assert len(after) == len(before)
 
         asyncio.run(_run())
@@ -842,7 +842,7 @@ class TestStaleProposalCommit:
                         await write_ops.commit_booking(
                             pool, customer_id=second_customer, rooms=[request],
                         )
-                    second_bookings = await write_ops.list_bookings(
+                    second_bookings = await queries.list_bookings(
                         pool, customer_id=second_customer,
                     )
                     assert all(
@@ -891,14 +891,14 @@ class TestCommitBookingConstraintTranslation:
                     check_out=request.check_out,
                 )
                 try:
-                    before = await write_ops.list_bookings(
+                    before = await queries.list_bookings(
                         pool, customer_id=second_customer,
                     )
                     with pytest.raises(write_ops.BookingWriteError):
                         await write_ops.commit_booking(
                             pool, customer_id=second_customer, rooms=[request],
                         )
-                    after = await write_ops.list_bookings(
+                    after = await queries.list_bookings(
                         pool, customer_id=second_customer,
                     )
                     assert len(after) == len(before)
@@ -1161,7 +1161,7 @@ class TestListCustomers:
                     row = await cur.fetchone()
                 total_customers = row[0] if row is not None else 0
 
-                customers = await write_ops.list_customers(
+                customers = await queries.list_customers(
                     pool, seeded_customer_count=seeded_customer_count,
                 )
 
@@ -1190,7 +1190,7 @@ class TestListBookings:
                     pool, customer_id=customer_id, rooms=[request],
                 )
                 try:
-                    bookings = await write_ops.list_bookings(
+                    bookings = await queries.list_bookings(
                         pool, customer_id=customer_id,
                     )
                     matching = [
@@ -1223,7 +1223,7 @@ class TestFindBookingForRooms:
                     pool, customer_id=customer_id, rooms=[request],
                 )
                 try:
-                    found = await write_ops.find_booking_for_rooms(
+                    found = await queries.find_booking_for_rooms(
                         pool, customer_id=customer_id, rooms=[request],
                     )
                     assert found is not None
@@ -1247,7 +1247,7 @@ class TestFindBookingForRooms:
                 customer_id, _ = await _first_two_customer_ids(pool)
                 request, _ = await _find_available_block(pool, nights=1)
 
-                found = await write_ops.find_booking_for_rooms(
+                found = await queries.find_booking_for_rooms(
                     pool, customer_id=customer_id, rooms=[request],
                 )
 
@@ -1268,7 +1268,7 @@ class TestFindBookingForRooms:
                     pool, customer_id=owner_id, rooms=[request],
                 )
                 try:
-                    found = await write_ops.find_booking_for_rooms(
+                    found = await queries.find_booking_for_rooms(
                         pool, customer_id=other_id, rooms=[request],
                     )
                     assert found is None

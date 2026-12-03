@@ -21,7 +21,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field, create_model, model_validator
 
-from blue_horizon.agents.booking.write_ops import fmt_money
+from blue_horizon.agents.booking.serialization import fmt_money
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

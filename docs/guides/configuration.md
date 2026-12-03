@@ -203,7 +203,7 @@ the pgvector information loader.
 **`[load_data.booking_pgsql].seeded_customer_count`** (default 100) sets how many source
 customers get the dense low `customer_id` block that the UI's guest assignment and the
 eval and stress harnesses assume. It is the single source of truth that both
-`booking_pgsql.py` and `write_ops.list_customers` read, so the two cannot drift apart.
+`booking_pgsql.py` and `queries.list_customers` read, so the two cannot drift apart.
 It is also the most visitors the UI can serve at once, since each holds a guest until
 ten minutes after they go idle. At 100, a burst of about 400 visitors an hour fits
 before anyone sees the capacity message, which is more than `llm_concurrency` can serve

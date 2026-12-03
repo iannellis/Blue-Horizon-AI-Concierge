@@ -196,7 +196,7 @@ class TestDataEndpointsDatabaseUnreachable:
     ) -> None:
         """An unreachable database is reported as 503 with `Retry-After`."""
         monkeypatch.setattr(
-            app_module.write_ops,
+            app_module.queries,
             "list_customers",
             AsyncMock(side_effect=app_module.write_ops.BookingUnavailableError(
                 self._UNREACHABLE,
@@ -214,7 +214,7 @@ class TestDataEndpointsDatabaseUnreachable:
     ) -> None:
         """An unreachable database is reported as 503 with `Retry-After`."""
         monkeypatch.setattr(
-            app_module.write_ops,
+            app_module.queries,
             "list_bookings",
             AsyncMock(side_effect=app_module.write_ops.BookingUnavailableError(
                 self._UNREACHABLE,

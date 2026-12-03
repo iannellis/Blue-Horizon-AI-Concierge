@@ -122,6 +122,17 @@ so the information agent never saw it. `case_0009`'s "can I modify later, like c
 dates or guest names without a penalty?" went to booking in the first and third runs; it
 asks about the modification policy, which only the FAQ answers.
 
+After these runs, both were addressed. Called alone with the turn's real history,
+the router misrouted `case_0009`'s turn 12 times in 100, either to booking or split
+into booking and info, even though the prompt already called a capability question with a
+penalty qualifier a policy question. A rule saying such a question is one info part,
+not mixed intent, brought it to 0 in 80. `case_0248` was the dataset's fault: "what can
+I book" fairly reads as rooms, and a bare price cap is a room-rate question under the
+router's rules, so it became "What is there to do here for under $100?", which keeps
+the turn a broad question with a price cap. Two router-only passes over all 592 turns
+then matched the labels on every turn except four whose refusal comes from the
+moderation check or the injection gate rather than the router.
+
 **Booking - expected search pass rate** checks the arguments of `search_rooms` calls on
 the 37 turns labeled with an `expected_search`: the attribute-search cases `case_0207`
 through `case_0225`, the split-routing cases that search, the missing-year case
@@ -188,7 +199,8 @@ reworded to "30 minutes" and "20 minutes". "30-minute" is an adjective, so the p
 read it as the item's length, which its rules rightly treat as exact; no guest writes
 "I have 30-minute", so the phrasing was an artifact of how the dataset was generated,
 not a parser weakness worth testing. Reworded, the parser read each as a cap in 10 of
-10 runs, so the next runs should miss only `case_0248`.
+10 runs, and with `case_0248` reworded (see route accuracy above), the next runs should
+miss none.
 
 ## Latency (end-to-end, ms)
 

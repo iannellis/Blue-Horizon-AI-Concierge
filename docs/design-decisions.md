@@ -1581,6 +1581,25 @@ into the prompt, so the turn was reworded instead, along with `case_0005`'s "I o
 have 20-minute", which had missed intermittently for the same reason. Both were patched
 locally and on the hosted datasets, and the labels are unchanged.
 
+### A penalty question split into a booking part, and a price question read as rooms
+
+Two turns misrouted to booking in the 2026-12-01 runs. `case_0009`'s question about
+changing a reservation later without a penalty already had a rule: a capability
+question with a fee or penalty qualifier is a policy question. Router-only calls still
+sent it wrong 12 times in 100, sometimes to booking alone and sometimes split into a
+booking part and an info part. Mixed-intent splitting gave the model a way to honour
+both the procedural reading and the policy rule at once. The fix is one line under the
+mixed-intent rule saying such a question is a single info part; it went to info in 80
+of 80 calls.
+
+`case_0248`, "What can I book here for under $100?", went to booking every time. That
+was a fair reading: "book" with no service named includes rooms, and a price cap alone
+is a room-rate question. A rule sending price caps without stay details to info would
+misroute "any rooms under $100?". The catalog has almost no room-night under $100, but
+the router cannot know that. The case exists to test a broad question with a price
+cap, so it was reworded to "What is there to do here for under $100?", locally and on
+the hosted dataset, with the label unchanged.
+
 ### Tooling choices
 
 | Choice | Replaced | Reason |

@@ -128,6 +128,7 @@ If the latest message contains both room-related and info-related intent, return
 * Each part's `query` restates that part of the message so it stands on its own, without the other part. Resolve pronouns and references inside the latest message ("them", "that room", "those") to what they refer to. The agents still see the earlier conversation, so a reference to an earlier turn can stay as it is.
 * Return at most one part per step. Fold several room requests into one **"booking"** part, and several hotel questions into one **"info"** part.
 * Do NOT choose **"refuse"** for mixed intent.
+* A question about whether a reservation action is allowed, qualified by a fee or penalty ("without a penalty", "for free", "is there a fee"), is one policy question, not mixed intent: return a single **"info"** part.
 
 **Dependent parts are not split**: if one part can only be answered using the other part's result, return a single part, with the latest message unchanged, whose step is the intent **blocking the next action**:
 

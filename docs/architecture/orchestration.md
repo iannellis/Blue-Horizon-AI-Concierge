@@ -79,7 +79,8 @@ belong to the other. A question about how many floors the hotel has reads like g
 hotel information but is a booking question: no FAQ entry covers it, and the floor range
 comes from the `rooms` table, which the booking agent's prompt and `search_rooms` schema
 are built from. A question about modifying a reservation *without penalty*
-is a policy question, not a modification request. A question about whether a chartered
+is a policy question, not a modification request, and the router returns it as one info
+part rather than splitting off a booking part. A question about whether a chartered
 yacht includes crew is a service-details lookup, not a request for the assistant to act
 as crew. A request to list every room matching some criteria is a room search, not a
 bulk-data request: `search_rooms` bounds its own answer, so the router has no bulk-data

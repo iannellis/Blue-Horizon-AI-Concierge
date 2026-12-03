@@ -12,23 +12,25 @@ import pandas as pd
 import psycopg.sql
 
 from blue_horizon.load_data.booking_pgsql import (
+    _insert_bookings_rows,
+    build_enum_definition,
+    copy_dataframe_into_table,
+    regrant_booking_agent_role,
+    setup_maintenance_booking_guard,
+    setup_schema,
+)
+from blue_horizon.load_data.booking_prepare import (
     CUSTOMERS_COLUMNS,
     ROOM_AVAIL_COLUMNS,
     ROOMS_COLUMNS,
-    _history_booked_at,
-    _insert_bookings_rows,
-    _remap_bookings_to_new_customer_ids,
     _select_non_overlapping_bookings,
     _select_richest_customer_ids,
-    build_enum_definition,
-    copy_dataframe_into_table,
+    history_booked_at,
     prepare_accepted_bookings,
     prepare_customers_dataframe,
     prepare_room_availability_dataframe,
     prepare_rooms_dataframe,
-    regrant_booking_agent_role,
-    setup_maintenance_booking_guard,
-    setup_schema,
+    remap_bookings_to_new_customer_ids,
 )
 
 if TYPE_CHECKING:
@@ -236,14 +238,14 @@ class TestPrepareCustomersDataframe:
 
 
 class TestRemapBookingsToNewCustomerIds:
-    """_remap_bookings_to_new_customer_ids applies the loaded customer id remap."""
+    """remap_bookings_to_new_customer_ids applies the loaded customer id remap."""
 
     def test_remaps_mapped_rows_and_drops_unmapped_ones(self) -> None:
         """Every mapped row gets its new id; a row with no entry is dropped."""
         df_accepted_bookings = pd.DataFrame({"customer_id": [1, 2, 3, 4]})
         new_customer_id_by_source_id = {1: 10, 2: 11, 3: 12}
 
-        result = _remap_bookings_to_new_customer_ids(
+        result = remap_bookings_to_new_customer_ids(
             df_accepted_bookings, new_customer_id_by_source_id,
         )
 
@@ -311,7 +313,7 @@ class TestHistoryBookedAt:
         df_availability = pd.DataFrame(
             {"date": ["2025-03-02", "2025-01-15", "2025-02-01"]},
         )
-        assert _history_booked_at(df_availability) == dt.datetime(
+        assert history_booked_at(df_availability) == dt.datetime(
             2025, 1, 15, tzinfo=dt.UTC,
         )
 

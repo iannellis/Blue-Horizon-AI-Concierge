@@ -32,9 +32,9 @@ from blue_horizon.config import load_app_config
 from blue_horizon.load_data import _repo_root
 from blue_horizon.load_data.booking_pgsql import (
     get_pgsql_conn_string,
-    read_pickle_dataframe,
     regrant_booking_agent_role,
 )
+from blue_horizon.load_data.booking_prepare import read_pickle_dataframe
 
 if TYPE_CHECKING:
     from pathlib import Path

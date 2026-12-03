@@ -348,7 +348,7 @@ class LoadDataBookingConfig(FrozenModel):
             the richest pre-existing booking history -- remapped to the
             dense low `customer_id` block ``[1, seeded_customer_count]`` and
             loaded first (see
-            `blue_horizon.load_data.booking_pgsql.prepare_customers_dataframe`).
+            `blue_horizon.load_data.booking_prepare.prepare_customers_dataframe`).
             Every other source customer is still loaded, just with a higher
             id. This is the single source of truth for that count: the UI's
             automated identity picker

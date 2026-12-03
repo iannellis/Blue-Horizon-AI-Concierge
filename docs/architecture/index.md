@@ -57,6 +57,8 @@ blue_horizon/          # Main application package
     booking_pgsql.py      # Loads room/availability/customer/booking data and rebuilds
                           # booking tables in PostgreSQL
     booking_prepare.py    # Pure DataFrame preparation the loader runs; no database
+    common.py             # Infrastructure both loaders share: repo root, connection
+                          # string, role regrant, pickle reader
   system_prompts/      # System prompt templates (.txt)
   config.py            # Pydantic configuration models
 

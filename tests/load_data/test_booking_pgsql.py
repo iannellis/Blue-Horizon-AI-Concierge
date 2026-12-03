@@ -15,7 +15,6 @@ from blue_horizon.load_data.booking_pgsql import (
     _insert_bookings_rows,
     build_enum_definition,
     copy_dataframe_into_table,
-    regrant_booking_agent_role,
     setup_maintenance_booking_guard,
     setup_schema,
 )
@@ -32,6 +31,7 @@ from blue_horizon.load_data.booking_prepare import (
     prepare_rooms_dataframe,
     remap_bookings_to_new_customer_ids,
 )
+from blue_horizon.load_data.common import regrant_booking_agent_role
 
 if TYPE_CHECKING:
     from types import TracebackType

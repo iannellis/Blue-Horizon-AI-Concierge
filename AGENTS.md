@@ -123,7 +123,7 @@ is dismantling a guarantee.
 | `mcp_server/mcp_booking.py` | FastMCP server exposing only `search_rooms` over `PGSQL_RO_DB_URL`, deployed on Prefect Horizon |
 | `blue_horizon/api/app.py` | FastAPI app, SSE streaming, the confirm and dismiss endpoints |
 | `blue_horizon/logging_setup.py` | `configure_logging()` and `log_context()`, which puts `thread_id` and `customer_id` on every log line in a turn; ships records to Axiom when `AXIOM_API_KEY` and `AXIOM_DATASET` are set |
-| `blue_horizon/load_data/` | PostgreSQL loaders (`booking_pgsql.py`, whose pure DataFrame preparation lives in `booking_prepare.py`, and `information_pgsql.py`, which builds the pgvector `info_docs` table and runs after it), plus `schema.sql`, `maintenance_booking_guard.sql`, and `regrant_booking_agent_role.sql` |
+| `blue_horizon/load_data/` | PostgreSQL loaders (`booking_pgsql.py`, whose pure DataFrame preparation lives in `booking_prepare.py`, and `information_pgsql.py`, which builds the pgvector `info_docs` table and runs after it), `common.py` (infrastructure both loaders share: `repo_root`, `get_pgsql_conn_string`, `regrant_booking_agent_role`, `read_pickle_dataframe`), plus `schema.sql`, `maintenance_booking_guard.sql`, and `regrant_booking_agent_role.sql` |
 | `eval/` | LangSmith harness, evaluators, full and smoke datasets, concurrency stress test |
 | `eval/neon.py` | Neon branch reset utility, used by `eval/booking_db_manager.py` and CI; not imported anywhere under `blue_horizon/` |
 | `eval/models.py` | Typed eval wire format (`TurnOutput`, `ToolSummaryEntry`, `ExampleTurn`), parsed once per evaluator |

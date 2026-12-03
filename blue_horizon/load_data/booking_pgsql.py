@@ -11,7 +11,6 @@ import psycopg
 from psycopg.sql import SQL, Composed, Identifier, Literal
 
 from blue_horizon.config import load_app_config
-from blue_horizon.load_data import _repo_root
 from blue_horizon.load_data.booking_prepare import (
     CUSTOMERS_COLUMNS,
     ROOM_AVAIL_COLUMNS,
@@ -22,6 +21,11 @@ from blue_horizon.load_data.booking_prepare import (
     prepare_room_availability_dataframe,
     prepare_rooms_dataframe,
     remap_bookings_to_new_customer_ids,
+)
+from blue_horizon.load_data.common import (
+    get_pgsql_conn_string,
+    regrant_booking_agent_role,
+    repo_root,
 )
 
 if TYPE_CHECKING:
@@ -39,7 +43,7 @@ def get_data_path() -> Path:
 
     """
     app_config = load_app_config()
-    return (_repo_root() / app_config.load_data.booking_pgsql.data_path).resolve()
+    return (repo_root() / app_config.load_data.booking_pgsql.data_path).resolve()
 
 
 logging.basicConfig(
@@ -48,29 +52,6 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 logger = logging.getLogger(__name__)
-
-
-def get_pgsql_conn_string() -> str:
-    """Load the Parent branch's root PGSQL connection string from the environment.
-
-    Deliberately reads ``PGSQL_ROOT_PARENT_DB_URL``, not ``PGSQL_ROOT_DB_URL``:
-    `reload_sql_tables` may only run against the Parent branch (see its
-    docstring), so its connection string needs a name that can't be confused
-    with, or accidentally aliased to, whatever branch a `db_integration` test
-    run targets.
-
-    Returns:
-        str: The PGSQL connection string stored in PGSQL_ROOT_PARENT_DB_URL.
-
-    Raises:
-        RuntimeError: If PGSQL_ROOT_PARENT_DB_URL is unset.
-
-    """
-    conn_string = load_app_config().pgsql_root_parent_db_url
-    if conn_string is None:
-        msg = "PGSQL_ROOT_PARENT_DB_URL is unset."
-        raise RuntimeError(msg)
-    return conn_string
 
 
 def build_enum_definition(values: Iterable[str]) -> Composed:
@@ -400,45 +381,6 @@ def setup_maintenance_booking_guard(conn: psycopg.Connection) -> None:
 
     """
     sql_path = Path(__file__).with_name("maintenance_booking_guard.sql")
-    sql_text = cast("LiteralString", sql_path.read_text(encoding="utf-8"))
-    conn.execute(SQL(sql_text))
-
-
-def regrant_booking_agent_role(conn: psycopg.Connection) -> None:
-    """Reapply the `bh_agent_ro`/`bh_agent_rw` grants dropped by table rebuilds.
-
-    `setup_schema` does `DROP TABLE ... CASCADE` on every table it rebuilds,
-    which drops any grants that were on it. Without this step, a reload
-    silently leaves both booking-agent roles with zero
-    privileges on every table until someone notices and reruns the SQL file by
-    hand — which is exactly what caused a real `InsufficientPrivilege` failure
-    across the whole `db_integration` test suite after a reload with no
-    follow-up regrant.
-
-    The exact grants applied are defined once, in
-    `regrant_booking_agent_role.sql` next to this module (see that file's
-    header for the full per-role rationale); this just executes it so the
-    grants can never drift out of sync with a reload again.
-
-    The same script also sets both roles' `statement_timeout` default. A
-    rebuild does not drop that, but keeping it here means Parent always
-    carries it, and a branch reset copies it to every child branch along
-    with the grants.
-
-    Args:
-        conn: Active database connection, authenticated as a role with
-            GRANT/REVOKE privileges on the affected tables (i.e. the same
-            root connection `reload_sql_tables` already uses).
-
-    Raises:
-        FileNotFoundError: If `regrant_booking_agent_role.sql` is missing.
-
-    """
-    sql_path = Path(__file__).with_name("regrant_booking_agent_role.sql")
-    # SQL() requires a LiteralString because it does no escaping -- a
-    # deliberate guard against composing untrusted/dynamic SQL text. This
-    # text is a repo-committed script read verbatim, not untrusted input, so
-    # the cast documents that this is exactly the case the guard is fine with.
     sql_text = cast("LiteralString", sql_path.read_text(encoding="utf-8"))
     conn.execute(SQL(sql_text))
 

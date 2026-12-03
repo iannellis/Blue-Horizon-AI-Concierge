@@ -29,12 +29,12 @@ from psycopg.types.json import Jsonb
 
 from blue_horizon.agents.information.models import Source
 from blue_horizon.config import load_app_config
-from blue_horizon.load_data import _repo_root
-from blue_horizon.load_data.booking_pgsql import (
+from blue_horizon.load_data.common import (
     get_pgsql_conn_string,
+    read_pickle_dataframe,
     regrant_booking_agent_role,
+    repo_root,
 )
-from blue_horizon.load_data.booking_prepare import read_pickle_dataframe
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -150,7 +150,7 @@ def main() -> None:
     cfg = load_app_config()
     try:
         conn_string = get_pgsql_conn_string()
-        data_path = (_repo_root() / cfg.load_data.information.data_path).resolve()
+        data_path = (repo_root() / cfg.load_data.information.data_path).resolve()
         docs = load_info_docs(data_path)
         vectors = embed_docs(docs, cfg.info.embeddings)
         with psycopg.connect(conn_string) as conn:

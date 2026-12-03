@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, cast
 
 import pandas as pd
 
+from blue_horizon.load_data.common import read_pickle_dataframe
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
@@ -130,32 +132,6 @@ def _normalize_room_id_series(room_ids: pd.Series) -> pd.Series:
 
     """
     return room_ids.astype(str).str[2:].astype(int)
-
-
-def read_pickle_dataframe(path: Path) -> pd.DataFrame:
-    """Unpickle a data file expected to hold a DataFrame.
-
-    ``pd.read_pickle`` can return any pickled object, including a bare
-    ``Series`` -- this checks the loaded value against what every pickle in
-    this pipeline is documented to hold, rather than trusting the source
-    file's shape.
-
-    Args:
-        path: Pickle file to load.
-
-    Returns:
-        pd.DataFrame: The unpickled DataFrame.
-
-    Raises:
-        FileNotFoundError: If the target file is missing.
-        TypeError: If the pickle did not contain a DataFrame.
-
-    """
-    df = pd.read_pickle(path)  # noqa: S301
-    if not isinstance(df, pd.DataFrame):
-        msg = f"Expected a DataFrame in {path}, got {type(df).__name__}"
-        raise TypeError(msg)
-    return df
 
 
 def prepare_accepted_bookings(

@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Any
 
 from blue_horizon.agents._lifecycle import require
 from blue_horizon.agents.booking import write_ops
-from blue_horizon.agents.booking.config import render_system_prompt
 from blue_horizon.agents.booking.db_utils import (
     TOOL_ERROR_MESSAGE_FOR_MODEL,
     assert_pool_is_read_only,
@@ -26,6 +25,7 @@ from blue_horizon.agents.booking.db_utils import (
     fetch_rooms_metadata,
     make_pool,
 )
+from blue_horizon.agents.booking.prompts import render_system_prompt
 from blue_horizon.agents.booking.proposals import ProposalStore
 from blue_horizon.agents.booking.search import (
     RoomsMetadata,

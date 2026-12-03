@@ -52,7 +52,7 @@ Prices a proposal for the confirmation dialog without locking or writing.
 
 ## Configuration
 
-::: blue_horizon.agents.booking.config
+::: blue_horizon.agents.booking.prompts
 
 ## MCP server
 

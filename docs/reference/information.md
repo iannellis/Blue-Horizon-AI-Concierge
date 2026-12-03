@@ -18,4 +18,4 @@
 
 ## Configuration
 
-::: blue_horizon.agents.information.config
+::: blue_horizon.agents.information.prompts

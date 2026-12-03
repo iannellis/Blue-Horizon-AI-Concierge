@@ -29,8 +29,8 @@ from blue_horizon.agents.booking.db_utils import (
     make_pool,
 )
 from blue_horizon.agents.exceptions import ConfigurationError, OperationalError
-from blue_horizon.agents.information.config import build_system_prompt
 from blue_horizon.agents.information.models import RetrievalItem, Source
+from blue_horizon.agents.information.prompts import build_system_prompt
 from blue_horizon.agents.prompt_utils import load_packaged_text, prompt_resource_path
 
 if TYPE_CHECKING:

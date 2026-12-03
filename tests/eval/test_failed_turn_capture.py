@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from langchain_core.messages import AIMessage, HumanMessage
 
-from eval.langsmith_target._text_utils import _extract_assistant_text_from_result
+from eval.langsmith_target._text_utils import extract_assistant_text_from_result
 from eval.stress.workload import _invoke_orchestration
 
 if TYPE_CHECKING:
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 
 class TestExtractAssistantText:
-    """`_extract_assistant_text_from_result` honours `turn_error`."""
+    """`extract_assistant_text_from_result` honours `turn_error`."""
 
     def test_failed_turn_yields_empty_text_not_an_earlier_reply(self) -> None:
         """An earlier turn's reply is not returned for a failed turn."""
@@ -33,7 +33,7 @@ class TestExtractAssistantText:
             ],
             "turn_error": "timeout",
         }
-        assert _extract_assistant_text_from_result(result) == ""
+        assert extract_assistant_text_from_result(result) == ""
 
     def test_completed_turn_yields_its_reply(self) -> None:
         """A completed turn still yields its own reply."""
@@ -41,7 +41,7 @@ class TestExtractAssistantText:
             "messages": [HumanMessage(content="hi"), AIMessage(content="Hello.")],
             "turn_error": None,
         }
-        assert _extract_assistant_text_from_result(result) == "Hello."
+        assert extract_assistant_text_from_result(result) == "Hello."
 
 
 class TestInvokeOrchestrationFailedTurn:

@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from eval._utils import json_detail_metric, truncate
-from eval.evaluators._common import _get_example_turns, _iter_turn_outputs
+from eval.evaluators._common import get_example_turns, iter_turn_outputs
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
@@ -50,8 +50,8 @@ def eval_booking_expected_search(
         ``booking_expected_search_skipped`` entry.
 
     """
-    turn_outputs = _iter_turn_outputs(run)
-    example_turns = _get_example_turns(example)
+    turn_outputs = iter_turn_outputs(run)
+    example_turns = get_example_turns(example)
     limits = cfg.evaluator_limits
     labeled_turns = 0
     passed_turns = 0

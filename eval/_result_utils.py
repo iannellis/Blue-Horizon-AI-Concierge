@@ -110,7 +110,7 @@ class TurnMetricAggregation:
 # ---------------------------------------------------------------------------
 
 
-def _build_results_row(result: Mapping[str, object]) -> dict[str, object]:
+def build_results_row(result: Mapping[str, object]) -> dict[str, object]:
     """Build a JSON row containing outputs and evaluator feedback.
 
     Args:
@@ -211,11 +211,11 @@ def _collect_feedback(result: Mapping[str, object]) -> dict[str, dict[str, objec
                 feedback[key] = {"value": json_safe(payload)}
         return feedback
     if isinstance(raw_feedback, Iterable):
-        feedback.update(_normalize_feedback(raw_feedback))
+        feedback.update(normalize_feedback(raw_feedback))
     return feedback
 
 
-def _normalize_feedback(feedback: object) -> dict[str, dict[str, object]]:
+def normalize_feedback(feedback: object) -> dict[str, dict[str, object]]:
     """Normalize raw or persisted evaluator feedback into a flat metric map.
 
     Args:
@@ -230,7 +230,7 @@ def _normalize_feedback(feedback: object) -> dict[str, dict[str, object]]:
     if isinstance(feedback, Mapping):
         nested_results = feedback.get("results")
         if nested_results is not None:
-            return _normalize_feedback(nested_results)
+            return normalize_feedback(nested_results)
 
         raw_value = feedback.get("value")
         if (
@@ -432,7 +432,7 @@ def compute_latency_summary(results_path: Path) -> dict[str, object]:
             if not stripped:
                 continue
             case = json.loads(stripped)
-            feedback = _normalize_feedback(case.get("evaluators", {}))
+            feedback = normalize_feedback(case.get("evaluators", {}))
             latency_payload = feedback.get("latency_per_turn", {})
             if isinstance(latency_payload, Mapping):
                 records.extend(
@@ -507,7 +507,7 @@ def format_latency_table(latency: dict[str, object]) -> str:
     return "\n".join(lines)
 
 
-def _summarize_results(
+def summarize_results(
     result_rows: Iterable[Mapping[str, object]],
     context: Any,  # noqa: ANN401
 ) -> dict[str, object]:
@@ -532,7 +532,7 @@ def _summarize_results(
             num_failed_runs += 1
         feedback = row.get("evaluators", {})
         if isinstance(feedback, Mapping):
-            normalized_feedback = _normalize_feedback(feedback)
+            normalized_feedback = normalize_feedback(feedback)
             _update_case_metric_values(case_metric_values, normalized_feedback)
             _update_turn_metric_values(turn_metric_values, normalized_feedback)
 
@@ -777,7 +777,7 @@ def _mean_metrics(metric_values: Mapping[str, list[float]]) -> dict[str, object]
     return means
 
 
-def _build_error_summary(
+def build_error_summary(
     context: Any,  # noqa: ANN401
     error: Exception,
 ) -> dict[str, object]:

@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from eval._utils import json_detail_metric, truncate
-from eval.evaluators._common import _rag_extract_reference, _rag_extract_turn_inputs
+from eval.evaluators._common import rag_extract_reference, rag_extract_turn_inputs
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
@@ -39,7 +39,7 @@ def eval_info_reference_subset(
     """
     limits = cfg.evaluator_limits
     max_reference_chars = cfg.ragas.reference_chars
-    turn_outputs, example_turns, reference_answers = _rag_extract_turn_inputs(
+    turn_outputs, example_turns, reference_answers = rag_extract_turn_inputs(
         run,
         example,
     )
@@ -50,7 +50,7 @@ def eval_info_reference_subset(
 
     for idx in range(total_turns):
         example_turn = example_turns[idx]
-        reference = _rag_extract_reference(
+        reference = rag_extract_reference(
             example_turn,
             reference_answers,
             idx,

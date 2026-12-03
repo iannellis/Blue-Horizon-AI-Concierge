@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 from psycopg_pool import AsyncConnectionPool
 
 from eval.config import NeonConfig
-from eval.neon import reset_branch as _reset_branch
+from eval.neon import reset_branch
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ async def reset_neon_branch(neon_cfg: NeonConfig, *, api_key: str | None) -> Non
         httpx2.HTTPStatusError: If the Neon API returns a non-2xx response.
 
     """
-    await _reset_branch(neon_cfg, api_key=api_key)
+    await reset_branch(neon_cfg, api_key=api_key)
 
 
 async def _main() -> None:

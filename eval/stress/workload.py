@@ -16,10 +16,10 @@ from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from blue_horizon.config import load_app_config
-from eval._utils import truncate as _truncate
+from eval._utils import truncate
 from eval.langsmith_target import EvalCaptureCallback, OrchestrationManager
 from eval.langsmith_target._confirm import auto_confirm_pending_proposal
-from eval.langsmith_target._text_utils import _extract_assistant_text_from_result
+from eval.langsmith_target._text_utils import extract_assistant_text_from_result
 from eval.stress.models import OperationBuildResult, UserState
 
 if TYPE_CHECKING:
@@ -35,7 +35,7 @@ _PROPOSE_TOOL_NAMES = frozenset(
 )
 
 
-async def _run_workload(
+async def run_workload(
     orchestration: OrchestrationManager,
     cfg: StressConfig,
     targets: list[dict[str, object]],
@@ -423,7 +423,7 @@ async def _invoke_orchestration(  # noqa: PLR0913
             metadata=metadata,
         )
         turn_error = result.get("turn_error")
-        assistant_text = _extract_assistant_text_from_result(result)
+        assistant_text = extract_assistant_text_from_result(result)
         if turn_error is None:
             await auto_confirm_pending_proposal(
                 orchestration,
@@ -702,7 +702,7 @@ def _build_op_entry(  # noqa: PLR0913
         "latency_ms": round(latency_ms, 2),
         "outcome": outcome,
         "agent_response": assistant_text or "",
-        "assistant_text_trunc": _truncate(assistant_text or "", 300),
+        "assistant_text_trunc": truncate(assistant_text or "", 300),
     }
     if search_calls:
         op_entry["search_calls"] = search_calls

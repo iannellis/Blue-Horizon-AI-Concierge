@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from eval._utils import json_value
-from eval.evaluators._common import _get_example_turns, _iter_turn_outputs
+from eval.evaluators._common import get_example_turns, iter_turn_outputs
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
@@ -26,8 +26,8 @@ def eval_routing_accuracy(run: Run, example: Example) -> list[dict[str, Any]]:
         List of LangSmith metric dicts including accuracy and confusion counts.
 
     """
-    turn_outputs = _iter_turn_outputs(run)
-    turns = _get_example_turns(example)
+    turn_outputs = iter_turn_outputs(run)
+    turns = get_example_turns(example)
 
     total_turns = max(len(turn_outputs), len(turns))
     if total_turns == 0:

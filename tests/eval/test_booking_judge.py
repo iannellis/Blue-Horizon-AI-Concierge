@@ -1,7 +1,7 @@
 """Tests for the judge-adjudication path in eval/evaluators/_booking.py.
 
 Covers _judge_claims_success()'s structured-output success and failure paths
-using a monkeypatched _call_judge_llm_structured (no LangSmith, no network,
+using a monkeypatched call_judge_llm_structured (no LangSmith, no network,
 no database). The rest of _booking.py (DB invariants, tool-outcome scoring)
 is covered elsewhere/by db_integration tests and is out of scope here.
 """
@@ -41,7 +41,7 @@ class TestJudgeClaimsSuccess:
                 rationale="States the room is booked with a confirmation number.",
             )
 
-        monkeypatch.setattr(_booking, "_call_judge_llm_structured", _fake_structured)
+        monkeypatch.setattr(_booking, "call_judge_llm_structured", _fake_structured)
 
         claims_success, rationale = asyncio.run(
             _judge_claims_success("Your room is booked! Confirmation: BH000123", "m"),
@@ -68,7 +68,7 @@ class TestJudgeClaimsSuccess:
                 rationale="Describes a pending proposal awaiting confirmation.",
             )
 
-        monkeypatch.setattr(_booking, "_call_judge_llm_structured", _fake_structured)
+        monkeypatch.setattr(_booking, "call_judge_llm_structured", _fake_structured)
 
         claims_success, _rationale = asyncio.run(
             _judge_claims_success(
@@ -99,7 +99,7 @@ class TestJudgeClaimsSuccess:
             msg = "judge call failed"
             raise RuntimeError(msg)
 
-        monkeypatch.setattr(_booking, "_call_judge_llm_structured", _fake_structured)
+        monkeypatch.setattr(_booking, "call_judge_llm_structured", _fake_structured)
 
         claims_success, rationale = asyncio.run(
             _judge_claims_success("some text", "m"),

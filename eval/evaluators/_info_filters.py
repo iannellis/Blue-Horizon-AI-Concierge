@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from eval._utils import json_detail_metric, truncate
-from eval.evaluators._common import _get_example_turns, _iter_turn_outputs
+from eval.evaluators._common import get_example_turns, iter_turn_outputs
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
@@ -58,8 +58,8 @@ def eval_info_expected_filters(
         List of LangSmith feedback dicts for expected filter checks.
 
     """
-    turn_outputs = _iter_turn_outputs(run)
-    example_turns = _get_example_turns(example)
+    turn_outputs = iter_turn_outputs(run)
+    example_turns = get_example_turns(example)
     limits = cfg.evaluator_limits
     per_turn: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []

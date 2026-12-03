@@ -43,7 +43,7 @@ def _run_op(
 ) -> dict[str, object]:
     """Build one operation, apply its outcome to state, and return its log entry.
 
-    Mirrors the per-op sequence in `_run_workload` minus the agent call.
+    Mirrors the per-op sequence in `run_workload` minus the agent call.
 
     Args:
         state: Per-user state, mutated in place.
@@ -53,7 +53,7 @@ def _run_op(
             up to shuffling.
 
     Returns:
-        The op log entry, as `_run_workload` would record it.
+        The op log entry, as `run_workload` would record it.
 
     """
     build = _build_operation_request(

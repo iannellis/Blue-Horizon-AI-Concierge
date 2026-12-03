@@ -1,7 +1,7 @@
 """Tests for eval/evaluators/_judge.py.
 
 Covers eval_llm_rubrics()'s structured-output success and failure paths
-using a monkeypatched _call_judge_llm_structured (no LangSmith, no network).
+using a monkeypatched call_judge_llm_structured (no LangSmith, no network).
 """
 
 # ruff: noqa: S101
@@ -111,7 +111,7 @@ class TestEvalLlmRubricsSuccess:
             _ = prompt, model, response_model
             return _make_rubric_payload()
 
-        monkeypatch.setattr(_judge, "_call_judge_llm_structured", _fake_structured)
+        monkeypatch.setattr(_judge, "call_judge_llm_structured", _fake_structured)
 
         run = _make_run([{"assistant_text": "Sure, here is the pool schedule."}])
         example = _make_example([{"user": "When is the pool open?"}])
@@ -152,7 +152,7 @@ class TestEvalLlmRubricsFailure:
             msg = "404 model not found"
             raise RuntimeError(msg)
 
-        monkeypatch.setattr(_judge, "_call_judge_llm_structured", _fake_structured)
+        monkeypatch.setattr(_judge, "call_judge_llm_structured", _fake_structured)
 
         run = _make_run([{"assistant_text": "hi"}])
         example = _make_example([{"user": "hi"}])
@@ -182,7 +182,7 @@ class TestEvalLlmRubricsFailure:
             msg = "model returned an invalid payload"
             raise ValueError(msg)
 
-        monkeypatch.setattr(_judge, "_call_judge_llm_structured", _fake_structured)
+        monkeypatch.setattr(_judge, "call_judge_llm_structured", _fake_structured)
 
         run = _make_run([{"assistant_text": "hi"}])
         example = _make_example([{"user": "hi"}])

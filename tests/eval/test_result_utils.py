@@ -8,10 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from eval._result_utils import (
-    _normalize_feedback,
-    _summarize_results,
     compute_latency_summary,
     format_latency_table,
+    normalize_feedback,
+    summarize_results,
 )
 
 
@@ -60,7 +60,7 @@ def _persisted_evaluators(
 def _as_dict(value: object) -> dict[str, object]:
     """Narrow a summary value expected to be a nested dict.
 
-    `_summarize_results()` and `compute_latency_summary()` return
+    `summarize_results()` and `compute_latency_summary()` return
     structurally heterogeneous ``dict[str, object]`` summaries, so their
     nested values are only known to be dicts by the tests' own knowledge of
     what they put in, not by the return type.
@@ -82,7 +82,7 @@ def _as_dict(value: object) -> dict[str, object]:
 
 
 class TestNormalizeFeedback:
-    """_normalize_feedback() flattens persisted evaluator payloads."""
+    """normalize_feedback() flattens persisted evaluator payloads."""
 
     def test_nested_results_payload_becomes_flat_metric_map(self) -> None:
         """Nested persisted feedback is normalized into metric-keyed entries."""
@@ -94,7 +94,7 @@ class TestNormalizeFeedback:
             ),
         )
 
-        normalized = _normalize_feedback(feedback)
+        normalized = normalize_feedback(feedback)
 
         assert normalized["route_accuracy"]["score"] == 1.0
         assert normalized["route_accuracy"]["comment"] == "all good"
@@ -104,7 +104,7 @@ class TestNormalizeFeedback:
 
 
 class TestSummarizeResults:
-    """_summarize_results() groups case-based and turn-based summaries."""
+    """summarize_results() groups case-based and turn-based summaries."""
 
     def test_summary_groups_case_and_turn_based_metrics(self) -> None:
         """Case-based and turn-based aggregates are reported separately."""
@@ -221,7 +221,7 @@ class TestSummarizeResults:
             metadata={"git_commit": "abc123"},
         )
 
-        summary = _summarize_results(rows, context)
+        summary = summarize_results(rows, context)
         case_summary = _as_dict(summary["case_based_summary"])
         turn_summary = _as_dict(summary["turn_based_summary"])
 
@@ -290,7 +290,7 @@ class TestSummarizeResults:
             metadata={},
         )
 
-        summary = _summarize_results(rows, context)
+        summary = summarize_results(rows, context)
         case_summary = _as_dict(summary["case_based_summary"])
         turn_summary = _as_dict(summary["turn_based_summary"])
 
@@ -347,7 +347,7 @@ class TestSummarizeResults:
             metadata={},
         )
 
-        summary = _summarize_results(rows, context)
+        summary = summarize_results(rows, context)
         case_summary = _as_dict(summary["case_based_summary"])
         turn_summary = _as_dict(summary["turn_based_summary"])
 

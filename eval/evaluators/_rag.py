@@ -38,7 +38,7 @@ from tenacity import (
 )
 
 from eval._utils import coerce_float, json_detail_metric, truncate
-from eval.evaluators._common import _rag_extract_reference, _rag_extract_turn_inputs
+from eval.evaluators._common import rag_extract_reference, rag_extract_turn_inputs
 from eval.evaluators._rag_prompts import PartialCoverageContextPrecisionPrompt
 
 if TYPE_CHECKING:
@@ -158,7 +158,7 @@ async def eval_rag_metrics_info_turns(
     max_response_chars = ragas_cfg.response_chars
     max_reference_chars = ragas_cfg.reference_chars
 
-    turn_outputs, example_turns, reference_answers = _rag_extract_turn_inputs(
+    turn_outputs, example_turns, reference_answers = rag_extract_turn_inputs(
         run,
         example,
     )
@@ -202,7 +202,7 @@ async def eval_rag_metrics_info_turns(
             max_contexts,
             max_context_chars,
         )
-        reference = _rag_extract_reference(
+        reference = rag_extract_reference(
             example_turns[idx],
             reference_answers,
             idx,

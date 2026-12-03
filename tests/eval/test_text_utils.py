@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from eval.langsmith_target._text_utils import _preview, _redact_secrets
+from eval.langsmith_target._text_utils import _redact_secrets, preview
 
 if TYPE_CHECKING:
     import pytest
@@ -25,7 +25,7 @@ def test_secret_env_var_value_is_redacted(monkeypatch: pytest.MonkeyPatch) -> No
     redacted = _redact_secrets(f"api_key={_KEY_VALUE} done")
     assert _KEY_VALUE not in redacted
     assert "[REDACTED]" in redacted
-    assert _KEY_VALUE not in _preview({"key": _KEY_VALUE})
+    assert _KEY_VALUE not in preview({"key": _KEY_VALUE})
 
 
 def test_secret_env_var_name_is_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:

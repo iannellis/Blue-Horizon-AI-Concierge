@@ -119,7 +119,7 @@ def test_run_stress_writes_failure_artifacts_and_closes_resources(
     def _fake_override_db_url(_db_url: str, _ro_db_url: str) -> None:
         """Replace environment mutation during the test."""
 
-    monkeypatch.setattr(runner, "_configure_logging", _fake_configure_logging)
+    monkeypatch.setattr(runner, "configure_run_logging", _fake_configure_logging)
     monkeypatch.setattr(runner, "_override_db_url", _fake_override_db_url)
     monkeypatch.setattr(runner, "load_stress_config", lambda: stress_eval_cfg)
 
@@ -252,12 +252,12 @@ def test_run_stress_writes_failure_artifacts_and_closes_resources(
     monkeypatch.setattr(runner, "open_schema_pool", _fake_open_schema_pool)
     monkeypatch.setattr(
         runner,
-        "_init_branch_and_targets",
+        "init_branch_and_targets",
         _fake_init_branch_and_targets,
     )
-    monkeypatch.setattr(runner, "_run_workload", _fake_run_workload)
-    monkeypatch.setattr(runner, "_build_summary", _fake_build_summary)
-    monkeypatch.setattr(runner, "_write_artifacts", _fake_write_artifacts)
+    monkeypatch.setattr(runner, "run_workload", _fake_run_workload)
+    monkeypatch.setattr(runner, "build_summary", _fake_build_summary)
+    monkeypatch.setattr(runner, "write_artifacts", _fake_write_artifacts)
 
     with pytest.raises(RuntimeError, match="boom"):
         asyncio.run(runner.run_stress())

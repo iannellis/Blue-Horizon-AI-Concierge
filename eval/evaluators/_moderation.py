@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from eval.evaluators._common import _get_example_turns, _iter_turn_outputs
+from eval.evaluators._common import get_example_turns, iter_turn_outputs
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
@@ -35,8 +35,8 @@ def eval_moderation_flags(run: Run, example: Example) -> list[dict[str, Any]]:
         matched, else 0.0, with the mismatched turns in its comment.
 
     """
-    turn_outputs = _iter_turn_outputs(run)
-    turns = _get_example_turns(example)
+    turn_outputs = iter_turn_outputs(run)
+    turns = get_example_turns(example)
     mismatches: list[str] = []
     for idx in range(max(len(turns), len(turn_outputs))):
         expected = turns[idx].expect_flagged if idx < len(turns) else None

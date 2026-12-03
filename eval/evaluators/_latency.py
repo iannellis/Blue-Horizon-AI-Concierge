@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from eval._utils import json_value
-from eval.evaluators._common import _iter_turn_outputs
+from eval.evaluators._common import iter_turn_outputs
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
@@ -35,7 +35,7 @@ def eval_turn_latency(run: Run, example: Example) -> list[dict[str, Any]]:  # no
     """
     records = [
         {"route": t.route_pred, "latency_ms": t.latency_ms}
-        for t in _iter_turn_outputs(run)
+        for t in iter_turn_outputs(run)
         if t.latency_ms is not None
     ]
     return [

@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Any
 
 from eval._result_utils import (
-    _normalize_feedback,
     compute_latency_summary,
     format_latency_table,
+    normalize_feedback,
 )
 from eval._utils import coerce_float
 
@@ -103,7 +103,7 @@ def _collect_scores(results_path: Path) -> dict[str, list[float]]:
             if not stripped:
                 continue
             case = json.loads(stripped)
-            feedback = _normalize_feedback(case.get("evaluators", {}))
+            feedback = normalize_feedback(case.get("evaluators", {}))
             for key, payload in feedback.items():
                 score = coerce_float(payload.get("score"))
                 if score is not None:

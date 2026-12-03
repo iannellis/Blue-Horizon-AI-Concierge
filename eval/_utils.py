@@ -189,7 +189,7 @@ def json_detail_metric(*, key: str, data: object, max_len: int) -> dict[str, Any
     }
 
 
-def configure_logging(run_name: str, log_dir: Path) -> None:
+def configure_run_logging(run_name: str, log_dir: Path) -> None:
     """Configure file and stderr logging for an evaluation or stress run.
 
     Attaches both a file handler (``<log_dir>/<run_name>.log``) and a stderr

@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, cast
 
-from eval.stress.db import _fetch_booked_dates
+from eval.stress.db import fetch_booked_dates
 
 if TYPE_CHECKING:
     from psycopg_pool import AsyncConnectionPool
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from eval.config import StressConfig
 
 
-async def _reconcile_with_db(
+async def reconcile_with_db(
     pool: AsyncConnectionPool,
     op_logs: list[dict[str, object]],
     cfg: StressConfig,
@@ -49,7 +49,7 @@ async def _reconcile_with_db(
         ``True`` only when ``missing_from_db == 0``.
 
     """
-    booked = await _fetch_booked_dates(pool, cfg)
+    booked = await fetch_booked_dates(pool, cfg)
     thread_finals = _build_thread_final_states(op_logs)
 
     expected_count = 0

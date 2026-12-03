@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _build_summary(  # noqa: PLR0913
+def build_summary(  # noqa: PLR0913
     cfg: StressConfig,
     *,
     op_logs: list[dict[str, object]],
@@ -110,7 +110,7 @@ def _build_summary(  # noqa: PLR0913
     return summary
 
 
-def _write_artifacts(
+def write_artifacts(
     cfg: StressConfig,
     *,
     run_id: str,

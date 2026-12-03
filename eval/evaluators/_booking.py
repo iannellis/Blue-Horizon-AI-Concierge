@@ -23,9 +23,9 @@ from pydantic import BaseModel
 from eval._utils import json_detail_metric, json_value, truncate
 from eval.db_invariants import find_overlapping_booking_rooms
 from eval.evaluators._common import (
-    _call_judge_llm_structured,
-    _get_example_turns,
-    _iter_turn_outputs,
+    call_judge_llm_structured,
+    get_example_turns,
+    iter_turn_outputs,
 )
 
 if TYPE_CHECKING:
@@ -126,7 +126,7 @@ async def eval_booking_outcome_and_invariants(
         claims, and DB invariants.
 
     """
-    turn_outputs = _iter_turn_outputs(run)
+    turn_outputs = iter_turn_outputs(run)
     has_rooms = any(t.routed_to("booking") for t in turn_outputs)
     if not has_rooms:
         return [
@@ -167,8 +167,8 @@ def _score_booking_tool_outcomes(
 
     """
     limits = cfg.evaluator_limits
-    turn_outputs = _iter_turn_outputs(run)
-    example_turns = _get_example_turns(example)
+    turn_outputs = iter_turn_outputs(run)
+    example_turns = get_example_turns(example)
 
     state = BookingOutcomeState(
         counts=_init_booking_outcome_counts(),
@@ -606,7 +606,7 @@ async def _score_unbacked_success_claims(
         flagged. Empty when no booking turn had text to scan.
 
     """
-    turn_outputs = _iter_turn_outputs(run)
+    turn_outputs = iter_turn_outputs(run)
     candidates: list[tuple[int, str]] = []
     scanned = 0
     confirmed_so_far = False
@@ -736,7 +736,7 @@ async def _judge_claims_success(text: str, model: str) -> tuple[bool, str]:
         f"Message:\n{truncate(text, 2000)}\n"
     )
     try:
-        payload = await _call_judge_llm_structured(
+        payload = await call_judge_llm_structured(
             prompt=prompt,
             model=model,
             response_model=ClaimsSuccessPayload,
@@ -761,7 +761,7 @@ async def _check_booking_db_invariants(cfg: EvalConfig) -> list[dict[str, Any]]:
     what the agent did. It now checks for real overlapping `booking_rooms`
     ranges on the same room via
     ``eval.db_invariants.find_overlapping_booking_rooms`` -- the same helper
-    ``eval.stress.db._check_invariants`` calls, so both checks can never
+    ``eval.stress.db.check_invariants`` calls, so both checks can never
     drift out of sync with each other. `booking_rooms` now also carries a
     GiST exclusion constraint making that overlap impossible to write in the
     first place (see `eval.db_invariants`'s module docstring), so this check

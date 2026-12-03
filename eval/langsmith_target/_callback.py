@@ -19,12 +19,11 @@ if TYPE_CHECKING:
 from langchain_core.messages import ToolMessage
 from pydantic import BaseModel, ValidationError
 
-from eval._utils import coerce_int as _coerce_int
-from eval._utils import json_safe as _json_safe
+from eval._utils import coerce_int, json_safe
 from eval.langsmith_target._text_utils import (
-    _get_tool_name,
-    _input_keys,
-    _preview,
+    get_tool_name,
+    input_keys,
+    preview,
 )
 
 _ROUTE_KEY = "route"  # key from orchestration.py
@@ -104,7 +103,7 @@ def _compact_rows(
         if not isinstance(row, Mapping):
             continue
         safe_rows.append(
-            {str(key): _json_safe(val) for key, val in row.items()},
+            {str(key): json_safe(val) for key, val in row.items()},
         )
     return safe_rows
 
@@ -424,19 +423,19 @@ class EvalCaptureCallback(AsyncCallbackHandler):
 
         entry: dict[str, Any] = {
             "tool": tool_name,
-            "input_keys": _input_keys(inputs),
-            "input_preview": _preview(inputs),
+            "input_keys": input_keys(inputs),
+            "input_preview": preview(inputs),
             "status": "started",
         }
         if isinstance(inputs, Mapping):
             raw_k = inputs.get("k")
             if raw_k is None:
                 raw_k = inputs.get("top_k")
-            k_value = _coerce_int(raw_k)
+            k_value = coerce_int(raw_k)
             if k_value is not None:
                 entry["k"] = k_value
             if tool_name == _SEARCH_TOOL_NAME:
-                entry["search_args"] = _json_safe(dict(inputs))
+                entry["search_args"] = json_safe(dict(inputs))
         self._pending_tool_entries[run_id] = entry
 
     async def on_tool_end(
@@ -460,7 +459,7 @@ class EvalCaptureCallback(AsyncCallbackHandler):
         """
         _ = run_id, parent_run_id, tags, kwargs
         entry = self._pending_tool_entries.pop(run_id, None)
-        tool_name = _get_tool_name(kwargs)
+        tool_name = get_tool_name(kwargs)
         if tool_name is None and isinstance(entry, dict):
             tool_name = entry.get("tool")
 
@@ -502,7 +501,7 @@ class EvalCaptureCallback(AsyncCallbackHandler):
         if entry is None:
             return
         entry["status"] = "error"
-        entry["error_preview"] = _preview(error)
+        entry["error_preview"] = preview(error)
         self.tool_summary.append(entry)
 
     def _capture_search_rooms(
@@ -532,7 +531,7 @@ class EvalCaptureCallback(AsyncCallbackHandler):
             summary["error_kind"] = payload.error_kind
         if payload.limit_note:
             summary["limit_note"] = payload.limit_note
-        summary["output_preview"] = _preview(
+        summary["output_preview"] = preview(
             {
                 "status": payload.status,
                 "matching_count": payload.matching_count,

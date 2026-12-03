@@ -27,7 +27,7 @@ _SECRET_ENV_VARS = (
 _MIN_SECRET_LEN = 8
 
 
-def _preview(obj: object, max_len: int = 200) -> str:
+def preview(obj: object, max_len: int = 200) -> str:
     """Create a short, redacted preview of a value.
 
     Args:
@@ -93,7 +93,7 @@ def _redact_secrets(text: str) -> str:
     return redacted
 
 
-def _input_keys(obj: object, max_keys: int = 20) -> list[str]:
+def input_keys(obj: object, max_keys: int = 20) -> list[str]:
     """Extract a capped list of input keys from a mapping.
 
     Args:
@@ -129,7 +129,7 @@ def _extract_assistant_text(messages: Sequence[object]) -> str:
     return ""
 
 
-def _get_tool_name(metadata: dict[str, Any]) -> str | None:
+def get_tool_name(metadata: dict[str, Any]) -> str | None:
     """Extract the tool name from callback metadata.
 
     Args:
@@ -150,7 +150,7 @@ def _get_tool_name(metadata: dict[str, Any]) -> str | None:
     return None
 
 
-def _extract_assistant_text_from_result(result: object) -> str:
+def extract_assistant_text_from_result(result: object) -> str:
     """Extract the final assistant text from an orchestration result object.
 
     A failed turn (``turn_error`` set) yields an empty string. The failed

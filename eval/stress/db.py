@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-async def _init_branch_and_targets(
+async def init_branch_and_targets(
     pool: AsyncConnectionPool,
     cfg: StressConfig,
     neon_cfg: NeonConfig,
@@ -188,7 +188,7 @@ async def find_available_targets(
     return targets
 
 
-async def _check_invariants(
+async def check_invariants(
     pool: AsyncConnectionPool,
     cfg: StressConfig,
 ) -> dict[str, object]:
@@ -245,7 +245,7 @@ async def _check_invariants(
     }
 
 
-async def _fetch_booked_dates(
+async def fetch_booked_dates(
     pool: AsyncConnectionPool,
     cfg: StressConfig,
 ) -> frozenset[tuple[int, date]]:

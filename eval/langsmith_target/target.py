@@ -17,7 +17,7 @@ from blue_horizon.config import load_app_config
 from eval.langsmith_target._callback import EvalCaptureCallback
 from eval.langsmith_target._confirm import auto_confirm_pending_proposal
 from eval.langsmith_target._orchestration_utils import wait_for_orchestration_ready
-from eval.langsmith_target._text_utils import _extract_assistant_text_from_result
+from eval.langsmith_target._text_utils import extract_assistant_text_from_result
 
 if TYPE_CHECKING:
     from eval.config import EvalConfig
@@ -128,7 +128,7 @@ async def run_example(
             )
         latency_ms = (asyncio.get_running_loop().time() - _t0) * 1000.0
 
-        assistant_text = _extract_assistant_text_from_result(result)
+        assistant_text = extract_assistant_text_from_result(result)
 
         route_pred = callback.route_pred
         if route_pred is None:

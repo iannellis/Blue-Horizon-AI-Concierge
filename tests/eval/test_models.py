@@ -10,7 +10,7 @@ the whole list, `contexts_used` is filtered to non-empty strings, and
 
 from __future__ import annotations
 
-from eval.models import ExampleTurn, ToolSummaryEntry, TurnOutput, _validate_list
+from eval.models import ExampleTurn, ToolSummaryEntry, TurnOutput, validate_list
 
 _MATCHING_COUNT = 3
 _K_VALUE = 5
@@ -191,19 +191,19 @@ class TestExampleTurn:
 
 
 class TestValidateList:
-    """_validate_list is the shared best-effort list parser."""
+    """validate_list is the shared best-effort list parser."""
 
     def test_non_list_input_returns_empty(self) -> None:
         """A non-list value (e.g. a stray string) parses to an empty list."""
-        assert _validate_list(ToolSummaryEntry, "not a list") == []
+        assert validate_list(ToolSummaryEntry, "not a list") == []
 
     def test_none_input_returns_empty(self) -> None:
         """None parses to an empty list."""
-        assert _validate_list(ToolSummaryEntry, None) == []
+        assert validate_list(ToolSummaryEntry, None) == []
 
     def test_mixed_valid_and_invalid_entries(self) -> None:
         """Invalid entries are dropped; valid ones survive, in order."""
-        result = _validate_list(
+        result = validate_list(
             ToolSummaryEntry,
             [{"tool": "a"}, 123, {"tool": "b"}, "nope", {"tool": "c"}],
         )
@@ -211,4 +211,4 @@ class TestValidateList:
 
     def test_empty_list_returns_empty(self) -> None:
         """An empty list stays an empty list."""
-        assert _validate_list(ToolSummaryEntry, []) == []
+        assert validate_list(ToolSummaryEntry, []) == []

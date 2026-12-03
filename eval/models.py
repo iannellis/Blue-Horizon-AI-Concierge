@@ -4,7 +4,7 @@
 ``eval.langsmith_target._callback.EvalCaptureCallback`` writes into a run's
 ``outputs["turn_outputs"]``; ``ExampleTurn`` mirors one entry of a dataset
 case's ``inputs["turns"]``. Evaluators parse once, at the LangSmith
-Run/Example boundary, via ``_validate_list`` below (reused by
+Run/Example boundary, via ``validate_list`` below (reused by
 ``eval.evaluators._common``'s extraction functions), and read typed
 attributes from then on instead of re-checking ``isinstance`` at every call
 site.
@@ -21,7 +21,7 @@ from typing import Any
 from pydantic import AliasChoices, BaseModel, Field, ValidationError, field_validator
 
 
-def _validate_list[T: BaseModel](model: type[T], raw: object) -> list[T]:
+def validate_list[T: BaseModel](model: type[T], raw: object) -> list[T]:
     """Validate a raw value into a list of model instances, best-effort.
 
     Args:
@@ -138,7 +138,7 @@ class TurnOutput(BaseModel):
             Parsed tool-summary entries; non-list input yields an empty list.
 
         """
-        return _validate_list(ToolSummaryEntry, value)
+        return validate_list(ToolSummaryEntry, value)
 
     @field_validator("contexts_used", mode="before")
     @classmethod

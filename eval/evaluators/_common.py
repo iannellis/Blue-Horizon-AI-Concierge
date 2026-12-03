@@ -9,14 +9,14 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel
 
 from eval._utils import truncate
-from eval.models import ExampleTurn, TurnOutput, _validate_list
+from eval.models import ExampleTurn, TurnOutput, validate_list
 
 if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
     from langsmith.schemas import Example, Run
 
 
-def _iter_turn_outputs(run: Run) -> list[TurnOutput]:
+def iter_turn_outputs(run: Run) -> list[TurnOutput]:
     """Extract and parse the turn_outputs list from a LangSmith run.
 
     Args:
@@ -25,14 +25,14 @@ def _iter_turn_outputs(run: Run) -> list[TurnOutput]:
     Returns:
         List of parsed turn outputs (empty if missing or invalid; a
         malformed entry is dropped individually rather than failing the
-        whole run -- see `eval.models._validate_list`).
+        whole run -- see `eval.models.validate_list`).
 
     """
     outputs = run.outputs or {}
-    return _validate_list(TurnOutput, outputs.get("turn_outputs"))
+    return validate_list(TurnOutput, outputs.get("turn_outputs"))
 
 
-def _get_example_turns(example: Example) -> list[ExampleTurn]:
+def get_example_turns(example: Example) -> list[ExampleTurn]:
     """Extract and parse the turns list from a LangSmith example input.
 
     Args:
@@ -43,10 +43,10 @@ def _get_example_turns(example: Example) -> list[ExampleTurn]:
 
     """
     inputs = example.inputs or {}
-    return _validate_list(ExampleTurn, inputs.get("turns"))
+    return validate_list(ExampleTurn, inputs.get("turns"))
 
 
-def _rag_extract_turn_inputs(
+def rag_extract_turn_inputs(
     run: Run,
     example: Example,
 ) -> tuple[list[TurnOutput], list[ExampleTurn], list[object]]:
@@ -60,8 +60,8 @@ def _rag_extract_turn_inputs(
         Tuple of (turn_outputs, example_turns, reference_answers).
 
     """
-    turn_outputs = _iter_turn_outputs(run)
-    example_turns = _get_example_turns(example)
+    turn_outputs = iter_turn_outputs(run)
+    example_turns = get_example_turns(example)
 
     inputs = example.inputs or {}
     reference_answers = inputs.get("reference_answers") or []
@@ -71,7 +71,7 @@ def _rag_extract_turn_inputs(
     return turn_outputs, example_turns, reference_answers
 
 
-def _rag_extract_reference(
+def rag_extract_reference(
     example_turn: ExampleTurn,
     reference_answers: list[object],
     index: int,
@@ -98,7 +98,7 @@ def _rag_extract_reference(
     return text or None
 
 
-async def _call_judge_llm_structured[T: BaseModel](
+async def call_judge_llm_structured[T: BaseModel](
     *,
     prompt: str,
     model: str,

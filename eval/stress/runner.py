@@ -16,15 +16,15 @@ from typing import TYPE_CHECKING
 from dotenv import load_dotenv
 
 from blue_horizon.config import load_app_config
-from eval._utils import configure_logging as _configure_logging
+from eval._utils import configure_run_logging
 from eval.booking_db_manager import open_schema_pool
 from eval.config import load_stress_config
 from eval.langsmith_target import OrchestrationManager
 from eval.langsmith_target._orchestration_utils import wait_for_orchestration_ready
-from eval.stress.artifacts import _build_summary, _write_artifacts
-from eval.stress.db import _check_invariants, _init_branch_and_targets
-from eval.stress.reconciliation import _reconcile_with_db
-from eval.stress.workload import _run_workload
+from eval.stress.artifacts import build_summary, write_artifacts
+from eval.stress.db import check_invariants, init_branch_and_targets
+from eval.stress.reconciliation import reconcile_with_db
+from eval.stress.workload import run_workload
 
 if TYPE_CHECKING:
     from eval.config import StressEvalConfig
@@ -150,7 +150,7 @@ async def run_stress() -> None:
     db_url, ro_db_url = _require_eval_urls(stress_cfg)
     ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     run_id = f"stress_{ts}"
-    _configure_logging(f"stress_{ts}", cfg.output.log_dir)
+    configure_run_logging(f"stress_{ts}", cfg.output.log_dir)
     _override_db_url(db_url, ro_db_url)
     targets: list[dict[str, object]] = []
     hot_targets: list[dict[str, object]] = []
@@ -173,26 +173,26 @@ async def run_stress() -> None:
             pool = await open_schema_pool(db_url, max_size=cfg.db.pool_max)
             stack.push_async_callback(pool.close)
 
-            targets, hot_targets = await _init_branch_and_targets(
+            targets, hot_targets = await init_branch_and_targets(
                 pool,
                 cfg,
                 stress_cfg.neon,
                 api_key=stress_cfg.neon_api_key,
             )
-            op_logs, user_logs = await _run_workload(
+            op_logs, user_logs = await run_workload(
                 orchestration,
                 cfg,
                 targets,
                 hot_targets,
                 run_id=run_id,
             )
-            invariants = await _check_invariants(pool, cfg)
-            reconciliation = await _reconcile_with_db(pool, op_logs, cfg)
+            invariants = await check_invariants(pool, cfg)
+            reconciliation = await reconcile_with_db(pool, op_logs, cfg)
     except Exception as exc:  # noqa: BLE001
         caught_exc = exc
 
     elapsed_s = max(0.0, time.perf_counter() - start_time)
-    summary = _build_summary(
+    summary = build_summary(
         cfg,
         op_logs=op_logs,
         invariants=invariants,
@@ -204,7 +204,7 @@ async def run_stress() -> None:
     if caught_exc is not None:
         summary["error"] = f"{type(caught_exc).__name__}: {caught_exc}"
         summary["status"] = "FAIL"
-    _write_artifacts(
+    write_artifacts(
         cfg,
         run_id=run_id,
         op_logs=op_logs,

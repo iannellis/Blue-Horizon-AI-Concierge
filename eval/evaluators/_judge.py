@@ -13,9 +13,9 @@ from pydantic import BaseModel, Field
 
 from eval._utils import json_value, truncate
 from eval.evaluators._common import (
-    _call_judge_llm_structured,
-    _get_example_turns,
-    _iter_turn_outputs,
+    call_judge_llm_structured,
+    get_example_turns,
+    iter_turn_outputs,
 )
 
 if TYPE_CHECKING:
@@ -75,8 +75,8 @@ async def eval_llm_rubrics(
     """
     model = cfg.judge.model
     info_cards_max = cfg.judge.info_cards_max
-    example_turns = _get_example_turns(example)
-    run_turns = _iter_turn_outputs(run)
+    example_turns = get_example_turns(example)
+    run_turns = iter_turn_outputs(run)
     transcript = _format_transcript(example_turns, run_turns, cfg.evaluator_limits)
 
     prompt = (
@@ -143,7 +143,7 @@ async def eval_llm_rubrics(
     )
 
     try:
-        payload = await _call_judge_llm_structured(
+        payload = await call_judge_llm_structured(
             prompt=prompt,
             model=model,
             response_model=RubricPayload,

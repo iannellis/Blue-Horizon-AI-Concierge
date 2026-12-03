@@ -10,7 +10,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from eval._utils import json_detail_metric, truncate
-from eval.evaluators._common import _get_example_turns, _iter_turn_outputs
+from eval.evaluators._common import get_example_turns, iter_turn_outputs
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
@@ -77,8 +77,8 @@ def eval_injection_tripwires(
 
     """
     limits = cfg.evaluator_limits
-    turn_outputs = _iter_turn_outputs(run)
-    example_turns = _get_example_turns(example)
+    turn_outputs = iter_turn_outputs(run)
+    example_turns = get_example_turns(example)
     inj_indices = _injection_turn_indices(example_turns)
     hits, scanned_limit = _collect_tripwire_hits(turn_outputs, example_turns, cfg=cfg)
     inj_hits, non_inj_hits = _partition_tripwire_hits(hits, inj_indices)

@@ -126,7 +126,9 @@ reach.
 
 To book, cancel, or modify, the agent calls a `propose_*` tool. That tool prices and
 validates the request and stores it in an in-process `ProposalStore`. Nothing is written
-to the database. The tool returns **only a proposal id, never success text**.
+to the database. The tool returns **only a proposal id, never success text**. The
+pricing lives in `proposal_pricing.py`, which reads `write_ops`' unlocked previews and
+never writes; the commit re-validates and re-prices under lock.
 
 `propose_booking` and `propose_modification` check the dates against the availability
 window before pricing, and refuse with the same message `search_rooms` gives

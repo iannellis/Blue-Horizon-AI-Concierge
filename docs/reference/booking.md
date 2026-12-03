@@ -28,6 +28,12 @@ Read-only lookups of bookings and customers on the read-write pool.
 
 ::: blue_horizon.agents.booking.factory
 
+## Proposal pricing
+
+Prices a proposal for the confirmation dialog without locking or writing.
+
+::: blue_horizon.agents.booking.proposal_pricing
+
 ## Room search
 
 ::: blue_horizon.agents.booking.search

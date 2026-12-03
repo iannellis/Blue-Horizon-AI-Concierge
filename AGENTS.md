@@ -112,6 +112,7 @@ is dismantling a guarantee.
 | `blue_horizon/agents/orchestration/` | LangGraph router and manager, `MemorySaver` checkpointing per `thread_id` |
 | `blue_horizon/agents/information/` | Parse, three parallel retrievers, merge, respond |
 | `blue_horizon/agents/booking/factory.py` | Tool construction: `search_rooms` (read-only) and the `propose_*` tools |
+| `blue_horizon/agents/booking/proposal_pricing.py` | Prices `propose_*` proposals for the confirmation dialog without locking or writing; the commit re-validates under lock in `write_ops` |
 | `blue_horizon/agents/booking/write_ops.py` | `commit_booking` / `cancel_booking` / `modify_booking`, the only writers |
 | `blue_horizon/agents/booking/queries.py` | Read queries over guest data: `list_bookings`, `list_customers`, `find_booking_for_rooms` |
 | `blue_horizon/agents/booking/serialization.py` | Display serializers and `fmt_money`; imports no `write_ops`, so `search.py` can use it |

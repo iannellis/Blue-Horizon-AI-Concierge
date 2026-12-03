@@ -117,7 +117,7 @@ async def search_rooms_with_retry(
             exc,
             extra=timing,
         )
-        return _sql_error_result(failure_message, error_kind="unavailable")
+        return sql_error_result(failure_message, error_kind="unavailable")
 
     except Exception:
         # The SQL is fixed and the arguments validated, so anything else
@@ -130,11 +130,11 @@ async def search_rooms_with_retry(
             args,
             extra=timing,
         )
-        return _sql_error_result(failure_message, error_kind="unexpected")
+        return sql_error_result(failure_message, error_kind="unexpected")
 
     # Unreachable: AsyncRetrying either returns from the loop body or
     # reraises. Kept so a broken assumption fails closed, not silently.
-    return _sql_error_result(failure_message, error_kind="unexpected")
+    return sql_error_result(failure_message, error_kind="unexpected")
 
 
 async def _search_once(
@@ -185,7 +185,7 @@ def _timing(started: float) -> dict[str, int]:
     return {"duration_ms": round((time.perf_counter() - started) * 1000)}
 
 
-def _sql_error_result(error: str, *, error_kind: SqlErrorKind) -> dict[str, Any]:
+def sql_error_result(error: str, *, error_kind: SqlErrorKind) -> dict[str, Any]:
     """Build a standard `search_rooms` error result dict.
 
     Args:

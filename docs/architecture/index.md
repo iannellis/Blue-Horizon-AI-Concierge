@@ -40,6 +40,7 @@ blue_horizon/          # Main application package
     information/       # RAG-based information agent
     booking/           # Read-only typed room search + server-owned booking writes
       factory.py         # Agent/tool construction: search_rooms (read-only) + propose_* tools
+      proposal_pricing.py # Prices propose_* proposals for the dialog; no locks, no writes
       search.py          # search_rooms argument model and its two fixed, parameterized queries
       search_runner.py   # Runs a search with retry; shared with the MCP server
       write_ops.py       # commit_booking / cancel_booking / modify_booking -- the only writers

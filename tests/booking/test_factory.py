@@ -32,7 +32,12 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from blue_horizon.agents.booking import factory, queries, write_ops
+from blue_horizon.agents.booking import (
+    factory,
+    proposal_pricing,
+    queries,
+    write_ops,
+)
 from blue_horizon.agents.booking.factory import build_booking_agent
 from blue_horizon.agents.booking.search import build_search_args_model
 from blue_horizon.config import BookingSqlConfig
@@ -398,12 +403,12 @@ def test_price_cancellation_refuses_a_repeated_room_stay() -> None:
         rooms=(stay,),
         total_amount=stay.total_amount,
     )
-    trim: factory.CancelRoomRequest = {
+    trim: proposal_pricing.CancelRoomRequest = {
         "booking_room_id": 5, "new_check_out": dt.date(2026, 3, 2),
     }
     with pytest.raises(write_ops.BookingWriteError, match="only once"):
         asyncio.run(
-            factory._price_cancellation(  # noqa: SLF001
+            proposal_pricing.price_cancellation(
                 cast("AsyncConnectionPool[Any]", None),
                 booking=booking,
                 rooms=[trim, trim],

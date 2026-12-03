@@ -19,7 +19,7 @@ import pytest
 from psycopg_pool import PoolTimeout
 
 from blue_horizon.agents.booking import write_ops
-from blue_horizon.agents.booking.factory import _room_id_for_number
+from blue_horizon.agents.booking.proposal_pricing import room_id_for_number
 
 _ROOM_REQUEST = write_ops.RoomRequest(
     room_id=1,
@@ -76,7 +76,7 @@ class TestFactoryQueriesRaiseUnavailable:
     def test_room_id_for_number(self) -> None:
         """Resolving a room number raises `BookingUnavailableError`."""
         with pytest.raises(write_ops.BookingUnavailableError):
-            asyncio.run(_room_id_for_number(_pool_that_fails_to_connect(), 101))
+            asyncio.run(room_id_for_number(_pool_that_fails_to_connect(), 101))
 
     def test_refund_preview(self) -> None:
         """A partial cancellation's refund preview raises `BookingUnavailableError`."""

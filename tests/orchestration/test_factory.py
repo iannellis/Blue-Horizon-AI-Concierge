@@ -98,6 +98,7 @@ class _FakeSubAgent:
         """
         self.reply: str | None = reply
         self.inputs: list[list[BaseMessage]] = []
+        self.configs: list[object] = []
         self.fail = False
         self.fail_with_cause: OSError | None = None
         self.hang = False
@@ -107,13 +108,13 @@ class _FakeSubAgent:
     async def ainvoke(
         self,
         state: dict[str, list[BaseMessage]],
-        **_kwargs: object,
+        **kwargs: object,
     ) -> dict[str, Any]:
-        """Record the input messages, then return a state patch or misbehave.
+        """Record the input messages and config, then return a patch or misbehave.
 
         Args:
             state: The sub-agent's input, whose messages are recorded.
-            **_kwargs: Ignored keyword arguments, such as `config`.
+            **kwargs: Keyword arguments; `config`, when given, is recorded.
 
         Returns:
             dict[str, Any]: A patch with any `tool_results` followed by the
@@ -126,6 +127,7 @@ class _FakeSubAgent:
 
         """
         self.inputs.append(state["messages"])
+        self.configs.append(kwargs.get("config"))
         if self.hang:
             await asyncio.sleep(_HANG_S)
         if self.raise_exc is not None:
@@ -455,6 +457,14 @@ class TestFailedTurn:
         state = _run_turn(graph, "What time is breakfast?")
         assert state.get("turn_error") is None
         assert _contents(state) == ["What time is breakfast?", "Here you go."]
+
+    def test_sub_agent_receives_the_turn_config(self) -> None:
+        """LangGraph injects the turn's config into the partial-bound part node."""
+        sub_agent = _FakeSubAgent()
+        _run_turn(_build_graph(_FakeRouter(), sub_agent), "What time is breakfast?")
+        [config] = sub_agent.configs
+        assert isinstance(config, dict)
+        assert config["configurable"]["thread_id"] == "t1"
 
     def test_router_exception_records_internal(self) -> None:
         """An unreachable router records `internal` and drops the turn."""

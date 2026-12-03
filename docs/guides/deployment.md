@@ -80,9 +80,15 @@ mcp_server/mcp_booking.py:mcp
 Horizon imports the `mcp` object and ignores the file's `if __name__ == "__main__"`
 block, which exists only for local runs.
 
+Horizon picks the build's Python version by walking up from the entrypoint's directory
+and reading the first `.python-version` it finds, then `pyproject.toml`'s version
+metadata, falling back to Python 3.12. The repository root's `.python-version` pins it
+to 3.14, matching the Dockerfile and CI. Without that file Horizon would have to resolve
+`requires-python`, and its documentation does not say how it treats a range.
+
 Point Horizon's requirements setting at `mcp_server/requirements.txt`. Left to itself,
 Horizon runs `uv sync` on `uv.lock`, which installs every project dependency, including
-any package without a Python 3.13 wheel, and Horizon's image has no compiler, so such
+any package without a Python 3.14 wheel, and Horizon's image has no compiler, so such
 a build fails. The requirements file is exported
 from the `mcp` dependency group alone, which names `fastmcp` plus the project
 dependencies the server imports. Importing `blue_horizon.agents.booking` also imports its

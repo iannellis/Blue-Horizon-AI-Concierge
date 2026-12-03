@@ -148,7 +148,7 @@ Full documentation is at
 
 ## Quick start
 
-Requires Python 3.13 and a PostgreSQL database with the `bh_agent_rw` and
+Requires Python 3.14 and a PostgreSQL database with the `bh_agent_rw` and
 `bh_agent_ro` roles created and the `vector` extension available (Neon has it).
 
 Before running anything below, set the environment variables described in

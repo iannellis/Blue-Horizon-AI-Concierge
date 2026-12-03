@@ -1,4 +1,4 @@
-FROM python:3.13-slim
+FROM python:3.14-slim
 
 # ── System packages ────────────────────────────────────────────────────────────
 RUN apt-get update \
@@ -20,12 +20,10 @@ ENV HOME=/home/user \
 WORKDIR $HOME/app
 
 # ── Python dependencies ────────────────────────────────────────────────────────
-# Copy requirements and local wheels first so Docker can cache this layer
-# independently of application code changes.
+# Copy requirements first so Docker can cache this layer independently of
+# application code changes.
 COPY --chown=user deploy/requirements.txt ./
-COPY --chown=user assets/ ./assets/
 RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir assets/ml_dtypes-0.4.1-cp313-cp313-linux_x86_64.whl \
     && pip install --no-cache-dir -r requirements.txt
 
 # ── Application code ───────────────────────────────────────────────────────────

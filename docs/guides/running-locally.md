@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Python 3.13
+- Python 3.14
 - A PostgreSQL database (Neon or local). Step 1 creates the roles it needs.
 - Dependencies installed via [uv](https://docs.astral.sh/uv/):
 

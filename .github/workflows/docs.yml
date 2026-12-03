@@ -40,10 +40,10 @@ jobs:
       # enabled (edit_uri only builds URLs, it does not read history).
       - uses: actions/checkout@v5
 
-      - name: Set up Python 3.13
+      - name: Set up Python 3.14
         uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.14"
 
       # Installs exactly the docs group's versions from uv.lock, so CI cannot
       # drift from pyproject.toml's pins. An unpinned install would break on

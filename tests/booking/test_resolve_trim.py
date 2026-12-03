@@ -105,7 +105,7 @@ class TestResolveTrim:
         instruction = CancelRoomInstruction(
             booking_room_id=1, new_check_out=trimmed_out,
         )
-        with pytest.raises(BookingWriteError, match="Trim end"):
+        with pytest.raises(BookingWriteError, match="already been made"):
             resolve_trim(instruction, check_in=_CHECK_IN, check_out=trimmed_out)
 
 

@@ -174,11 +174,14 @@ is not changing ("shorten to the 1st through the 3rd"). `propose_cancellation` d
 such restated edges once, with `write_ops.drop_echoed_edges`, before storing the
 instruction. The commit's `resolve_trim` does not drop them: there, an edge equal to the
 stay's own can only mean the trim already landed, as when a guest confirms again after a
-lost acknowledgment, so it refuses instead of cancelling the remaining nights.
+lost acknowledgment, so it refuses with "that change has already been made" instead of
+cancelling the remaining nights.
 
-**A booking locks its rooms in `room_id` order.** `commit_booking` sorts the requested
-rooms before taking `FOR UPDATE` locks, so two bookings that name the same rooms in
-different orders cannot deadlock.
+**Every write locks its nights in `(room_id, date)` order.** `commit_booking` sorts the
+requested rooms before taking `FOR UPDATE` locks. `cancel_booking` and `modify_booking`
+lock every night they will touch, old and new, in one ordered statement
+(`write_ops._lock_nights`) before changing any. Two writes that name the same nights in
+different orders queue instead of deadlocking, which psycopg would report as an outage.
 
 **A cancellation or modification may name each room-stay once.** The `propose_*`
 tools and the `write_ops` functions both refuse a repeated `booking_room_id`

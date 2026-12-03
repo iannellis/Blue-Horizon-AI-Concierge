@@ -1626,6 +1626,23 @@ In the same pass, `commit_booking` now locks rooms in `room_id` order. Two booki
 naming the same rooms in opposite orders could deadlock, and psycopg reports a deadlock
 as an `OperationalError`, which the guest saw as "could not reach the database".
 
+### Cancellations and modifications lock in the same order as bookings
+
+**Status:** adopted.
+
+The previous entry ordered `commit_booking`'s locks but left `modify_booking` locking in
+the order the guest listed the changes, and releasing old nights before locking new ones.
+Two guests swapping rooms (one moving from A to B, the other from B to A) each held their
+own release while waiting for the other's, and one saw "could not reach the database".
+A test of exactly that swap reproduced it on the first round. `cancel_booking` and
+`modify_booking` now lock every night they will touch in one statement ordered by
+`(room_id, date)`, the same order `commit_booking` uses, before changing any. Both
+swapping guests are now refused cleanly, since each target room is still booked.
+
+A retried trim that already landed was refused with "Trim end must fall strictly within
+the existing stay", which reads as if the guest asked for a bad date. `resolve_trim` now
+says the change has already been made.
+
 ### Tooling choices
 
 | Choice | Replaced | Reason |

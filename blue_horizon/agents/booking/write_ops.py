@@ -687,12 +687,15 @@ async def cancel_booking(
                 for row in existing.values()
             ]
 
+            rows = [
+                _require_room_stay(existing, instruction.booking_room_id)
+                for instruction in instructions
+            ]
+            await _lock_nights(
+                cur, [(r["room_id"], r["check_in"], r["check_out"]) for r in rows],
+            )
             refunded = Decimal("0.00")
-            for instruction in instructions:
-                row = existing.get(instruction.booking_room_id)
-                if row is None:
-                    msg = "That room-stay is not on this booking."
-                    raise BookingWriteError(msg)
+            for row, instruction in zip(rows, instructions, strict=True):
                 refunded += await _apply_cancel_instruction(cur, row, instruction)
             _require_expected_total(expected_total, refunded)
 
@@ -780,11 +783,16 @@ async def modify_booking(  # noqa: PLR0913
                 (row["check_out"] - row["check_in"]).days for row in existing.values()
             )
 
-            for change in changes:
-                row = existing.get(change.booking_room_id)
-                if row is None:
-                    msg = "That room-stay is not on this booking."
-                    raise BookingWriteError(msg)
+            rows = [
+                _require_room_stay(existing, change.booking_room_id)
+                for change in changes
+            ]
+            await _lock_nights(
+                cur,
+                [(r["room_id"], r["check_in"], r["check_out"]) for r in rows]
+                + [(c.new_room_id, c.new_check_in, c.new_check_out) for c in changes],
+            )
+            for row in rows:
                 await _release_nights(
                     cur,
                     room_id=row["room_id"],
@@ -1272,6 +1280,65 @@ async def _lock_booking_rooms(
     return {row["booking_room_id"]: row for row in rows}
 
 
+def _require_room_stay(
+    existing: dict[int, dict[str, Any]], booking_room_id: int,
+) -> dict[str, Any]:
+    """Return one locked room-stay row, refusing an id not on the booking.
+
+    Args:
+        existing: Room-stay rows from `_lock_booking_rooms`.
+        booking_room_id: The room-stay an instruction names.
+
+    Returns:
+        dict[str, Any]: The matching `booking_rooms` row.
+
+    Raises:
+        BookingWriteError: If `booking_room_id` is not on this booking.
+
+    """
+    row = existing.get(booking_room_id)
+    if row is None:
+        msg = "That room-stay is not on this booking."
+        raise BookingWriteError(msg)
+    return row
+
+
+async def _lock_nights(
+    cur: psycopg.AsyncCursor[dict[str, Any]],
+    ranges: Sequence[tuple[int, dt.date, dt.date]],
+) -> None:
+    """Lock every night in `ranges` at once, in `(room_id, date)` order.
+
+    `commit_booking` locks its rooms in that same order, so any two writers
+    that touch the same nights queue behind each other instead of each
+    holding what the other wants. A deadlock would surface as an
+    `OperationalError`, which the guest is told is an outage.
+
+    Args:
+        cur: Open cursor inside the caller's transaction.
+        ranges: `(room_id, check_in, check_out)` triples, check-out
+            exclusive. Overlapping ranges are fine.
+
+    """
+    await cur.execute(
+        """
+        SELECT 1
+        FROM room_availability ra
+        JOIN unnest(%s::int[], %s::date[], %s::date[])
+            AS r(room_id, check_in, check_out)
+          ON ra.room_id = r.room_id
+         AND ra.date >= r.check_in AND ra.date < r.check_out
+        ORDER BY ra.room_id, ra.date
+        FOR UPDATE OF ra
+        """,
+        (
+            [room_id for room_id, _, _ in ranges],
+            [check_in for _, check_in, _ in ranges],
+            [check_out for _, _, check_out in ranges],
+        ),
+    )
+
+
 async def _apply_cancel_instruction(
     cur: psycopg.AsyncCursor[dict[str, Any]],
     row: dict[str, Any],
@@ -1394,8 +1461,9 @@ def resolve_trim(
         trim, or `None` when the whole stay is released.
 
     Raises:
-        BookingWriteError: If both edges are changed at once, or a changed
-            edge does not fall strictly within the existing stay.
+        BookingWriteError: If both edges are changed at once, a changed
+            edge equals the stay's own (the trim was already applied), or a
+            changed edge does not fall strictly within the existing stay.
 
     """
     new_check_in = instruction.new_check_in
@@ -1404,6 +1472,12 @@ def resolve_trim(
         return None
     if new_check_in is not None and new_check_out is not None:
         msg = "Cancelling a range from both ends at once is not supported."
+        raise BookingWriteError(msg)
+    if new_check_in == check_in or new_check_out == check_out:
+        msg = (
+            f"This room-stay already runs {check_in.isoformat()} to "
+            f"{check_out.isoformat()}, so that change has already been made."
+        )
         raise BookingWriteError(msg)
 
     if new_check_in is not None:

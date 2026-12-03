@@ -586,7 +586,9 @@ class TestCancelBooking:
                         booking_id=committed.booking_id,
                         rooms=[instruction],
                     )
-                    with pytest.raises(write_ops.BookingWriteError, match="Trim end"):
+                    with pytest.raises(
+                        write_ops.BookingWriteError, match="already been made",
+                    ):
                         await write_ops.cancel_booking(
                             pool,
                             customer_id=customer_id,
@@ -1138,6 +1140,125 @@ def _move_instruction(
         new_check_in=request.check_in,
         new_check_out=request.check_out,
     )
+
+
+class TestLockOrder:
+    """Writers naming the same nights in opposite orders queue, not deadlock.
+
+    Postgres breaks a deadlock by failing one transaction with an error
+    psycopg reports as `OperationalError`, which reaches the guest as an
+    outage (`BookingUnavailableError`) rather than a clean refusal.
+    """
+
+    _ROUNDS = 5
+
+    def test_opposite_order_commits_refuse_cleanly(self, rw_db_url: str) -> None:
+        """Two guests booking the same two rooms, listed in opposite orders."""
+
+        async def _run() -> None:
+            async with small_pool(rw_db_url) as pool:
+                first_guest, second_guest = await _first_two_customer_ids(pool)
+                for _ in range(self._ROUNDS):
+                    room_a, _ = await _find_available_block(pool, nights=1)
+                    room_b, _ = await _find_available_block(
+                        pool,
+                        nights=1,
+                        not_before=room_a.check_out + dt.timedelta(days=1),
+                    )
+                    outcomes = await asyncio.gather(
+                        write_ops.commit_booking(
+                            pool, customer_id=first_guest, rooms=[room_a, room_b],
+                        ),
+                        write_ops.commit_booking(
+                            pool, customer_id=second_guest, rooms=[room_b, room_a],
+                        ),
+                        return_exceptions=True,
+                    )
+                    try:
+                        assert not any(
+                            isinstance(o, write_ops.BookingUnavailableError)
+                            for o in outcomes
+                        ), outcomes
+                    finally:
+                        for guest, outcome in zip(
+                            (first_guest, second_guest), outcomes, strict=True,
+                        ):
+                            if isinstance(outcome, write_ops.CommitResult):
+                                await write_ops.cancel_booking(
+                                    pool,
+                                    customer_id=guest,
+                                    booking_id=outcome.booking_id,
+                                )
+
+        asyncio.run(_run())
+
+    def test_swapping_modifies_refuse_cleanly(self, rw_db_url: str) -> None:
+        """Guest one moves from room A to B while guest two moves from B to A.
+
+        Each releases its own room and then wants the other's, which the
+        other still holds, so both are refused. Before every night was
+        locked up front, each held its own release while waiting on the
+        other's.
+        """
+
+        async def _run() -> None:
+            async with small_pool(rw_db_url) as pool:
+                first_guest, second_guest = await _first_two_customer_ids(pool)
+                room_a, _ = await _find_available_block(pool, nights=1)
+                room_b, _ = await _find_available_block(
+                    pool,
+                    nights=1,
+                    not_before=room_a.check_out + dt.timedelta(days=1),
+                )
+                first = await write_ops.commit_booking(
+                    pool, customer_id=first_guest, rooms=[room_a],
+                )
+                second = await write_ops.commit_booking(
+                    pool, customer_id=second_guest, rooms=[room_b],
+                )
+                moves = [
+                    (
+                        guest,
+                        booking.booking_id,
+                        _move_instruction(
+                            await _first_booking_room_id(
+                                pool, customer_id=guest, booking_id=booking.booking_id,
+                            ),
+                            target,
+                        ),
+                    )
+                    for guest, booking, target in (
+                        (first_guest, first, room_b),
+                        (second_guest, second, room_a),
+                    )
+                ]
+                try:
+                    for _ in range(self._ROUNDS):
+                        outcomes = await asyncio.gather(
+                            *(
+                                write_ops.modify_booking(
+                                    pool,
+                                    customer_id=guest,
+                                    booking_id=booking_id,
+                                    changes=[move],
+                                )
+                                for guest, booking_id, move in moves
+                            ),
+                            return_exceptions=True,
+                        )
+                        assert all(
+                            isinstance(o, write_ops.BookingWriteError)
+                            for o in outcomes
+                        ), outcomes
+                finally:
+                    for guest, booking in (
+                        (first_guest, first), (second_guest, second),
+                    ):
+                        await write_ops.cancel_booking(
+                            pool, customer_id=guest, booking_id=booking.booking_id,
+                        )
+
+        asyncio.run(_run())
 
 
 class TestListCustomers:

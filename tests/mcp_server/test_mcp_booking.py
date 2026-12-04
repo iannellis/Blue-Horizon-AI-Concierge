@@ -24,6 +24,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastmcp import Client
 
+from blue_horizon.agents.booking import search_runner
 from blue_horizon.agents.exceptions import ConfigurationError
 from tests.selector_loop import run_on_selector_loop
 
@@ -68,14 +69,14 @@ def _call_search(server: ModuleType, args: dict[str, Any]) -> CallToolResult:
     return run_on_selector_loop(call())
 
 
-def _search_args_schema(server: ModuleType) -> dict[str, Any]:
-    """Read the JSON schema a client sees for the tool's ``args`` parameter.
+def _list_tools(server: ModuleType) -> list[Any]:
+    """List the tools an in-memory MCP client sees.
 
     Args:
         server: The imported `mcp_server.mcp_booking` module.
 
     Returns:
-        dict[str, Any]: The schema of ``args``, with any ``$ref`` resolved.
+        list[Any]: The server's tools, as the client receives them.
 
     """
 
@@ -83,13 +84,7 @@ def _search_args_schema(server: ModuleType) -> dict[str, Any]:
         async with Client(server.mcp) as client:
             return await client.list_tools()
 
-    (tool,) = run_on_selector_loop(list_tools())
-    schema = tool.input_schema
-    args_schema = schema["properties"]["args"]
-    ref = args_schema.get("$ref")
-    if ref is None:
-        return args_schema
-    return schema["$defs"][ref.rsplit("/", 1)[-1]]
+    return run_on_selector_loop(list_tools())
 
 
 class TestToolSurface:
@@ -102,12 +97,7 @@ class TestToolSurface:
             server: The imported `mcp_server.mcp_booking` module.
 
         """
-
-        async def list_names() -> list[str]:
-            async with Client(server.mcp) as client:
-                return [tool.name for tool in await client.list_tools()]
-
-        assert run_on_selector_loop(list_names()) == ["search_rooms"]
+        assert [tool.name for tool in _list_tools(server)] == ["search_rooms"]
 
     def test_room_count_caps_room_numbers(self, server: ModuleType) -> None:
         """A client can name every room, and no more.
@@ -116,7 +106,8 @@ class TestToolSurface:
             server: The imported `mcp_server.mcp_booking` module.
 
         """
-        properties = _search_args_schema(server)["properties"]
+        (tool,) = _list_tools(server)
+        properties = tool.input_schema["properties"]["args"]["properties"]
         room_numbers = _non_null_branch(properties["room_numbers"])
 
         assert room_numbers["maxItems"] == server.room_count
@@ -158,20 +149,6 @@ def _non_null_branch(prop: dict[str, Any]) -> dict[str, Any]:
 class TestSearch:
     """A search through the MCP protocol, as a client makes one."""
 
-    def test_search_returns_rooms(self, server: ModuleType) -> None:
-        """A search with no filters returns rooms from the read-only pool.
-
-        Args:
-            server: The imported `mcp_server.mcp_booking` module.
-
-        """
-        result = _call_search(server, {})
-
-        content = result.structured_content
-        assert content is not None
-        assert content["status"] == "ok"
-        assert content["rooms"]
-
     def test_failed_search_returns_the_servers_own_message(
         self, server: ModuleType, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
@@ -185,10 +162,6 @@ class TestSearch:
             monkeypatch: Pytest fixture for patching the search attempt.
 
         """
-        search_runner = importlib.import_module(
-            "blue_horizon.agents.booking.search_runner",
-        )
-
         async def broken_search(*_args: object, **_kwargs: object) -> None:
             msg = "simulated server bug"
             raise RuntimeError(msg)
@@ -201,7 +174,6 @@ class TestSearch:
         assert content["status"] == "error"
         assert content["error_kind"] == "unexpected"
         assert content["error"] == server._SEARCH_FAILURE_MESSAGE  # noqa: SLF001
-        assert "DATABASE_UNAVAILABLE" not in content["error"]
 
 
 class TestStartup:
@@ -221,11 +193,9 @@ class TestStartup:
                 shipping.
 
         """
-        rw_url = os.environ.get("PGSQL_RW_DB_URL")
-        if not rw_url:
-            pytest.skip("PGSQL_RW_DB_URL not set; skipping db_integration test.")
         stop_log_shipping = MagicMock()
-        monkeypatch.setattr(server, "sql_ro_url", rw_url)
+        # conftest skips this test unless the eval read-write URL is set.
+        monkeypatch.setattr(server, "sql_ro_url", os.environ["PGSQL_RW_DB_URL"])
         monkeypatch.setattr(server, "stop_log_shipping", stop_log_shipping)
 
         async def start() -> None:

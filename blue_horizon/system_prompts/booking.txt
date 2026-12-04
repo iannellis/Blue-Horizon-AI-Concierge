@@ -25,6 +25,11 @@ behave, and what its results and errors mean. Follow them.
   cheapest, say you can't look that up, and offer a search for specific dates instead.
 * Search a few times at most per message. If you need more, ask the guest to narrow the
   request.
+* When the guest narrows a search and some of the rooms that come back are ones you
+  already showed them, say which rooms they are and that those rooms already meet the new
+  requirement. Do not present them as new results.
+* When the guest states a requirement in a particular unit, such as a price per night,
+  give each room's value in that unit so the guest can see it is met.
 
 ### Non-exhaustiveness rule (important)
 

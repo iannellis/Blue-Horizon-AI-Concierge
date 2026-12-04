@@ -58,7 +58,9 @@ retrieval can only return a few arbitrary items. To answer it in full, `startup_
 reads every amenity `category` and service `service_type` from `info_docs` (the two
 `SELECT DISTINCT` lists, combined with `UNION`) and renders them into the respond prompt
 as `$catalog_categories`. For an overview question the prompt lists those names instead
-of cards. They are read once per process, so a catalog reload takes effect on the next
+of cards. When the guest stated a feeling ("I'm bored") instead of asking, the list is
+preceded by one sentence that answers it and names the few entries that suit it best.
+The category names are read once per process, so a catalog reload takes effect on the next
 restart. The prompt also names the on-site facilities from the FAQ (fitness center,
 pools, restaurants), which are not catalog items. That line is fixed text, so it must be
 edited by hand if those FAQ answers change.

@@ -1699,6 +1699,66 @@ nothing read; an uploaded run still has them in LangSmith. `normalize_feedback` 
 reading the nested layout, so committed output folders from earlier uploaded runs and
 the baselines pinned from them stay comparable without a rerun.
 
+### A narrowed search that returns rooms already shown says so
+
+**Status:** adopted.
+
+`case_0220` scored 2 or 3 on judge consumer quality in every run checked, three full
+runs and a smoke run, and was the only thing holding the smoke judge mean below 5. The
+guest asks for ocean-view suites, then for only the ones under $1,200 a night. The
+first search, sorted by price, had already shown the four cheapest rooms, and all four
+cost under $1,200 a night, so the capped search, sorted the same way, led with the same
+four. A direct count on the eval branch gave 16 matches under the cap for every
+combination of the room type and view filters, so the agent had left nothing out. Its
+reply was still unhelpful: it listed the four rooms as if they were new results, with no
+sign that they already met the cap. The judge read that as ignoring the filter, and
+some of its rationales wrongly claimed cheaper rooms had been skipped.
+
+The fix is to the agent, not the judge. Two general rules in `booking.txt`: when a
+narrowed search returns rooms the guest has already seen, say which ones and that they
+already meet the new requirement; and when the guest states a requirement in a unit,
+such as a price per night, give each room's value in that unit. Telling the judge that a
+repeated list can be correct would have tuned it to one case and left the reply as
+confusing for a guest. After the change the second turn says the four rooms shown
+earlier still qualify, gives their nightly rates, and lists further matches; the case
+scored 5 alone and in a full smoke run, which passed `ci_check`.
+
+That smoke run also had `case_0242` record one `search_rooms` error: the agent placed a
+date with no year in the wrong year, and the tool's date-window error corrected it. It
+is not caused by this change. Without it, the case did the same in 2 of 5 runs, and
+with it in 1 of 4, consistent with the missing-year drift noted
+[above](#search-guidance-moved-from-the-prompt-into-the-tool).
+
+### An overview prompted by a feeling answers the feeling first
+
+**Status:** adopted.
+
+`case_0250` is a guest saying they are bored, with no question. The information agent's
+overview rule treats that as an overview question and answers with every catalog
+category plus the on-site facilities, which is also the case's reference. The reply was
+the same list every time, yet judge consumer quality gave it anything from 3 to 5: 7
+threes, 1 four, and 4 fives across 12 judgements of four near-identical replies, and 3
+in 2 of 5 earlier runs. The same list given to a direct "what can the hotel offer me?"
+always scored 5. It was the noisiest case in the smoke set, enough on its own to move the
+smoke judge mean by about 0.065, which is the size of a real change.
+
+The judge had a point. A list that includes business services, childcare, and room
+service, given to someone who said they have an afternoon to fill, does not respond to
+what they said. The overview rule now adds one sentence: if an overview question came as
+a stated feeling rather than a question, open with a sentence that responds to it and
+names the two or three listed categories or facilities that best suit it, then give the
+full list. The full list stays, so the reference check is unaffected. Telling the judge
+that overview lists are correct by design was the alternative, and it would have hidden
+this gap rather than closed it.
+
+A first wording said "a need or feeling", and in one of two runs it pulled `case_0251`, a
+guest with sore shoulders whose need points at part of the catalog and should get cards,
+into the overview format. Tying the sentence to messages already classed as overview
+questions fixed that: `case_0251` gave cards in 6 of 6 runs. With the final wording,
+`case_0250` scored 5 in all 7 judgements across four replies (the first wording had also
+scored 5 in all 9 of its own), the direct overview questions `case_0246` and `case_0249`
+scored 5, and a smoke run scored 5 on every case.
+
 ### Tooling choices
 
 | Choice | Replaced | Reason |

@@ -13,10 +13,8 @@ Needs `PGSQL_RO_DB_URL`. Run with the `_EVAL` variables set so
 
 from __future__ import annotations
 
-import asyncio
 import datetime as dt
 import os
-import platform
 from typing import TYPE_CHECKING, Any, LiteralString
 
 import psycopg
@@ -28,17 +26,13 @@ from blue_horizon.agents.booking.search import (
     build_search_args_model,
     run_room_search,
 )
+from tests.selector_loop import run_on_selector_loop
 
 if TYPE_CHECKING:
     from decimal import Decimal
 
 pytestmark = pytest.mark.db_integration
 
-if platform.system() == "Windows":
-    # psycopg's async mode cannot run on Windows's default ProactorEventLoop
-    # (the loop `asyncio.run()` otherwise selects). Matches the same fix in
-    # `tests/booking/test_write_ops.py`.
-    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 _DEFAULT_RESULTS = 4
 _MAX_RESULTS = 15
@@ -77,7 +71,7 @@ def meta() -> RoomsMetadata:
         Metadata read through the read-only role.
 
     """
-    return asyncio.run(fetch_rooms_metadata(_ro_url()))
+    return run_on_selector_loop(fetch_rooms_metadata(_ro_url()))
 
 
 def _search(meta: RoomsMetadata, **kwargs: Any) -> dict[str, Any]:  # noqa: ANN401
@@ -103,7 +97,7 @@ def _search(meta: RoomsMetadata, **kwargs: Any) -> dict[str, Any]:  # noqa: ANN4
         async with await psycopg.AsyncConnection.connect(_ro_url()) as conn:
             return await run_room_search(conn, args)
 
-    return asyncio.run(_run())
+    return run_on_selector_loop(_run())
 
 
 def _scalar(sql: LiteralString) -> Any:  # noqa: ANN401

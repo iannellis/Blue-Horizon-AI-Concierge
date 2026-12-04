@@ -46,10 +46,8 @@ Development branch before running these.
 
 from __future__ import annotations
 
-import asyncio
 import datetime as dt
 import os
-import platform
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -64,6 +62,7 @@ from tests.booking.conftest import (
     insert_booking_room,
     small_pool,
 )
+from tests.selector_loop import run_on_selector_loop
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -72,11 +71,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.db_integration
 
-if platform.system() == "Windows":
-    # psycopg's async mode cannot run on Windows's default ProactorEventLoop
-    # (the loop `asyncio.run()` otherwise selects). Matches the same fix in
-    # `test_write_ops.py` / `eval/neon.py`.
-    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 @pytest.fixture
 def root_db_url() -> str:
@@ -259,7 +253,7 @@ class TestBookingRoomsNoOverlapConstraint:
                         ):
                             pass
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_second_adjacent_booking_is_not_rejected(self, rw_db_url: str) -> None:
         """Negative control: back-to-back same-day-turnover bookings both succeed.
@@ -299,7 +293,7 @@ class TestBookingRoomsNoOverlapConstraint:
                     }
                     assert not ({first_id, second_id} & flagged_ids)
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_dropped_constraint_overlap_is_still_detected(
         self, root_db_url: str,
@@ -372,7 +366,7 @@ class TestBookingRoomsNoOverlapConstraint:
                     }
                     assert inserted_ids <= flagged_ids
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
 
 class TestMaintenanceBookingGuard:
@@ -404,7 +398,7 @@ class TestMaintenanceBookingGuard:
                     ):
                         pass
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_available_night_is_not_rejected(self, rw_db_url: str) -> None:
         """Negative control: booking an Available night is not refused.
@@ -430,4 +424,4 @@ class TestMaintenanceBookingGuard:
                 ):
                     pass  # No exception means the trigger did not over-fire.
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())

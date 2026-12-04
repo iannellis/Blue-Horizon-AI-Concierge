@@ -16,11 +16,9 @@ Development branch before running these.
 
 from __future__ import annotations
 
-import asyncio
 import datetime as dt
 import json
 import os
-import platform
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -32,6 +30,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from blue_horizon.agents.booking import serialization, write_ops
+from tests.selector_loop import SELECTOR_LOOP, run_on_selector_loop
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
@@ -40,11 +39,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.db_integration
 
-if platform.system() == "Windows":
-    # psycopg's async mode cannot run on Windows's default ProactorEventLoop.
-    # Set before `TestClient` (and its internal anyio portal thread) or any
-    # direct pool below is created, matching `eval/neon.py`.
-    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 _READY_TIMEOUT_S = 90.0
 _READY_POLL_INTERVAL_S = 1.0
@@ -81,7 +75,11 @@ def client() -> Iterator[TestClient]:
 
     from blue_horizon.api.app import app  # noqa: PLC0415
 
-    with _TestClient(app) as test_client:
+    # The app's pool runs on the loop of TestClient's portal thread, so that loop
+    # must be a selector loop too.
+    with _TestClient(
+        app, backend_options={"loop_factory": SELECTOR_LOOP},
+    ) as test_client:
         deadline = time.monotonic() + _READY_TIMEOUT_S
         last_status_code = None
         while time.monotonic() < deadline:
@@ -113,8 +111,8 @@ async def _rw_pool() -> AsyncIterator[AsyncConnectionPool[Any]]:
     """Open a short-lived read-write pool independent of the app's own pool.
 
     The app's pool lives on `TestClient`'s internal event loop; a helper
-    pool used from this module's own `asyncio.run()` calls must be entirely
-    separate.
+    pool used from this module's own `run_on_selector_loop()` calls must be
+    entirely separate.
 
     Yields:
         An open `AsyncConnectionPool`.
@@ -229,7 +227,7 @@ class TestBookingsScoping:
                     pool, customer_id=customer_id, booking_id=booking_id,
                 )
 
-        customer_id, committed = asyncio.run(_setup())
+        customer_id, committed = run_on_selector_loop(_setup())
         try:
             owner_response = client.get(
                 "/v1/bookings", params={"customer_id": customer_id},
@@ -246,7 +244,7 @@ class TestBookingsScoping:
             other_ids = {b["booking_id"] for b in other_response.json()["bookings"]}
             assert committed.booking_id not in other_ids
         finally:
-            asyncio.run(_cleanup(customer_id, committed.booking_id))
+            run_on_selector_loop(_cleanup(customer_id, committed.booking_id))
 
 
 class TestChatContentNegotiation:
@@ -254,7 +252,7 @@ class TestChatContentNegotiation:
 
     def test_default_accept_returns_json(self, client: TestClient) -> None:
         """Without an SSE `Accept` header, the endpoint returns one JSON body."""
-        customer_id = asyncio.run(_first_customer_id())
+        customer_id = run_on_selector_loop(_first_customer_id())
         response = client.post(
             "/v1/chat",
             json={
@@ -272,7 +270,7 @@ class TestChatContentNegotiation:
 
     def test_sse_accept_streams_events(self, client: TestClient) -> None:
         """An SSE `Accept` header streams `data:` lines ending in a `done` event."""
-        customer_id = asyncio.run(_first_customer_id())
+        customer_id = run_on_selector_loop(_first_customer_id())
         payload = {
             "thread_id": _unique_thread_id(),
             "customer_id": customer_id,
@@ -304,7 +302,7 @@ class TestThreadCustomerBinding:
         self, client: TestClient,
     ) -> None:
         """A second guest reusing another guest's thread id gets 409."""
-        first_customer_id = asyncio.run(_first_customer_id())
+        first_customer_id = run_on_selector_loop(_first_customer_id())
         thread_id = _unique_thread_id()
 
         first = client.post(
@@ -333,7 +331,7 @@ class TestBookingConfirmDismiss:
 
     def test_confirm_unknown_proposal_returns_404(self, client: TestClient) -> None:
         """Confirming a proposal id that was never created returns 404."""
-        customer_id = asyncio.run(_first_customer_id())
+        customer_id = run_on_selector_loop(_first_customer_id())
         response = client.post(
             "/v1/booking/confirm",
             json={"proposal_id": "does-not-exist", "customer_id": customer_id},
@@ -348,7 +346,7 @@ class TestBookingConfirmDismiss:
         """
         from blue_horizon.api.app import orchestrator  # noqa: PLC0415
 
-        owner_id = asyncio.run(_first_customer_id())
+        owner_id = run_on_selector_loop(_first_customer_id())
         other_id = owner_id + 1
         proposal = orchestrator.get_booking_resources().proposals.create(
             thread_id=_unique_thread_id(),
@@ -369,7 +367,7 @@ class TestBookingConfirmDismiss:
         """A dismissed proposal reports success, then can never be confirmed."""
         from blue_horizon.api.app import orchestrator  # noqa: PLC0415
 
-        customer_id = asyncio.run(_first_customer_id())
+        customer_id = run_on_selector_loop(_first_customer_id())
         proposal = orchestrator.get_booking_resources().proposals.create(
             thread_id=_unique_thread_id(),
             customer_id=customer_id,
@@ -402,7 +400,7 @@ class TestBookingConfirmDismiss:
         """
         from blue_horizon.api.app import orchestrator  # noqa: PLC0415
 
-        customer_id = asyncio.run(_first_customer_id())
+        customer_id = run_on_selector_loop(_first_customer_id())
         proposal = orchestrator.get_booking_resources().proposals.create(
             thread_id=_unique_thread_id(),
             customer_id=customer_id,
@@ -464,14 +462,14 @@ class TestBookingConfirmDismiss:
             OrchestrationManager, "append_assistant_message", append_spy,
         )
 
-        customer_id = asyncio.run(_first_customer_id())
-        request = asyncio.run(_find_available_room_request())
+        customer_id = run_on_selector_loop(_first_customer_id())
+        request = run_on_selector_loop(_find_available_room_request())
 
         async def _price() -> write_ops.PricedRoomStay:
             async with _rw_pool() as pool:
                 return (await write_ops.price_rooms(pool, [request]))[0]
 
-        priced = asyncio.run(_price())
+        priced = run_on_selector_loop(_price())
         summary = {
             "rooms": [serialization.serialize_priced_stay(priced)],
             "total": serialization.fmt_money(priced.total_amount),
@@ -519,7 +517,7 @@ class TestBookingConfirmDismiss:
             assert refusal_note["thread_id"] == second_proposal.thread_id
             assert refusal_note["text"].startswith("Not confirmed:")
         finally:
-            asyncio.run(_cancel_booking(customer_id, booking_id))
+            run_on_selector_loop(_cancel_booking(customer_id, booking_id))
 
     def test_confirm_success_commits_and_returns_receipt_fields(
         self, client: TestClient,
@@ -527,8 +525,8 @@ class TestBookingConfirmDismiss:
         """A confirmed `book` proposal returns a real confirmation number."""
         from blue_horizon.api.app import orchestrator  # noqa: PLC0415
 
-        customer_id = asyncio.run(_first_customer_id())
-        request = asyncio.run(_find_available_room_request())
+        customer_id = run_on_selector_loop(_first_customer_id())
+        request = run_on_selector_loop(_find_available_room_request())
 
         # `proposals._commit_proposal` asserts the commit's real total
         # against `summary["total"]` -- exactly the defense-in-depth check
@@ -539,7 +537,7 @@ class TestBookingConfirmDismiss:
             async with _rw_pool() as pool:
                 return (await write_ops.price_rooms(pool, [request]))[0]
 
-        priced = asyncio.run(_price())
+        priced = run_on_selector_loop(_price())
         true_total = serialization.fmt_money(priced.total_amount)
         summary = {
             "rooms": [serialization.serialize_priced_stay(priced)],
@@ -566,7 +564,7 @@ class TestBookingConfirmDismiss:
             assert body["confirmation_number"] == f"BH{body['booking_id']:06d}"
             assert body["total_amount"] == true_total
         finally:
-            asyncio.run(_cancel_booking(customer_id, body["booking_id"]))
+            run_on_selector_loop(_cancel_booking(customer_id, body["booking_id"]))
 
 
 async def _cancel_booking(customer_id: int, booking_id: int) -> None:

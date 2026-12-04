@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import platform
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -30,17 +29,13 @@ from tests.booking.conftest import (
     insert_booking_room,
     small_pool,
 )
+from tests.selector_loop import run_on_selector_loop
 
 if TYPE_CHECKING:
     from psycopg_pool import AsyncConnectionPool
 
 pytestmark = pytest.mark.db_integration
 
-if platform.system() == "Windows":
-    # psycopg's async mode cannot run on Windows's default ProactorEventLoop
-    # (the loop `asyncio.run()` otherwise selects). Matches the same fix in
-    # `eval/neon.py`.
-    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 _SEARCH_CANDIDATE_ROOMS = 60
 # The seeded `room_availability` dataset spans a fixed, roughly year-long
@@ -294,7 +289,7 @@ class TestCommitBooking:
                         pool, customer_id=customer_id, booking_id=result.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_unavailable_night_raises_and_leaves_no_partial_writes(
         self, rw_db_url: str,
@@ -332,7 +327,7 @@ class TestCommitBooking:
                         pool, customer_id=customer_id, booking_id=first.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_all_or_nothing_across_multiple_rooms(self, rw_db_url: str) -> None:
         """One unavailable room in a multi-room request rolls back every room."""
@@ -369,7 +364,7 @@ class TestCommitBooking:
                         pool, customer_id=customer_id, booking_id=blocker.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_total_mismatch_books_nothing(self, rw_db_url: str) -> None:
         """A total that differs from the expected one creates no booking.
@@ -400,7 +395,7 @@ class TestCommitBooking:
                 after = await queries.list_bookings(pool, customer_id=customer_id)
                 assert len(after) == len(before)
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
 
 class TestCancelBooking:
@@ -437,7 +432,7 @@ class TestCancelBooking:
                         pool, customer_id=customer_id, booking_id=committed.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_full_cancel_round_trip_preserves_price_and_reopens_night(
         self, rw_db_url: str,
@@ -471,7 +466,7 @@ class TestCancelBooking:
                 assert status == "Available"
                 assert price is not None  # price is never cleared by a cancel
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_mid_stay_hole_is_refused(self, rw_db_url: str) -> None:
         """Trimming both ends of a stay at once -- a mid-stay hole -- is refused."""
@@ -504,7 +499,7 @@ class TestCancelBooking:
                         pool, customer_id=customer_id, booking_id=committed.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_trim_from_front_refunds_only_trimmed_nights(self, rw_db_url: str) -> None:
         """Trimming the front of a stay refunds and reopens only that night."""
@@ -551,7 +546,7 @@ class TestCancelBooking:
                         pool, customer_id=customer_id, booking_id=committed.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_retried_trim_is_refused_and_keeps_remaining_nights(
         self, rw_db_url: str,
@@ -604,7 +599,7 @@ class TestCancelBooking:
                         pool, customer_id=customer_id, booking_id=committed.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_wrong_customer_is_refused(self, rw_db_url: str) -> None:
         """Cancelling another guest's booking is refused."""
@@ -628,7 +623,7 @@ class TestCancelBooking:
                         pool, customer_id=owner_id, booking_id=committed.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_unknown_booking_raises(self, rw_db_url: str) -> None:
         """Cancelling a nonexistent booking id raises `BookingWriteError`."""
@@ -641,7 +636,7 @@ class TestCancelBooking:
                         pool, customer_id=customer_id, booking_id=-1,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
 
 class TestModifyBooking:
@@ -698,7 +693,7 @@ class TestModifyBooking:
                         pool, customer_id=customer_id, booking_id=committed.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
 
 class TestPriceModificationRoom:
@@ -755,7 +750,7 @@ class TestPriceModificationRoom:
                         pool, customer_id=customer_id, booking_id=committed.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_nights_outside_owned_range_still_require_available(
         self, rw_db_url: str,
@@ -813,7 +808,7 @@ class TestPriceModificationRoom:
                         booking_id=second_commit.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
 
 class TestStaleProposalCommit:
@@ -857,7 +852,7 @@ class TestStaleProposalCommit:
                         booking_id=first_commit.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
 
 class TestCommitBookingConstraintTranslation:
@@ -912,7 +907,7 @@ class TestCommitBookingConstraintTranslation:
                         pool, booking_id=drift_booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
 
 class TestRoomNightLimit:
@@ -973,7 +968,7 @@ class TestRoomNightLimit:
                 )
                 assert status == "Available"
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_a_second_booking_counts_the_first(self, rw_db_url: str) -> None:
         """Room-nights accumulate across bookings made in the window."""
@@ -1008,7 +1003,7 @@ class TestRoomNightLimit:
                         pool, customer_id=customer_id, booking_id=first.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_concurrent_bookings_cannot_both_pass(self, rw_db_url: str) -> None:
         """The guest's advisory lock makes the second write count the first.
@@ -1058,7 +1053,7 @@ class TestRoomNightLimit:
                             booking_id=result.booking_id,
                         )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_modification_is_checked_only_when_it_adds_nights(
         self, rw_db_url: str,
@@ -1117,7 +1112,7 @@ class TestRoomNightLimit:
                         pool, customer_id=customer_id, booking_id=committed.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
 
 def _move_instruction(
@@ -1190,7 +1185,7 @@ class TestLockOrder:
                                     booking_id=outcome.booking_id,
                                 )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_swapping_modifies_refuse_cleanly(self, rw_db_url: str) -> None:
         """Guest one moves from room A to B while guest two moves from B to A.
@@ -1258,7 +1253,7 @@ class TestLockOrder:
                             pool, customer_id=guest, booking_id=booking.booking_id,
                         )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
 
 class TestListCustomers:
@@ -1291,7 +1286,7 @@ class TestListCustomers:
                     range(1, expected_count + 1),
                 )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
 
 class TestListBookings:
@@ -1326,7 +1321,7 @@ class TestListBookings:
                         pool, customer_id=customer_id, booking_id=committed.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
 
 class TestFindBookingForRooms:
@@ -1355,7 +1350,7 @@ class TestFindBookingForRooms:
                         pool, customer_id=customer_id, booking_id=committed.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_returns_none_when_no_matching_booking_exists(
         self, rw_db_url: str,
@@ -1373,7 +1368,7 @@ class TestFindBookingForRooms:
 
                 assert found is None
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())
 
     def test_returns_none_for_a_different_customers_booking(
         self, rw_db_url: str,
@@ -1397,4 +1392,4 @@ class TestFindBookingForRooms:
                         pool, customer_id=owner_id, booking_id=committed.booking_id,
                     )
 
-        asyncio.run(_run())
+        run_on_selector_loop(_run())

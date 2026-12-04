@@ -24,7 +24,6 @@ import argparse
 import asyncio
 import logging
 import os
-import platform
 import time
 from typing import Any
 
@@ -298,6 +297,5 @@ async def _main() -> None:
 
 
 if __name__ == "__main__":
-    if platform.system() == "Windows":
-        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-    asyncio.run(_main())
+    # psycopg's async mode rejects the Proactor loop Windows uses by default.
+    asyncio.run(_main(), loop_factory=asyncio.SelectorEventLoop)

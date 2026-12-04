@@ -7,7 +7,6 @@ import asyncio
 import inspect
 import json
 import logging
-import platform
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -722,6 +721,5 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    if platform.system() == "Windows":
-        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-    asyncio.run(main())
+    # psycopg's async mode rejects the Proactor loop Windows uses by default.
+    asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)

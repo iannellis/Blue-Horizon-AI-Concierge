@@ -134,10 +134,12 @@ context-precision prompt for the partial-coverage variant in `_rag_prompts.py`. 
 [Datasets](datasets.md#the-custom-context-precision-prompt).
 
 **`[ragas].no_match_reference`** is the reference text that marks a turn whose expected
-answer is "nothing matched". Context precision is skipped for turns whose reference is
-only this sentinel, because a bare refusal has no content for a retrieved chunk to
-support, so the judge's verdicts there measure nothing. Set it to `""` to score those
-turns anyway. See
+answer is "nothing matched". No Ragas metric is scored for a turn whose reference is
+only this sentinel. The correct reply there is a refusal, and none of the four metrics
+can measure one: faithfulness finds no chunk supporting "nothing matched", answer
+relevancy scores a noncommittal reply as 0.0, and context precision and recall have no
+reference content for a chunk to support. The judge and the reference-subset check
+still grade those turns. Set it to `""` to score them anyway. See
 [the known issue](datasets.md#known-issue-sentinel-bundled-compound-references) for
 references that mix the sentinel with a real answer.
 

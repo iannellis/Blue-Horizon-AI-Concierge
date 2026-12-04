@@ -1,6 +1,6 @@
 {
-  "generated_from": "hotel-agent-eval-smoke_20261202_044112_Smoke_dataset",
-  "description": "Baseline metric thresholds for the 31-case smoke eval (same agent and evaluators as the full baseline). strict=true metrics require every individual case score to equal 1.0; strict=false metrics require the mean across cases to be >= min_allowed. Judge and Ragas LLM is gemini-3.5-flash-lite; booking.llm.reasoning_effort is medium and the router's is none. Ragas context precision uses the hotel-tuned prompt in eval/evaluators/_rag_prompts.py, which scores a chunk as useful when it answers any one clause of a multi-part question, and skips turns whose reference is only the 'nothing matched' sentinel ([ragas].no_match_reference). A case with no scored turn for a RAG metric gets no score rather than 0.0. Ragas skips split turns, whose reply and contexts also carry the room search. Ragas calls retry transient Gemini errors, and a failed call is never scored as 0.0. Route accuracy ignores the order of a split turn's steps. The information parser returns one item per topic, and the catalog retrievers filter each item's search by that item's own constraints. expected_filters labels list one constraint object per topic, and info_expected_filters_pass_rate compares the set of distinct per-item constraint sets, ignoring search strings and order. Values from one run, in which every case passed every deterministic check, including info_expected_filters_pass_rate at 1.0 over the five labeled cases. judge_consumer_quality is 4.9355 from case_0250 and case_0220 scoring 4. Thresholds were left unchanged from the previous smoke baseline. After this run, case_0005's first turn was reworded from 'I only have 20-minute' to '20 minutes', a dataset-generation artifact that reads as an item's length; it passed in this run either way.",
+  "generated_from": "hotel-agent-eval-smoke_20261204_003226_Smoke_dataset",
+  "description": "Baseline metric thresholds for the 31-case smoke eval (same agent and evaluators as the full baseline). strict=true metrics require every individual case score to equal 1.0; strict=false metrics require the mean across cases to be >= min_allowed. Judge and Ragas LLM is gemini-3.5-flash-lite; booking.llm.reasoning_effort is medium and the router's is none. Ragas context precision uses the hotel-tuned prompt in eval/evaluators/_rag_prompts.py, which scores a chunk as useful when it answers any one clause of a multi-part question. No Ragas metric scores a turn whose reference is only the 'nothing matched' sentinel ([ragas].no_match_reference); before this baseline only context precision skipped them, so earlier Ragas means are not comparable. A case with no scored turn for a RAG metric gets no score rather than 0.0. Ragas skips split turns, whose reply and contexts also carry the room search. Ragas calls retry transient Gemini errors, and a failed call is never scored as 0.0. Route accuracy ignores the order of a split turn's steps. The information parser returns one item per topic, and the catalog retrievers filter each item's search by that item's own constraints. expected_filters labels list one constraint object per topic, and info_expected_filters_pass_rate compares the set of distinct per-item constraint sets, ignoring search strings and order. Values from one run on commit a4f1216 plus that change, in which every case passed every deterministic check, including info_expected_filters_pass_rate at 1.0 over the five labeled cases and booking_tool_errors at 1.0. judge_consumer_quality is 4.9355 from case_0220 scoring 3. Thresholds were left unchanged from the previous smoke baseline.",
   "metrics": {
     "route_accuracy": {
       "baseline": 1.0,
@@ -73,22 +73,22 @@
       "strict": false
     },
     "rag_faithfulness_mean": {
-      "baseline": 0.951,
+      "baseline": 0.9707,
       "min_allowed": 0.85,
       "strict": false
     },
     "rag_answer_relevancy_mean": {
-      "baseline": 0.8018,
+      "baseline": 0.8477,
       "min_allowed": 0.7,
       "strict": false
     },
     "rag_context_precision_mean": {
-      "baseline": 0.9476,
+      "baseline": 0.9461,
       "min_allowed": 0.8,
       "strict": false
     },
     "rag_context_recall_mean": {
-      "baseline": 0.9868,
+      "baseline": 0.9861,
       "min_allowed": 0.85,
       "strict": false
     }

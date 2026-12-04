@@ -1662,6 +1662,24 @@ differs from the number of texts sent. Against the live API, a three-text batch 
 three vectors identical to three single calls. A future change in SDK behavior now
 fails the run instead of skewing a score.
 
+### Ragas no longer scores a correct "nothing matched" reply
+
+**Status:** adopted. Ragas means recorded before this change are not comparable.
+
+Context precision already skipped turns whose reference is only the "nothing matched"
+sentinel. The other three metrics still scored them, and a smoke run showed what that
+measured. On the three such turns, faithfulness averaged 0.46 and answer relevancy 0.24,
+against 0.976 and 0.852 on the 29 turns with a real reference. Two of the three scored
+0.0 for relevancy. The agent had answered all three correctly: the reference-subset
+check passed and the judge gave grounding 5 of 5. Faithfulness finds no chunk that
+supports a claim that nothing matched, answer relevancy scores any noncommittal reply as
+0.0 by design, and recall against a bare refusal is trivially 1.0. The scores described
+the metrics, not the agent, and pulled two run means down.
+
+Such a turn is now not scored by Ragas at all, the same reasoning as the precision skip
+applied to every metric. The judge and the reference-subset check still grade it.
+`[ragas].no_match_reference = ""` turns the skip off.
+
 ### Tooling choices
 
 | Choice | Replaced | Reason |

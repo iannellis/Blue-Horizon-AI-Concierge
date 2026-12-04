@@ -8,7 +8,6 @@ turns.
 from __future__ import annotations
 
 import logging
-import os
 import statistics
 from functools import cache
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
@@ -407,7 +406,6 @@ def _get_ragas_metrics(
         context_precision, context_recall).
 
     """
-    _ensure_google_api_key_for_ragas()
     ragas_llm = _build_ragas_llm(ragas_cfg)
     ragas_embeddings = _build_ragas_embeddings(ragas_cfg)
     context_precision = ContextPrecision(llm=ragas_llm)
@@ -421,20 +419,6 @@ def _get_ragas_metrics(
         context_precision,
         ContextRecall(llm=ragas_llm),
     )
-
-
-def _ensure_google_api_key_for_ragas() -> None:
-    """Ensure GOOGLE_API_KEY is set for Ragas Gemini providers.
-
-    This mirrors GEMINI_API_KEY into GOOGLE_API_KEY when needed, without
-    changing environment variables if GOOGLE_API_KEY is already present.
-
-    """
-    if os.getenv("GOOGLE_API_KEY"):
-        return
-    gemini_key = os.getenv("GEMINI_API_KEY")
-    if gemini_key:
-        os.environ["GOOGLE_API_KEY"] = gemini_key
 
 
 def _build_ragas_llm(ragas_cfg: RagasConfig) -> InstructorBaseRagasLLM:
@@ -477,6 +461,8 @@ def _build_ragas_embeddings(ragas_cfg: RagasConfig) -> GeminiEmbedding:
 
 def _get_google_genai_client() -> genai.Client:
     """Create a Google GenAI client using environment-based auth.
+
+    The client reads ``GEMINI_API_KEY`` (or ``GOOGLE_API_KEY``) itself.
 
     Returns:
         Initialized Google GenAI client.
@@ -608,14 +594,17 @@ async def _rag_score_turn(  # noqa: PLR0913
 ) -> dict[str, float | None]:
     """Score a single turn using Ragas metrics.
 
-    Context precision is skipped (returned as ``None``, and therefore excluded
-    from the run mean) for turns whose reference is nothing but the "nothing
-    matched" sentinel. Ragas scores context precision by asking the judge
-    whether each chunk was useful in arriving at the *reference* answer, and a
-    bare refusal string carries no content for a chunk to support, so the
-    resulting verdicts reflect judge temperament rather than retrieval quality.
-    References that merely *contain* the sentinel alongside real content (a
-    multi-part question where only one clause had no match) are still scored.
+    A turn whose reference is nothing but the "nothing matched" sentinel is
+    not scored at all: every metric is returned as ``None``, and so excluded
+    from the run means. The correct reply to such a turn is a refusal, which
+    none of the metrics can measure. Faithfulness finds no chunk supporting
+    the claim that nothing matched, Answer relevancy scores a noncommittal
+    reply as 0.0, and Context precision and Context recall have no reference
+    content for a chunk to support, so all four score the scorer rather than
+    the agent. The judge's grounding and quality scores and the deterministic
+    reference-subset check still cover the turn. References that merely
+    *contain* the sentinel alongside real content (a multi-part question
+    where only one clause had no match) are still scored.
 
     Args:
         question: User query string.
@@ -625,7 +614,7 @@ async def _rag_score_turn(  # noqa: PLR0913
         metrics: Tuple of Ragas metrics in the order
             (faithfulness, answer_relevancy, context_precision, context_recall).
         no_match_reference: Sentinel reference text marking a "nothing matched"
-            expectation. Empty disables the context-precision skip.
+            expectation. Empty disables the skip.
         retrying: Retry policy from ``_build_retrying``, copied for each
             metric call. ``None`` makes a single attempt per call.
 
@@ -639,6 +628,10 @@ async def _rag_score_turn(  # noqa: PLR0913
 
     """
     faithfulness, answer_relevancy, context_precision, context_recall = metrics
+    if reference and _rag_reference_is_no_match(reference, no_match_reference):
+        return dict.fromkeys(
+            ("faithfulness", "answer_relevancy", "context_precision", "context_recall"),
+        )
 
     faithfulness_score = await _ascore_with_retry(
         faithfulness,
@@ -657,16 +650,15 @@ async def _rag_score_turn(  # noqa: PLR0913
     context_precision_score: float | None = None
     context_recall_score: float | None = None
     if reference:
-        if not _rag_reference_is_no_match(reference, no_match_reference):
-            context_precision_score = _metric_result_to_float(
-                await _ascore_with_retry(
-                    context_precision,
-                    retrying,
-                    user_input=question,
-                    reference=reference,
-                    retrieved_contexts=contexts,
-                ),
-            )
+        context_precision_score = _metric_result_to_float(
+            await _ascore_with_retry(
+                context_precision,
+                retrying,
+                user_input=question,
+                reference=reference,
+                retrieved_contexts=contexts,
+            ),
+        )
         context_recall_score = _metric_result_to_float(
             await _ascore_with_retry(
                 context_recall,
@@ -682,31 +674,6 @@ async def _rag_score_turn(  # noqa: PLR0913
         "context_precision": context_precision_score,
         "context_recall": context_recall_score,
     }
-
-
-async def _ascore_with_retry(
-    metric: Faithfulness | AnswerRelevancy | ContextPrecision | ContextRecall,
-    retrying: AsyncRetrying | None,
-    **kwargs: Any,  # noqa: ANN401
-) -> object:
-    """Score one Ragas metric, retrying transient Gemini failures.
-
-    Args:
-        metric: The Ragas metric to score.
-        retrying: Template retry policy, or ``None`` for a single attempt.
-        **kwargs: Scoring arguments forwarded to the metric's ``ascore``.
-
-    Returns:
-        The metric's raw result, for ``_metric_result_to_float`` to coerce.
-
-    Raises:
-        Exception: The last error, once it is non-transient or the attempts
-            are used up.
-
-    """
-    if retrying is None:
-        return await metric.ascore(**kwargs)
-    return await retrying.copy()(metric.ascore, **kwargs)
 
 
 def _rag_reference_is_no_match(reference: str, no_match_reference: str) -> bool:
@@ -734,6 +701,31 @@ def _rag_reference_is_no_match(reference: str, no_match_reference: str) -> bool:
         if segment.strip()
     ]
     return bool(segments) and all(segment == sentinel for segment in segments)
+
+
+async def _ascore_with_retry(
+    metric: Faithfulness | AnswerRelevancy | ContextPrecision | ContextRecall,
+    retrying: AsyncRetrying | None,
+    **kwargs: Any,  # noqa: ANN401
+) -> object:
+    """Score one Ragas metric, retrying transient Gemini failures.
+
+    Args:
+        metric: The Ragas metric to score.
+        retrying: Template retry policy, or ``None`` for a single attempt.
+        **kwargs: Scoring arguments forwarded to the metric's ``ascore``.
+
+    Returns:
+        The metric's raw result, for ``_metric_result_to_float`` to coerce.
+
+    Raises:
+        Exception: The last error, once it is non-transient or the attempts
+            are used up.
+
+    """
+    if retrying is None:
+        return await metric.ascore(**kwargs)
+    return await retrying.copy()(metric.ascore, **kwargs)
 
 
 def _metric_result_to_float(value: object) -> float | None:

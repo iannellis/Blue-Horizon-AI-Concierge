@@ -168,6 +168,10 @@ parameterized query (see
 
 **RAG faithfulness** measures whether generated answers stay within the retrieved
 context. **RAG context recall** measures whether all relevant context was retrieved.
+Since these runs, no Ragas metric scores a turn whose reference is only the "nothing
+matched" sentinel (see
+[Design Decisions](../design-decisions.md#ragas-no-longer-scores-a-correct-nothing-matched-reply)),
+which raises faithfulness and answer relevancy relative to the figures above.
 **RAG context precision** uses a hotel-tuned Ragas prompt
 ([`eval/evaluators/_rag_prompts.py`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/evaluators/_rag_prompts.py))
 that credits a retrieved chunk as useful when it answers any one clause of a multi-part

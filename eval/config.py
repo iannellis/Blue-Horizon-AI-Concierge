@@ -213,7 +213,7 @@ class RagasConfig(FrozenModel):
             context-precision prompt with the hotel-tuned variant that scores
             multi-part questions clause by clause.
         no_match_reference: Reference answer text marking a turn whose expected
-            answer is "nothing matched". Context precision is skipped for turns
+            answer is "nothing matched". No Ragas metric is scored for turns
             whose reference consists solely of this sentinel. Empty disables
             the skip.
         retry_attempts: Total attempts per metric call, counting the first,

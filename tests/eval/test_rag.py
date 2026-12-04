@@ -162,8 +162,8 @@ def _make_metrics() -> tuple[_StubMetric, _StubMetric, _StubMetric, _StubMetric]
     return (_StubMetric(1.0), _StubMetric(0.9), _StubMetric(0.8), _StubMetric(0.7))
 
 
-def test_no_match_reference_skips_context_precision_only() -> None:
-    """Precision is skipped for a pure no-match turn; recall still runs."""
+def test_no_match_reference_skips_every_metric() -> None:
+    """A pure no-match turn calls no metric and scores None for all four."""
     metrics = _make_metrics()
     scores = asyncio.run(
         _rag_score_turn(
@@ -175,10 +175,31 @@ def test_no_match_reference_skips_context_precision_only() -> None:
             no_match_reference=SENTINEL,
         ),
     )
-    assert scores["context_precision"] is None
-    assert metrics[2].calls == 0
-    assert scores["context_recall"] == pytest.approx(0.7)
-    assert metrics[3].calls == 1
+    assert all(score is None for score in scores.values())
+    assert set(scores) == {
+        "faithfulness",
+        "answer_relevancy",
+        "context_precision",
+        "context_recall",
+    }
+    assert all(metric.calls == 0 for metric in metrics)
+
+
+def test_empty_sentinel_scores_a_no_match_turn() -> None:
+    """With no_match_reference empty, the skip is off and every metric runs."""
+    metrics = _make_metrics()
+    scores = asyncio.run(
+        _rag_score_turn(
+            question="I need a 15-minute dining option under $10.",
+            answer="I could not find exactly what you requested.",
+            contexts=["Room service is available 24/7."],
+            reference=SENTINEL,
+            metrics=metrics,  # type: ignore[arg-type]
+            no_match_reference="",
+        ),
+    )
+    assert all(score is not None for score in scores.values())
+    assert all(metric.calls == 1 for metric in metrics)
 
 
 def test_mixed_reference_still_scores_context_precision() -> None:

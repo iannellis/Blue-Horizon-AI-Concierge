@@ -331,10 +331,12 @@ behavior.
 
 ### Known issue: sentinel-bundled compound references
 
-`eval_rag_metrics_info_turns` skips context-precision scoring for turns whose reference
-is *entirely* the "nothing matched" sentinel (`_rag_reference_is_no_match`), because a
-bare refusal string carries no content for a retrieved chunk to support, so the judge's
-verdict reflects its own temperament rather than retrieval quality.
+`eval_rag_metrics_info_turns` scores no Ragas metric for turns whose reference is
+*entirely* the "nothing matched" sentinel (`_rag_reference_is_no_match`). For context
+precision, a bare refusal string carries no content for a retrieved chunk to support, so
+the judge's verdict reflects its own temperament rather than retrieval quality. The
+other three metrics fail the same way (see
+[`[ragas].no_match_reference`](harness.md#configuration)).
 
 A compound reference that *mixes* the sentinel with a real answer - a multi-part
 question where only one clause had no match - is deliberately left eligible, since the

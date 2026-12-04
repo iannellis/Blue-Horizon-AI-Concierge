@@ -1643,6 +1643,25 @@ A retried trim that already landed was refused with "Trim end must fall strictly
 the existing stay", which reads as if the guest asked for a bad date. `resolve_trim` now
 says the change has already been made.
 
+### Answer relevancy embeds through our own class, not Ragas's Google provider
+
+**Status:** adopted.
+
+google-genai 1.72.0 began merging a list of strings passed to `embed_content` into one
+input for multimodal embedding models, `gemini-embedding-2` among them, and returning a
+single vector. Ragas's Google provider passes exactly such a list, and `AnswerRelevancy`
+reshapes the result without checking the count, so the metric silently scored near zero.
+The fix at the time was to pin google-genai below 1.72.0.
+
+That pin could not be lifted by waiting. As of google-genai 3.7.0 the merge is
+documented as intended for multimodal models, and Ragas 0.4.4's Google provider and
+`AnswerRelevancy` are unchanged. The pin was leaving the eval stack two major versions
+behind. `GeminiEmbedding` in `eval/evaluators/_rag.py` now wraps each text in its own
+`Content`, which the SDK keeps separate, and raises if the number of vectors returned
+differs from the number of texts sent. Against the live API, a three-text batch returned
+three vectors identical to three single calls. A future change in SDK behavior now
+fails the run instead of skewing a score.
+
 ### Tooling choices
 
 | Choice | Replaced | Reason |

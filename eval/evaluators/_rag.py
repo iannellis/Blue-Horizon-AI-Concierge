@@ -16,12 +16,9 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 
 from google import genai
 from google.genai import errors as genai_errors
+from google.genai import types as genai_types
 from pydantic import BaseModel
-from ragas.embeddings.base import (
-    BaseRagasEmbedding,
-    BaseRagasEmbeddings,
-    embedding_factory,
-)
+from ragas.embeddings.base import BaseRagasEmbedding
 from ragas.llms.base import InstructorBaseRagasLLM, llm_factory
 from ragas.metrics.collections import (
     AnswerRelevancy,
@@ -125,6 +122,161 @@ class AsyncFromSyncInstructorLLM(InstructorBaseRagasLLM):
             prompt,
             response_model,
         )
+
+
+class GeminiEmbedding(BaseRagasEmbedding):
+    """Ragas embeddings over google-genai that return one vector per text.
+
+    Ragas's own Google provider passes ``embed_content`` a bare list of
+    strings. For multimodal models such as gemini-embedding-2, google-genai
+    merges such a list into a single input and returns one vector, which
+    ``AnswerRelevancy`` reshapes without complaint into a corrupt matrix.
+    Wrapping each text in its own ``Content`` keeps them separate, and the
+    count check turns any future change in that behavior into an error
+    instead of a silently wrong score.
+
+    """
+
+    def __init__(self, *, client: genai.Client, model: str) -> None:
+        """Initialize the embeddings with a client and model name.
+
+        Args:
+            client: Google GenAI client used for every call.
+            model: Embedding model name, such as ``gemini-embedding-2``.
+
+        """
+        super().__init__()
+        self._client = client
+        self._model = model
+
+    def embed_text(self, text: str, **kwargs: Any) -> list[float]:  # noqa: ANN401
+        """Embed one text.
+
+        Args:
+            text: Text to embed.
+            **kwargs: Accepted for interface compatibility and ignored.
+
+        Returns:
+            The text's embedding vector.
+
+        Raises:
+            RuntimeError: If the API does not return exactly one vector.
+
+        """
+        return self.embed_texts([text], **kwargs)[0]
+
+    def embed_texts(
+        self,
+        texts: list[str],
+        **kwargs: Any,  # noqa: ANN401, ARG002
+    ) -> list[list[float]]:
+        """Embed several texts in one call.
+
+        Args:
+            texts: Texts to embed.
+            **kwargs: Accepted for interface compatibility and ignored.
+
+        Returns:
+            One embedding vector per text, in input order.
+
+        Raises:
+            RuntimeError: If the API returns a different number of vectors
+                than texts were sent.
+
+        """
+        if not texts:
+            return []
+        response = self._client.models.embed_content(
+            model=self._model,
+            contents=_texts_as_contents(texts),
+        )
+        return _vectors_from_response(response, expected=len(texts))
+
+    async def aembed_text(self, text: str, **kwargs: Any) -> list[float]:  # noqa: ANN401
+        """Embed one text asynchronously.
+
+        Args:
+            text: Text to embed.
+            **kwargs: Accepted for interface compatibility and ignored.
+
+        Returns:
+            The text's embedding vector.
+
+        Raises:
+            RuntimeError: If the API does not return exactly one vector.
+
+        """
+        return (await self.aembed_texts([text], **kwargs))[0]
+
+    async def aembed_texts(
+        self,
+        texts: list[str],
+        **kwargs: Any,  # noqa: ANN401, ARG002
+    ) -> list[list[float]]:
+        """Embed several texts in one asynchronous call.
+
+        Args:
+            texts: Texts to embed.
+            **kwargs: Accepted for interface compatibility and ignored.
+
+        Returns:
+            One embedding vector per text, in input order.
+
+        Raises:
+            RuntimeError: If the API returns a different number of vectors
+                than texts were sent.
+
+        """
+        if not texts:
+            return []
+        response = await self._client.aio.models.embed_content(
+            model=self._model,
+            contents=_texts_as_contents(texts),
+        )
+        return _vectors_from_response(response, expected=len(texts))
+
+
+def _texts_as_contents(texts: list[str]) -> list[genai_types.Content]:
+    """Wrap each text in its own ``Content`` so none are merged.
+
+    Args:
+        texts: Texts to wrap.
+
+    Returns:
+        One single-part ``Content`` per text.
+
+    """
+    return [genai_types.Content(parts=[genai_types.Part(text=text)]) for text in texts]
+
+
+def _vectors_from_response(
+    response: genai_types.EmbedContentResponse,
+    *,
+    expected: int,
+) -> list[list[float]]:
+    """Extract embedding vectors, checking there is one per input.
+
+    Args:
+        response: Response from ``embed_content``.
+        expected: Number of texts that were sent.
+
+    Returns:
+        The embedding vectors, in input order.
+
+    Raises:
+        RuntimeError: If the count of vectors differs from ``expected`` or a
+            vector is missing its values.
+
+    """
+    embeddings = response.embeddings or []
+    vectors = [list(embedding.values or []) for embedding in embeddings]
+    if len(vectors) != expected or not all(vectors):
+        msg = (
+            f"Gemini returned {len(vectors)} embeddings for {expected} texts; "
+            "refusing to score with a misaligned embedding matrix."
+        )
+        raise RuntimeError(msg)
+    return vectors
 
 
 async def eval_rag_metrics_info_turns(
@@ -305,7 +457,7 @@ def _get_ragas_metrics(
     config change between runs picks up fresh metric instances rather than
     reusing stale ones. Every constructor this calls (``Faithfulness``,
     ``AnswerRelevancy``, ``ContextPrecision``, ``ContextRecall``,
-    ``llm_factory``, ``embedding_factory``) is synchronous, so caching needs
+    ``llm_factory``, ``GeminiEmbedding``) is synchronous, so caching needs
     no lock: `functools.cache` is a single-threaded, GIL-protected dict lookup,
     and this module has no thread pool crossing it.
 
@@ -319,7 +471,7 @@ def _get_ragas_metrics(
     """
     _ensure_google_api_key_for_ragas()
     ragas_llm = _build_ragas_llm(ragas_cfg)
-    ragas_embeddings = _ensure_base_embedding(_build_ragas_embeddings(ragas_cfg))
+    ragas_embeddings = _build_ragas_embeddings(ragas_cfg)
     context_precision = ContextPrecision(llm=ragas_llm)
     if ragas_cfg.custom_precision_prompt:
         # Ragas reads the prompt off the instance at scoring time, so
@@ -367,27 +519,23 @@ def _build_ragas_llm(ragas_cfg: RagasConfig) -> InstructorBaseRagasLLM:
     return AsyncFromSyncInstructorLLM(sync_llm=sync_llm)
 
 
-def _build_ragas_embeddings(
-    ragas_cfg: RagasConfig,
-) -> BaseRagasEmbeddings | BaseRagasEmbedding:
+def _build_ragas_embeddings(ragas_cfg: RagasConfig) -> GeminiEmbedding:
     """Build the Ragas embeddings configured for Gemini.
 
     Args:
         ragas_cfg: Ragas configuration with embedding model settings.
 
     Returns:
-        Ragas embeddings instance configured for the Gemini provider.
+        Embeddings that return one vector per text, as AnswerRelevancy needs.
 
     """
-    client = _get_google_genai_client()
-    return embedding_factory(
-        provider="google",
+    return GeminiEmbedding(
+        client=_get_google_genai_client(),
         model=ragas_cfg.embedding_model,
-        client=client,
     )
 
 
-def _get_google_genai_client() -> object:
+def _get_google_genai_client() -> genai.Client:
     """Create a Google GenAI client using environment-based auth.
 
     Returns:
@@ -395,27 +543,6 @@ def _get_google_genai_client() -> object:
 
     """
     return genai.Client()
-
-
-def _ensure_base_embedding(
-    embeddings: BaseRagasEmbeddings | BaseRagasEmbedding,
-) -> BaseRagasEmbedding:
-    """Ensure the Ragas embeddings object matches BaseRagasEmbedding.
-
-    Args:
-        embeddings: Embeddings instance returned by the factory.
-
-    Returns:
-        Embeddings instance narrowed to BaseRagasEmbedding.
-
-    Raises:
-        RuntimeError: If the embeddings type is incompatible with metrics.
-
-    """
-    if isinstance(embeddings, BaseRagasEmbedding):
-        return embeddings
-    msg = "Ragas embeddings must be BaseRagasEmbedding for AnswerRelevancy."
-    raise RuntimeError(msg)
 
 
 def _build_retrying(ragas_cfg: RagasConfig) -> AsyncRetrying:

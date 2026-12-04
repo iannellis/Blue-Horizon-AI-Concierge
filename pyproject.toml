@@ -49,20 +49,11 @@ eval = [
     "huggingface_hub (>=1.30.0,<2.0.0)",  # HfApi.restart_space, nightly-reset.yml only
     "langchain-google-genai (>=4.2.0,<5.0.0)",
     "pytest (>=8.0.0,<9.0.0)",
-    "ragas (==0.4.3)",  # fixed so tests don't change due to version changes
-    "langchain-community (>=0.4.1,<0.4.2)",  # 0.4.2 drops chat_models.vertexai, which ragas==0.4.3 still imports
-    # google-genai 1.72.0 added gemini-embedding-2-specific handling to
-    # Models.embed_content() that runs a bare list[str] through the
-    # generate_content content-normalizer, collapsing it into one multi-part
-    # Content before the batch-embed path sees it -- so embed_content(
-    # contents=[N strings]) silently returns 1 embedding instead of N for
-    # this model family specifically (text-embedding-004 and
-    # gemini-embedding-001 are unaffected). ragas==0.4.3's AnswerRelevancy
-    # reshapes the result without validating the count, so it silently
-    # corrupts the embedding matrix instead of raising -- zeroing that
-    # metric. Pin below the 1.72.0 break until ragas is re-verified against
-    # a newer release.
-    "google-genai (>=1.65.0,<1.72.0)",
+    "ragas (==0.4.4)",  # fixed so tests don't change due to version changes
+    # Since 1.72.0, embed_content merges a list of strings into one input for
+    # multimodal models such as gemini-embedding-2. eval/evaluators/_rag.py's
+    # GeminiEmbedding sends whole Content objects and checks the count instead.
+    "google-genai (>=3.7.0,<4.0.0)",
 ]
 notebook = [
     "ipykernel (>=7.1.0,<8.0.0)",

@@ -3,23 +3,26 @@
 Covers the no-match reference sentinel check that gates context-precision
 scoring, the custom context-precision prompt's structural compatibility with
 Ragas, _rag_score_turn's skip behaviour via stub metric objects, and the retry
-policy applied to transient Gemini failures.
+policy applied to transient Gemini failures, and GeminiEmbedding's one
+vector per text guarantee.
 """
 
 # ruff: noqa: S101
 
 import asyncio
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from google.genai import errors as genai_errors
+from google.genai import types as genai_types
 from ragas.metrics.collections.context_precision.util import (
     ContextPrecisionInput,
     ContextPrecisionOutput,
 )
-from tenacity import AsyncRetrying
 
 from eval.config import RagasConfig
 from eval.evaluators._rag import (
+    GeminiEmbedding,
     _build_retrying,
     _is_transient_gemini_error,
     _metric_result_to_float,
@@ -30,6 +33,10 @@ from eval.evaluators._rag import (
 )
 from eval.evaluators._rag_prompts import PartialCoverageContextPrecisionPrompt
 from eval.models import ExampleTurn, TurnOutput
+
+if TYPE_CHECKING:
+    from google import genai
+    from tenacity import AsyncRetrying
 
 SENTINEL = "I could not find exactly what you requested"
 EXPECTED_EXAMPLE_COUNT = 4
@@ -441,3 +448,155 @@ def test_nan_metric_result_is_none_not_zero() -> None:
     """Ragas' NaN becomes None, so it stays out of the mean instead of 0.0."""
     assert _metric_result_to_float(float("nan")) is None
     assert _metric_result_to_float(0.5) == pytest.approx(0.5)
+
+
+# ---------------------------------------------------------------------------
+# GeminiEmbedding
+# ---------------------------------------------------------------------------
+
+EMBEDDING_TEXTS = ["What time is checkout?", "Is there a pool?", "Pets?"]
+
+
+class _FakeModels:
+    """Stand-in for ``client.models`` returning a fixed number of vectors."""
+
+    def __init__(self, vector_count: int) -> None:
+        """Store how many vectors each call returns.
+
+        Args:
+            vector_count: Number of embeddings in every response.
+
+        """
+        self.vector_count = vector_count
+        self.calls: list[list[genai_types.Content]] = []
+
+    def embed_content(
+        self,
+        *,
+        model: str,  # noqa: ARG002
+        contents: list[genai_types.Content],
+    ) -> genai_types.EmbedContentResponse:
+        """Record the call and return ``vector_count`` distinct vectors.
+
+        Args:
+            model: Embedding model name, unused.
+            contents: Contents the caller sent.
+
+        Returns:
+            A response whose i-th vector is ``[i, i]``.
+
+        """
+        self.calls.append(contents)
+        return genai_types.EmbedContentResponse(
+            embeddings=[
+                genai_types.ContentEmbedding(values=[float(i), float(i)])
+                for i in range(self.vector_count)
+            ],
+        )
+
+
+class _FakeAsyncModels(_FakeModels):
+    """Async stand-in for ``client.aio.models``."""
+
+    async def embed_content(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self,
+        *,
+        model: str,
+        contents: list[genai_types.Content],
+    ) -> genai_types.EmbedContentResponse:
+        """Return the same response as the sync fake.
+
+        Args:
+            model: Embedding model name, unused.
+            contents: Contents the caller sent.
+
+        Returns:
+            A response whose i-th vector is ``[i, i]``.
+
+        """
+        return _FakeModels.embed_content(self, model=model, contents=contents)
+
+
+class _FakeAio:
+    """Stand-in for ``client.aio``."""
+
+    def __init__(self, vector_count: int) -> None:
+        """Build the async models fake.
+
+        Args:
+            vector_count: Number of embeddings in every response.
+
+        """
+        self.models = _FakeAsyncModels(vector_count)
+
+
+class _FakeClient:
+    """Stand-in for ``genai.Client`` with sync and async embed_content."""
+
+    def __init__(self, vector_count: int) -> None:
+        """Build the sync and async fakes.
+
+        Args:
+            vector_count: Number of embeddings in every response.
+
+        """
+        self.models = _FakeModels(vector_count)
+        self.aio = _FakeAio(vector_count)
+
+
+def _embedding(vector_count: int) -> tuple[GeminiEmbedding, _FakeClient]:
+    """Build a GeminiEmbedding over a fake client.
+
+    Args:
+        vector_count: Number of embeddings the fake returns per call.
+
+    Returns:
+        The embeddings object and the fake client behind it.
+
+    """
+    client = _FakeClient(vector_count)
+    embedding = GeminiEmbedding(
+        client=cast("genai.Client", client),
+        model="gemini-embedding-2",
+    )
+    return embedding, client
+
+
+def test_each_text_is_sent_as_its_own_content() -> None:
+    """Texts go out as separate Contents, so the SDK cannot merge them."""
+    embedding, client = _embedding(len(EMBEDDING_TEXTS))
+    vectors = embedding.embed_texts(EMBEDDING_TEXTS)
+    sent = client.models.calls[0]
+    assert all(isinstance(content, genai_types.Content) for content in sent)
+    assert [content.parts[0].text for content in sent if content.parts] == (
+        EMBEDDING_TEXTS
+    )
+    assert vectors == [[float(i), float(i)] for i in range(len(EMBEDDING_TEXTS))]
+
+
+@pytest.mark.parametrize("vector_count", [1, len(EMBEDDING_TEXTS) + 1])
+def test_vector_count_mismatch_raises(vector_count: int) -> None:
+    """A response with the wrong vector count fails instead of misaligning."""
+    embedding, _ = _embedding(vector_count)
+    with pytest.raises(RuntimeError, match="embeddings for"):
+        embedding.embed_texts(EMBEDDING_TEXTS)
+
+
+def test_async_vector_count_mismatch_raises() -> None:
+    """The async batch path applies the same count check."""
+    embedding, _ = _embedding(1)
+    with pytest.raises(RuntimeError, match="embeddings for"):
+        asyncio.run(embedding.aembed_texts(EMBEDDING_TEXTS))
+
+
+def test_async_single_text_returns_one_vector() -> None:
+    """aembed_text returns the lone vector of a one-text batch."""
+    embedding, _ = _embedding(1)
+    assert asyncio.run(embedding.aembed_text("Is there a pool?")) == [0.0, 0.0]
+
+
+def test_empty_batch_makes_no_call() -> None:
+    """An empty list returns no vectors without calling the API."""
+    embedding, client = _embedding(0)
+    assert embedding.embed_texts([]) == []
+    assert client.models.calls == []

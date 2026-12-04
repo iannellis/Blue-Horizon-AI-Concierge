@@ -51,9 +51,9 @@ class RequirementsTarget:
 REQUIREMENTS_TARGETS = (
     # Mirrors the old `poetry export --with ui`.
     RequirementsTarget(groups=("ui",), output_path=Path("deploy/requirements.txt")),
-    # Mirrors the old `poetry export --with ui,eval`.
+    # Installed by CI. `mcp` lets the db_integration tests import the MCP server.
     RequirementsTarget(
-        groups=("ui", "eval"), output_path=Path("eval/requirements.txt"),
+        groups=("ui", "eval", "mcp"), output_path=Path("eval/requirements.txt"),
     ),
     # Installed by Prefect Horizon for the MCP server.
     RequirementsTarget(

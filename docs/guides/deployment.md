@@ -125,10 +125,10 @@ changes (detect changed paths)
    |
    +-- unit-tests ................ blue_horizon/, eval/, ui/, tests/ changed
    |
-   +-- db-integration-tests ...... eval/ or blue_horizon/ changed
+   +-- db-integration-tests ...... blue_horizon/, eval/, mcp_server/, tests/ changed
    |      resets the Development Neon branch, then runs -m db_integration
    |
-   +-- eval ...................... needs: db-integration-tests
+   +-- eval ...................... eval/ or blue_horizon/ changed; needs: db-integration-tests
    |      resets the branch again, runs the smoke eval,
    |      then ci_check against the pinned baseline
    |
@@ -187,7 +187,7 @@ Variables: `LANGSMITH_TRACING`, `LANGCHAIN_PROJECT`, `HF_SPACE`.
 ## Updating the pinned requirements files
 
 `deploy/requirements.txt` (the `ui` group, installed by the `Dockerfile`) and
-`eval/requirements.txt` (the `ui` and `eval` groups, installed by the CI workflows) are
+`eval/requirements.txt` (the `ui`, `eval`, and `mcp` groups, installed by the CI workflows; `mcp` lets the DB tests import the MCP server) are
 generated from `uv.lock`, as is `mcp_server/requirements.txt` (the `mcp` group alone,
 without the project's dependencies, installed by Prefect Horizon). Do not edit them by hand. After changing dependencies in
 `pyproject.toml`, refresh the lock file and regenerate both:

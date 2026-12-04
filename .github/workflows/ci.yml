@@ -5,10 +5,10 @@
 #   2. If blue_horizon/, eval/, ui/, or tests/ changed: run the pytest unit
 #      test suite (no secrets required, `db_integration`-marked tests
 #      excluded).
-#   3. If eval/ or blue_horizon/ changed: reset the shared Development Neon
-#      branch, then run the `db_integration`-marked tests against it (role
-#      privileges, write_ops, and API-level behavior that need a real
-#      Postgres). This runs before the eval job below, sequenced by `needs:`,
+#   3. If blue_horizon/, eval/, mcp_server/, or tests/ changed: reset the
+#      shared Development Neon branch, then run the `db_integration`-marked
+#      tests against it (role privileges, write_ops, the MCP server, and
+#      API-level behavior that need a real Postgres). This runs before the eval job below, sequenced by `needs:`,
 #      so the two never mutate the same branch concurrently.
 #   4. If eval/ or blue_horizon/ changed and step 3 passed or was skipped:
 #      run the smoke eval and compare aggregated metric scores
@@ -74,6 +74,7 @@ on:
       - "eval/**"
       - "!eval/README.md"
       - "blue_horizon/**"
+      - "mcp_server/**"
       - "deploy/**"
       - "ui/**"
       - "tests/**"
@@ -87,6 +88,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       unit_tests: ${{ steps.filter.outputs.unit_tests }}
+      db_tests: ${{ steps.filter.outputs.db_tests }}
       eval: ${{ steps.filter.outputs.eval }}
       deploy: ${{ steps.filter.outputs.deploy }}
     steps:
@@ -103,6 +105,13 @@ jobs:
               - 'tests/**'
               - 'pyproject.toml'
               - 'uv.lock'
+            # Separate from `eval` so a change to the MCP server or a test
+            # alone runs the DB tests without paying for a smoke eval.
+            db_tests:
+              - 'eval/**'
+              - 'blue_horizon/**'
+              - 'mcp_server/**'
+              - 'tests/**'
             eval:
               - 'eval/**'
               - 'blue_horizon/**'
@@ -144,7 +153,7 @@ jobs:
   db-integration-tests:
     name: DB-backed tests (Development branch)
     needs: changes
-    if: needs.changes.outputs.eval == 'true' || github.event_name == 'workflow_dispatch'
+    if: needs.changes.outputs.db_tests == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment: Testing
 

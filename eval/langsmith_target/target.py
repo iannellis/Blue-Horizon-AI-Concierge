@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from blue_horizon.config import load_app_config
 from eval.langsmith_target._callback import EvalCaptureCallback
+from eval.models import CONFIRM_TOOL
 from eval.orchestration import (
     auto_confirm_pending_proposal,
     extract_assistant_text_from_result,
@@ -35,6 +36,11 @@ _ROUTE_KEY = "route"  # key from orchestration.py
 # `propose_*` call is left pending rather than always committed -- the only
 # way to represent abandonment or supersession without a browser.
 _NO_AUTO_CONFIRM_TAG = "no_auto_confirm"
+
+# Replaced in a turn's text by the confirmation number of the case's most
+# recent auto-confirmed booking. The app authors that number at confirm time,
+# so a dataset cannot spell it out in advance.
+_CONFIRMATION_NUMBER_PLACEHOLDER = "{confirmation_number}"
 
 
 def _customer_id_for_case(case_id: str, seeded_customer_count: int) -> int:
@@ -73,6 +79,10 @@ async def run_example(
     turn's proposal pending so a case can model abandonment or supersession
     instead of a completed write.
 
+    A turn may contain `{confirmation_number}`, which is replaced by the
+    confirmation number of the most recent booking this case confirmed, so a
+    later turn can refer to it the way a guest would.
+
     Args:
         example: LangSmith dataset example input containing case_id, turns, and tags.
         cfg: Evaluation configuration for orchestration setup.
@@ -99,9 +109,14 @@ async def run_example(
     customer_id = _customer_id_for_case(case_id, seeded_customer_count)
 
     turn_outputs: list[dict[str, Any]] = []
+    confirmation_number: str | None = None
 
     for turn_index, turn in enumerate(turns):
         user_text = str(turn["user"])
+        if confirmation_number is not None:
+            user_text = user_text.replace(
+                _CONFIRMATION_NUMBER_PLACEHOLDER, confirmation_number,
+            )
         callback = EvalCaptureCallback()
         tags = ["eval", f"case:{case_id}", f"turn:{turn_index}", *case_tags]
         metadata = {
@@ -127,6 +142,9 @@ async def run_example(
                 thread_id=thread_id,
                 customer_id=customer_id,
                 callback=callback,
+            )
+            confirmation_number = (
+                _booked_confirmation_number(callback) or confirmation_number
             )
         latency_ms = (asyncio.get_running_loop().time() - _t0) * 1000.0
 
@@ -157,6 +175,25 @@ async def run_example(
         "turn_outputs": turn_outputs,
         "case_tags": case_tags,
     }
+
+
+def _booked_confirmation_number(callback: EvalCaptureCallback) -> str | None:
+    """Return the confirmation number of a booking confirmed during a turn.
+
+    Args:
+        callback: The turn's capture callback, after auto-confirm ran.
+
+    Returns:
+        str | None: The number from the turn's confirmed `book` write, or
+            None if the turn confirmed no booking.
+
+    """
+    for entry in callback.tool_summary:
+        if entry.get("tool") == CONFIRM_TOOL and entry.get("action") == "book":
+            number = entry.get("result", {}).get("confirmation_number")
+            if number:
+                return str(number)
+    return None
 
 
 async def ensure_orchestration_ready(cfg: EvalConfig) -> OrchestrationManager:

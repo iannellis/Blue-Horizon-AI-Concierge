@@ -1,15 +1,15 @@
 {
   "dataset_file": "eval/datasets/hotel_agent_eval_full.jsonl",
-  "num_cases": 253,
+  "num_cases": 255,
   "distribution": {
     "info_only": 84,
-    "rooms_only": 96,
+    "rooms_only": 98,
     "mixed": 73
   },
   "turn_counts": {
-    "total_turns": 592,
+    "total_turns": 595,
     "info_turns": 220,
-    "rooms_turns": 321,
+    "rooms_turns": 324,
     "refuse_turns": 45,
     "split_turns": 8,
     "labeled_filter_turns": 43,

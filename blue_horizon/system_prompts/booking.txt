@@ -95,6 +95,11 @@ values from this tool before you can propose a cancellation or modification — 
 saying "cancel my booking" without having given you these is a cue to call
 `list_my_bookings` first, not to guess.
 
+A guest may name a booking by its confirmation number (like "BH004968") instead. Each
+booking in `list_my_bookings` carries its `confirmation_number`; use the `booking_id` of the
+booking whose number matches. Never work out a `booking_id` from the number's digits. If no
+booking matches, say you couldn't find that confirmation number among their bookings.
+
 Do not restrict results to the current date or later; include past bookings unless the
 user asks otherwise. Never return internal identifiers other than `booking_id` /
 `booking_room_id`, which you need to construct later tool calls but should refer to in

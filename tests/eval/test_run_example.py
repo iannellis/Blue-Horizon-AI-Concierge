@@ -14,6 +14,8 @@ from eval.langsmith_target import target
 if TYPE_CHECKING:
     import pytest
 
+    from eval.langsmith_target._callback import EvalCaptureCallback
+
 _REFUSAL = "I'm sorry, I cannot help with that query."
 
 
@@ -59,3 +61,47 @@ def test_turn_outputs_carry_graph_state(monkeypatch: pytest.MonkeyPatch) -> None
     assert second["route_pred"] == "info"
     assert not second["assistant_text"]
     assert second["turn_error"] == "timeout"
+
+
+def test_confirmation_number_placeholder_is_filled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A later turn's `{confirmation_number}` gets the number an earlier turn booked.
+
+    Args:
+        monkeypatch: Pytest fixture used to swap in a fake manager and confirm.
+
+    """
+    manager = MagicMock()
+    manager.ainvoke = AsyncMock(
+        return_value={"messages": [AIMessage(content="ok")], "route": "booking"},
+    )
+    monkeypatch.setattr(
+        target, "ensure_orchestration_ready", AsyncMock(return_value=manager),
+    )
+
+    async def fake_confirm(
+        *_args: object, callback: EvalCaptureCallback, **_kwargs: object,
+    ) -> None:
+        if manager.ainvoke.await_count == 1:
+            callback.capture_confirm_result(
+                action="book",
+                already_confirmed=False,
+                result={"confirmation_number": "BH000042"},
+                receipt_text="Booking confirmed.",
+            )
+
+    monkeypatch.setattr(target, "auto_confirm_pending_proposal", fake_confirm)
+    example = {
+        "case_id": "case_x",
+        "turns": [
+            {"user": "Book room 0307."},
+            {"user": "Cancel {confirmation_number}."},
+        ],
+        "tags": [],
+    }
+
+    asyncio.run(target.run_example(example, cfg=MagicMock()))
+
+    sent = [c.kwargs["user_text"] for c in manager.ainvoke.await_args_list]
+    assert sent == ["Book room 0307.", "Cancel BH000042."]

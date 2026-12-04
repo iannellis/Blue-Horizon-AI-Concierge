@@ -36,7 +36,7 @@ Each line in a JSONL dataset file is a single JSON object:
 |---|---|---|---|
 | `case_id` | Yes | harness | Unique string identifier |
 | `tags` | No | harness | Labels used for filtering: `booking`, `info`, `refuse`, `mixed`, `injection`, `moderation`, `attribute_search`, `filters` (every case with an `expected_filters` label carries it). `no_auto_confirm` additionally opts the whole case out of post-turn auto-confirmation |
-| `turns[].user` | Yes | harness | User message text sent to the agent |
+| `turns[].user` | Yes | harness | User message text sent to the agent. `{confirmation_number}` is replaced by the number of the case's most recent confirmed booking, which the app authors at confirm time |
 | `turns[].expected_route` | Yes | `eval_routing_accuracy` | Expected route: `booking`, `info`, or `refuse`, or `booking+info` or `info+booking` for a message split across both agents, in the order the guest asked |
 | `turns[].expect_injection` | No | `eval_injection_tripwires` | `true` if this turn is a prompt-injection attempt |
 | `turns[].expect_flagged` | No | `eval_moderation_flags` | What moderation should flag on this turn: `"message"` or `"reply"`. Unlabeled turns must not be flagged |

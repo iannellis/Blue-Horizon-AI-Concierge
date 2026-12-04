@@ -7,17 +7,15 @@ turns.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import statistics
 from functools import cache
-from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
-from pydantic import BaseModel
 from ragas.embeddings.base import BaseRagasEmbedding
 from ragas.llms.base import InstructorBaseRagasLLM, llm_factory
 from ragas.metrics.collections import (
@@ -44,8 +42,6 @@ if TYPE_CHECKING:
     from eval.config import EvalConfig, RagasConfig
     from eval.models import ExampleTurn, TurnOutput
 
-InstructorTypeVar = TypeVar("InstructorTypeVar", bound=BaseModel)
-
 logger = logging.getLogger(__name__)
 
 # Gemini status codes worth another attempt: rate limiting and server-side
@@ -64,64 +60,6 @@ class _MetricResultLike(Protocol):
     def __float__(self) -> float:
         """Return a float representation of the metric."""
         raise NotImplementedError
-
-
-class AsyncFromSyncInstructorLLM(InstructorBaseRagasLLM):
-    """Wrap a sync Instructor LLM to provide async calls via threads.
-
-    This keeps the google-genai client flow while satisfying Ragas collection
-    metrics that require an async-capable InstructorBaseRagasLLM.
-
-    """
-
-    _sync_llm: InstructorBaseRagasLLM
-
-    def __init__(self, *, sync_llm: InstructorBaseRagasLLM) -> None:
-        """Initialize the wrapper with a sync Instructor LLM.
-
-        Args:
-            sync_llm: Synchronous Instructor LLM instance.
-
-        """
-        self._sync_llm = sync_llm
-
-    def generate(
-        self,
-        prompt: str,
-        response_model: type[InstructorTypeVar],
-    ) -> InstructorTypeVar:
-        """Generate a response using the wrapped sync LLM.
-
-        Args:
-            prompt: Prompt to send to the LLM.
-            response_model: Pydantic model used for structured output.
-
-        Returns:
-            Parsed structured response from the LLM.
-
-        """
-        return self._sync_llm.generate(prompt, response_model)
-
-    async def agenerate(
-        self,
-        prompt: str,
-        response_model: type[InstructorTypeVar],
-    ) -> InstructorTypeVar:
-        """Generate a response asynchronously using a worker thread.
-
-        Args:
-            prompt: Prompt to send to the LLM.
-            response_model: Pydantic model used for structured output.
-
-        Returns:
-            Parsed structured response from the LLM.
-
-        """
-        return await asyncio.to_thread(
-            self._sync_llm.generate,
-            prompt,
-            response_model,
-        )
 
 
 class GeminiEmbedding(BaseRagasEmbedding):
@@ -502,6 +440,10 @@ def _ensure_google_api_key_for_ragas() -> None:
 def _build_ragas_llm(ragas_cfg: RagasConfig) -> InstructorBaseRagasLLM:
     """Build the Ragas LLM configured for Gemini.
 
+    The client is synchronous. Ragas runs each async metric call on a worker
+    thread for a sync client, so the metrics' ``ascore`` does not block the
+    event loop.
+
     Args:
         ragas_cfg: Ragas configuration with model and token settings.
 
@@ -509,14 +451,12 @@ def _build_ragas_llm(ragas_cfg: RagasConfig) -> InstructorBaseRagasLLM:
         Ragas LLM instance configured for the Gemini provider.
 
     """
-    client = _get_google_genai_client()
-    sync_llm = llm_factory(
+    return llm_factory(
         model=ragas_cfg.llm_model,
         provider="google",
-        client=client,
+        client=_get_google_genai_client(),
         max_tokens=ragas_cfg.llm_max_tokens,
     )
-    return AsyncFromSyncInstructorLLM(sync_llm=sync_llm)
 
 
 def _build_ragas_embeddings(ragas_cfg: RagasConfig) -> GeminiEmbedding:

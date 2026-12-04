@@ -1,0 +1,172 @@
+{
+  "users": 50,
+  "ops_per_user": 5,
+  "max_concurrency": 50,
+  "total_ops": 250,
+  "elapsed_s": 73.116,
+  "ops_per_s": 3.419,
+  "latency_ms": {
+    "mean": 11242.76,
+    "median": 11394.22,
+    "p95": 14217.17
+  },
+  "outcomes": {
+    "success": {
+      "count": 92,
+      "rate": 0.368
+    },
+    "conflict": {
+      "count": 158,
+      "rate": 0.632
+    },
+    "error": {
+      "count": 0,
+      "rate": 0.0
+    }
+  },
+  "invariants": {
+    "double_booking_violations": 0,
+    "null_status_count": 0,
+    "duplicate_confirmation_numbers": 0,
+    "bookings_missing_confirmation_number": 0,
+    "available_nights_without_price": 0,
+    "passed": true
+  },
+  "reconciliation": {
+    "expected_bookings": 26,
+    "confirmed_in_db": 26,
+    "missing_from_db": 0,
+    "missing_from_db_detail": [],
+    "suspicious_conflicts": 89,
+    "suspicious_conflicts_detail": [
+      {
+        "thread_id": "30da55c2da39409bb3878c4c0618b499",
+        "room_number": 109,
+        "check_in": "2025-04-26",
+        "check_out": "2025-04-28",
+        "op_type": "BOOK"
+      },
+      {
+        "thread_id": "0bc67cd1f29f4f9ea27ad071915cbf70",
+        "room_number": 109,
+        "check_in": "2025-04-26",
+        "check_out": "2025-04-28",
+        "op_type": "BOOK"
+      },
+      {
+        "thread_id": "1f56dcbe0d224c08a4b58f4e0b1c38b0",
+        "room_number": 109,
+        "check_in": "2025-04-26",
+        "check_out": "2025-04-28",
+        "op_type": "BOOK"
+      },
+      {
+        "thread_id": "a880f3269f4b4a188725c21e855e1806",
+        "room_number": 109,
+        "check_in": "2025-04-26",
+        "check_out": "2025-04-28",
+        "op_type": "BOOK"
+      },
+      {
+        "thread_id": "e83b9ccee1dd42c5a08fdacfdca48d77",
+        "room_number": 109,
+        "check_in": "2025-04-26",
+        "check_out": "2025-04-28",
+        "op_type": "BOOK"
+      },
+      {
+        "thread_id": "4d990025e52443eba60cab7c37d8cefe",
+        "room_number": 109,
+        "check_in": "2025-04-26",
+        "check_out": "2025-04-28",
+        "op_type": "BOOK"
+      },
+      {
+        "thread_id": "9af41592f4814049a20d71ca4a2d9d19",
+        "room_number": 109,
+        "check_in": "2025-04-26",
+        "check_out": "2025-04-28",
+        "op_type": "BOOK"
+      },
+      {
+        "thread_id": "da3dee971ce84678a891404a1c66a6c0",
+        "room_number": 1227,
+        "check_in": "2025-02-03",
+        "check_out": "2025-02-05",
+        "op_type": "BOOK"
+      },
+      {
+        "thread_id": "7f35e56336234abb9e32f6b487d4d5c8",
+        "room_number": 109,
+        "check_in": "2025-04-26",
+        "check_out": "2025-04-28",
+        "op_type": "BOOK"
+      },
+      {
+        "thread_id": "33f5616940b24c1292c26fbcaf007012",
+        "room_number": 109,
+        "check_in": "2025-04-26",
+        "check_out": "2025-04-28",
+        "op_type": "BOOK"
+      }
+    ],
+    "passed": true
+  },
+  "targets": {
+    "total": 500,
+    "hot_count": 10,
+    "hot_targets": [
+      {
+        "room_number": 2007,
+        "check_in": "2025-04-08",
+        "check_out": "2025-04-10"
+      },
+      {
+        "room_number": 109,
+        "check_in": "2025-04-26",
+        "check_out": "2025-04-28"
+      },
+      {
+        "room_number": 2027,
+        "check_in": "2025-04-17",
+        "check_out": "2025-04-19"
+      },
+      {
+        "room_number": 527,
+        "check_in": "2025-03-09",
+        "check_out": "2025-03-11"
+      },
+      {
+        "room_number": 1227,
+        "check_in": "2025-02-03",
+        "check_out": "2025-02-05"
+      },
+      {
+        "room_number": 813,
+        "check_in": "2025-04-28",
+        "check_out": "2025-04-30"
+      },
+      {
+        "room_number": 1204,
+        "check_in": "2025-02-04",
+        "check_out": "2025-02-06"
+      },
+      {
+        "room_number": 703,
+        "check_in": "2025-03-31",
+        "check_out": "2025-04-02"
+      },
+      {
+        "room_number": 124,
+        "check_in": "2025-03-06",
+        "check_out": "2025-03-08"
+      },
+      {
+        "room_number": 1526,
+        "check_in": "2025-04-03",
+        "check_out": "2025-04-05"
+      }
+    ]
+  },
+  "status": "PASS"
+}

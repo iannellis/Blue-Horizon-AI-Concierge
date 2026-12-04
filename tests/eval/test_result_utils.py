@@ -4,15 +4,21 @@
 
 import json
 from datetime import UTC, datetime
-from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
+
+from langsmith.evaluation.evaluator import EvaluationResult
 
 from eval._result_utils import (
+    build_results_row,
     compute_latency_summary,
     format_latency_table,
     normalize_feedback,
     summarize_results,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def _feedback_item(
@@ -44,17 +50,18 @@ def _feedback_item(
 
 def _persisted_evaluators(
     *feedback_items: dict[str, object],
-) -> dict[str, object]:
+) -> dict[str, dict[str, object]]:
     """Build a persisted ``evaluators`` payload for a result row.
 
     Args:
         *feedback_items: Persisted feedback items to include.
 
     Returns:
-        Evaluator payload matching the on-disk ``results.jsonl`` shape.
+        Evaluator payload matching the on-disk ``results.jsonl`` shape: a
+        flat map from metric key to its ``score``/``value``/``comment``.
 
     """
-    return {"results": {"value": list(feedback_items)}}
+    return normalize_feedback(list(feedback_items))
 
 
 def _as_dict(value: object) -> dict[str, object]:
@@ -84,15 +91,19 @@ def _as_dict(value: object) -> dict[str, object]:
 class TestNormalizeFeedback:
     """normalize_feedback() flattens persisted evaluator payloads."""
 
-    def test_nested_results_payload_becomes_flat_metric_map(self) -> None:
-        """Nested persisted feedback is normalized into metric-keyed entries."""
-        feedback = _persisted_evaluators(
-            _feedback_item("route_accuracy", score=1.0, comment="all good"),
-            _feedback_item(
-                "latency_per_turn",
-                value='[{"route": "booking", "latency_ms": 12.5}]',
-            ),
-        )
+    def test_legacy_nested_results_payload_becomes_flat_metric_map(self) -> None:
+        """The pre-unification uploaded-run layout still reads as a flat map."""
+        feedback = {
+            "results": {
+                "value": [
+                    _feedback_item("route_accuracy", score=1.0, comment="all good"),
+                    _feedback_item(
+                        "latency_per_turn",
+                        value='[{"route": "booking", "latency_ms": 12.5}]',
+                    ),
+                ],
+            },
+        }
 
         normalized = normalize_feedback(feedback)
 
@@ -101,6 +112,40 @@ class TestNormalizeFeedback:
         assert normalized["latency_per_turn"]["value"] == (
             '[{"route": "booking", "latency_ms": 12.5}]'
         )
+
+
+class TestBuildResultsRow:
+    """build_results_row() writes one evaluator layout for both run modes."""
+
+    def test_uploaded_and_local_runs_write_the_same_evaluators(self) -> None:
+        """The aevaluate EvaluationResults and the local feedback list match."""
+        example = SimpleNamespace(id="ex-1", inputs={"case_id": "case_0001"})
+        run = SimpleNamespace(outputs={"turn_outputs": [{"route_pred": "info"}]})
+        uploaded = build_results_row({
+            "example": example,
+            "run": run,
+            "evaluation_results": {
+                "results": [
+                    EvaluationResult(key="route_accuracy", score=1.0, comment="ok"),
+                    EvaluationResult(key="route_confusions", value="[]"),
+                ],
+            },
+        })
+        local = build_results_row({
+            "example": example,
+            "run": run,
+            "feedback": [
+                {"key": "route_accuracy", "score": 1.0, "comment": "ok"},
+                {"key": "route_confusions", "value": "[]"},
+            ],
+            "error": None,
+        })
+
+        assert uploaded == local
+        assert uploaded["evaluators"] == {
+            "route_accuracy": {"score": 1.0, "comment": "ok"},
+            "route_confusions": {"value": "[]"},
+        }
 
 
 class TestSummarizeResults:
@@ -364,7 +409,7 @@ class TestSummarizeResults:
 class TestComputeLatencySummary:
     """compute_latency_summary() reads normalized persisted feedback."""
 
-    def test_latency_summary_parses_nested_feedback_items(
+    def test_latency_summary_parses_persisted_feedback_items(
         self,
         tmp_path: Path,
     ) -> None:

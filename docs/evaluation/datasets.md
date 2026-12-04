@@ -388,6 +388,8 @@ import json
 from collections import defaultdict
 from contextlib import suppress
 
+from eval._result_utils import normalize_feedback
+
 RESULTS = "eval/outputs/<experiment_name>/results.jsonl"
 SKIP = {"route_confusions","judge_raw_json","info_reference_subset_failures",
         "route_turns","info_reference_subset_turns",
@@ -399,22 +401,13 @@ SKIP = {"route_confusions","judge_raw_json","info_reference_subset_failures",
         "booking_expected_search_failures",
         "rag_per_turn","latency_per_turn"}
 
-def feedback_pairs(evaluators):
-    """Yield (key, score) from either results.jsonl layout."""
-    if "results" in evaluators:  # uploaded run: a list of feedback items
-        for item in evaluators["results"].get("value") or []:
-            d = dict(item)
-            yield d.get("key"), d.get("score")
-    else:  # --no-upload run: a mapping from key to {"score": ...}
-        for key, entry in evaluators.items():
-            yield key, (entry or {}).get("score")
-
 scores = defaultdict(list)
 with open(RESULTS, encoding="utf-8") as f:
     for line in f:
         case = json.loads(line.strip())
-        for key, score in feedback_pairs(case.get("evaluators") or {}):
-            if key and key not in SKIP and score is not None:
+        for key, entry in normalize_feedback(case.get("evaluators") or {}).items():
+            score = entry.get("score")
+            if key not in SKIP and score is not None:
                 with suppress(TypeError, ValueError):
                     scores[key].append(float(score))
 

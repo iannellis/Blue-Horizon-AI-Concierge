@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import SupportsFloat, cast
 
+from eval._result_utils import normalize_feedback
 from eval._utils import truncate
 
 JUDGE_QUALITY_THRESHOLD = 4.0
@@ -36,27 +37,6 @@ def fmt(v: object, decimals: int = 4) -> str:
         return f"{float(cast('str | SupportsFloat', v)):.{decimals}f}"
     except (TypeError, ValueError):
         return str(v)
-
-
-def parse_metrics(results: list) -> dict:
-    """Convert the results list into a flat ``{key: kv_dict}`` mapping.
-
-    Args:
-        results: The raw ``evaluators.results.value`` list from one case --
-            each entry is already a ``{"key": ..., "score": ..., ...}`` dict
-            (see ``eval._utils.json_safe``, which serializes a LangSmith
-            ``EvaluationResult`` directly into this shape).
-
-    Returns:
-        A dict mapping each metric key to its full key-value pair dict.
-
-    """
-    metrics: dict = {}
-    for item in results:
-        key = item.get("key")
-        if key:
-            metrics[key] = item
-    return metrics
 
 
 def parse_json_value(raw: object) -> object:
@@ -89,7 +69,7 @@ def detect_problems(metrics: dict) -> list[tuple]:
     - ``judge_grounding_faithfulness`` == 0.0.
 
     Args:
-        metrics: Flat metric dict produced by :func:`parse_metrics`.
+        metrics: Flat metric map from ``normalize_feedback``.
 
     Returns:
         A list of ``(metric_name, score, turns, failures)`` tuples for each
@@ -130,7 +110,7 @@ def build_case_record(case_id: str, metrics: dict, problems: list[tuple]) -> dic
 
     Args:
         case_id: The case identifier string (e.g. ``'case_0055'``).
-        metrics: Flat metric dict from :func:`parse_metrics`.
+        metrics: Flat metric map from ``normalize_feedback``.
         problems: Problem tuples from :func:`detect_problems`.
 
     Returns:
@@ -331,8 +311,7 @@ def main() -> None:
             d = json.loads(line)
             total += 1
             case_id = d["case_id"]
-            results = d["evaluators"]["results"]["value"]
-            metrics = parse_metrics(results)
+            metrics = normalize_feedback(d.get("evaluators") or {})
             problems = detect_problems(metrics)
             if problems:
                 record = build_case_record(case_id, metrics, problems)

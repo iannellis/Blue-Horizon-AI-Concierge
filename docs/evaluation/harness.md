@@ -292,8 +292,11 @@ NaN is left out of that metric's mean rather than counted as 0.0. A judge call t
 for any reason scores that case's three judge metrics 0.0 with the error as the comment;
 it never aborts the run.
 
-Results are written to `results.jsonl` as LangSmith feedback items, then aggregated into
-`summary.json`, which reports:
+Results are written to `results.jsonl`, one row per case, with each row's `evaluators`
+field mapping a metric key to its `score`, `value`, and `comment`. The layout is the same
+with or without `--no-upload`. Uploaded runs written before 2026-12-03 nest the same
+feedback as `evaluators.results.value[]`; `ci_check`, `analyze_results`, and the summary
+code read both layouts. The rows are then aggregated into `summary.json`, which reports:
 
 - `case_based_summary` - arithmetic means over case-level evaluator scores
 - `turn_based_summary` - turn-weighted or direct per-turn aggregates for metrics that

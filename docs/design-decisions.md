@@ -1680,6 +1680,25 @@ Such a turn is now not scored by Ragas at all, the same reasoning as the precisi
 applied to every metric. The judge and the reference-subset check still grade it.
 `[ragas].no_match_reference = ""` turns the skip off.
 
+### Both run modes write the same results.jsonl
+
+**Status:** adopted. Older uploaded runs keep the nested layout and are still read.
+
+An uploaded run and a `--no-upload` run wrote `results.jsonl` in different layouts. The
+uploaded path stored LangSmith's `EvaluationResults` envelope as it came, so feedback sat
+in a list under `evaluators.results.value`. The local path wrote a flat map from metric
+key to `score`, `value`, and `comment`. `ci_check` and the summary code went through
+`normalize_feedback` and read both, but `analyze_results.py` indexed the nested path
+directly and raised `KeyError` on every `--no-upload` file. The baseline-regeneration
+snippet in the datasets page needed its own two-branch reader.
+
+Both paths now write the flat map. The readers already normalized to that shape, a
+lookup by metric key is what every consumer wants, and the change is one function. The
+nested layout also kept LangSmith bookkeeping fields (`evaluator_info`, run ids) that
+nothing read; an uploaded run still has them in LangSmith. `normalize_feedback` keeps
+reading the nested layout, so committed output folders from earlier uploaded runs and
+the baselines pinned from them stay comparable without a rerun.
+
 ### Tooling choices
 
 | Choice | Replaced | Reason |

@@ -186,41 +186,42 @@ def _summarize_outputs(outputs: Mapping[str, object]) -> dict[str, object]:
 
 
 def _collect_feedback(result: Mapping[str, object]) -> dict[str, dict[str, object]]:
-    """Collect evaluator feedback keyed by evaluator name.
+    """Collect evaluator feedback as a flat map keyed by metric name.
+
+    Both producers end up in the same on-disk shape, so ``results.jsonl``
+    does not depend on whether the run uploaded to LangSmith. The
+    ``aevaluate`` path supplies ``evaluation_results``, an
+    ``{"results": [EvaluationResult, ...]}`` mapping; the local path supplies
+    ``feedback``, a plain list of feedback dicts. ``json_safe`` turns each
+    ``EvaluationResult`` into a dict first, so ``normalize_feedback`` can
+    read both.
 
     Args:
-        result: Evaluation result item from LangSmith.
+        result: Evaluation result item from LangSmith, or the local-run
+            equivalent.
 
     Returns:
-        Mapping of evaluator key to feedback details.
+        Mapping of metric key to a payload holding ``score``, ``value``, and
+        ``comment`` when present.
 
     """
-    feedback: dict[str, dict[str, object]] = {}
     raw_feedback = result.get("feedback") or result.get("evaluation_results")
     if not raw_feedback:
-        return feedback
-    if isinstance(raw_feedback, Mapping):
-        for key, payload in raw_feedback.items():
-            if isinstance(payload, Mapping):
-                # json_safe() always returns a dict for a Mapping input; its
-                # signature is deliberately `object` to cover every branch of
-                # its recursive serialization, so that guarantee isn't visible
-                # to the type checker from the call alone.
-                feedback[key] = cast("dict[str, object]", json_safe(payload))
-            else:
-                feedback[key] = {"value": json_safe(payload)}
-        return feedback
-    if isinstance(raw_feedback, Iterable):
-        feedback.update(normalize_feedback(raw_feedback))
-    return feedback
+        return {}
+    return normalize_feedback(json_safe(raw_feedback))
 
 
 def normalize_feedback(feedback: object) -> dict[str, dict[str, object]]:
     """Normalize raw or persisted evaluator feedback into a flat metric map.
 
+    ``results.jsonl`` rows are written flat (see ``_collect_feedback``).
+    Uploaded runs written before that change nest the feedback list as
+    ``{"results": {"value": [...]}}``; this still reads them, so older
+    output folders and baselines stay comparable.
+
     Args:
-        feedback: Raw LangSmith feedback object, persisted evaluator mapping, or
-            a nested ``{"results": {"value": ...}}`` structure from ``results.jsonl``.
+        feedback: A flat metric-keyed mapping, a sequence of feedback dicts,
+            or the legacy nested ``{"results": {"value": ...}}`` structure.
 
     Returns:
         Mapping of metric key to a payload containing ``score``, ``value``, and
@@ -293,11 +294,10 @@ def _normalize_feedback_from_sequence(
 ) -> dict[str, dict[str, object]]:
     """Normalize a sequence of feedback entries into a flat metric map.
 
-    Every entry actually produced here -- by either `_collect_feedback`
-    (a plain list of harness-built dicts on the local path) or by this
-    module's own re-read of ``results.jsonl`` (where ``json_safe`` now
-    serializes each ``EvaluationResult`` straight to a dict; see
-    `eval._utils.json_safe`) -- is already a plain mapping. A non-mapping
+    Every entry reaching here is already a plain mapping: `_collect_feedback`
+    passes its input through ``json_safe`` first (which serializes each
+    ``EvaluationResult`` straight to a dict; see `eval._utils.json_safe`),
+    and legacy ``results.jsonl`` files hold the same dicts. A non-mapping
     entry is skipped rather than guessed at.
 
     Args:

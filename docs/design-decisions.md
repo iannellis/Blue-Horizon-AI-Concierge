@@ -1779,7 +1779,9 @@ fit the window, `date_window_problem` now names them:** "use 2025-02-10 to 2025-
 instead". The retry then needs no reasoning about dates. When no shift fits, the message
 says so, so the model does not hunt for a year that does not exist. In five repeats with
 the new message, the first search still took the wrong year in 6 of 15 runs, but all six
-retried with the named dates and none told the guest the dates were unavailable. The
+retried with the named dates and none told the guest the dates were unavailable. Those
+repeats also carried the rule for cancelling by confirmation number, added in the
+meantime, so the prompt was longer still. The
 first guess still counts against `booking_tool_errors`, which the change does not try to
 move.
 

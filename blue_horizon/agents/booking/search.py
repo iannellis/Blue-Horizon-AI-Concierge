@@ -512,7 +512,10 @@ def date_window_problem(
     """Describe why a stay falls outside the bookable window, if it does.
 
     Shared by `search_rooms` and the `propose_*` tools, so a wrong year gets
-    the same message naming the window from either.
+    the same message naming the window from either. When the same dates a year
+    earlier or later fit the window, the message names them, so a model that
+    guessed the year of a date given without one can retry without working
+    the year out again.
 
     Args:
         meta: Supplies the bookable date window.
@@ -523,14 +526,64 @@ def date_window_problem(
         A message naming the window, or None if the stay is inside it.
 
     """
-    if meta.first_night <= check_in and check_out <= meta.last_check_out:
+    if _inside_window(meta, check_in, check_out):
         return None
-    return (
+    message = (
         f"Dates {check_in} to {check_out} are out of range. Availability covers "
         f"nights {meta.first_night} through {meta.last_night} "
-        f"(latest check-out {meta.last_check_out}). If the user gave no year, "
-        "retry with the year that puts these dates inside that period."
+        f"(latest check-out {meta.last_check_out})."
     )
+    shifted = _same_dates_inside_window(meta, check_in, check_out)
+    if shifted is None:
+        return f"{message} No other year puts these dates inside that period."
+    return (
+        f"{message} If the user gave no year, use {shifted[0]} to {shifted[1]} "
+        "instead: the same dates in the year that puts them inside that period."
+    )
+
+
+def _inside_window(
+    meta: RoomsMetadata, check_in: dt.date, check_out: dt.date,
+) -> bool:
+    """Report whether a stay falls entirely inside the bookable window.
+
+    Args:
+        meta: Supplies the bookable date window.
+        check_in: First night of the stay.
+        check_out: Check-out date (exclusive).
+
+    Returns:
+        True if every night of the stay has availability data.
+
+    """
+    return meta.first_night <= check_in and check_out <= meta.last_check_out
+
+
+def _same_dates_inside_window(
+    meta: RoomsMetadata, check_in: dt.date, check_out: dt.date,
+) -> tuple[dt.date, dt.date] | None:
+    """Find the same stay one year earlier or later, if that fits the window.
+
+    Args:
+        meta: Supplies the bookable date window.
+        check_in: First night of the stay.
+        check_out: Check-out date (exclusive).
+
+    Returns:
+        The shifted check-in and check-out, or None if neither shift fits.
+        A February 29 has no counterpart a year away, so a stay touching one
+        is never shifted.
+
+    """
+    for years in (-1, 1):
+        try:
+            shifted_in = check_in.replace(year=check_in.year + years)
+            shifted_out = check_out.replace(year=check_out.year + years)
+        except ValueError:
+            continue
+        if _inside_window(meta, shifted_in, shifted_out):
+            return shifted_in, shifted_out
+    return None
 
 
 async def run_room_search(

@@ -87,6 +87,40 @@ class TestDateWindow:
                 check_out=FIRST_NIGHT + _ONE_DAY,
             )
 
+    @pytest.mark.parametrize(
+        ("check_in", "check_out", "suggested"),
+        [
+            ("2026-02-10", "2026-02-12", "use 2025-02-10 to 2025-02-12 instead"),
+            ("2024-03-01", "2024-03-03", "use 2025-03-01 to 2025-03-03 instead"),
+        ],
+    )
+    def test_wrong_year_names_the_shifted_dates(
+        self,
+        args_model: type[SearchArgsBase],
+        check_in: str,
+        check_out: str,
+        suggested: str,
+    ) -> None:
+        """A stay a year off names the same dates in the year that fits.
+
+        Args:
+            args_model: The `search_rooms` argument model.
+            check_in: Out-of-range first night.
+            check_out: Out-of-range check-out.
+            suggested: The retry the message must name.
+
+        """
+        with pytest.raises(ValidationError, match=suggested):
+            _validate(args_model, check_in=check_in, check_out=check_out)
+
+    def test_stay_no_year_fits_says_so(
+        self, args_model: type[SearchArgsBase],
+    ) -> None:
+        """A stay running past the window's end fits no year, and says so."""
+        with pytest.raises(ValidationError, match="No other year") as caught:
+            _validate(args_model, check_in="2025-12-30", check_out="2026-01-06")
+        assert "instead" not in str(caught.value)
+
     def test_last_check_out_accepted(self, args_model: type[SearchArgsBase]) -> None:
         """Checking out the day after the last night is valid."""
         _validate(args_model, check_in=LAST_NIGHT, check_out=LAST_NIGHT + _ONE_DAY)

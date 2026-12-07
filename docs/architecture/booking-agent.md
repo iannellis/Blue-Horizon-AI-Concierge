@@ -132,8 +132,9 @@ never writes; the commit re-validates and re-prices under lock.
 
 `propose_booking` and `propose_modification` check the dates against the availability
 window before pricing, and refuse with the same message `search_rooms` gives
-(`search.date_window_problem`). That message tells the model to retry with another year
-if the guest gave none. Without the check, a wrong year reached pricing as missing
+(`search.date_window_problem`). When the same dates a year earlier or later fit the
+window, that message names them and tells the model to use them if the guest gave no
+year; otherwise it says no other year fits. Without the check, a wrong year reached pricing as missing
 nights and came back as "not available for every night requested", which reads as the
 room being taken.
 

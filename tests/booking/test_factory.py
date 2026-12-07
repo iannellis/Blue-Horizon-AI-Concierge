@@ -325,6 +325,7 @@ def test_propose_tools_name_the_window_for_out_of_range_dates(
     assert result["status"] == "error"
     assert "out of range" in result["error"]
     assert "2026-01-03" in result["error"]
+    assert "use 2025-02-18 to 2025-02-20 instead" in result["error"]
 
 
 @pytest.mark.parametrize(

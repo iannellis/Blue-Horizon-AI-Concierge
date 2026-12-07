@@ -1759,6 +1759,30 @@ questions fixed that: `case_0251` gave cards in 6 of 6 runs. With the final word
 scored 5 in all 9 of its own), the direct overview questions `case_0246` and `case_0249`
 scored 5, and a smoke run scored 5 on every case.
 
+### The out-of-range refusal names the dates to retry
+
+The refusal from [a wrong year read as a taken room](#a-wrong-year-read-as-a-taken-room)
+told the model to retry "with the year that puts these dates inside that period", which
+left it to work the year out a second time after getting it wrong once. In three full
+runs after the narrowed-search rules
+([above](#a-narrowed-search-that-returns-rooms-already-shown-says-so)), a February date
+given without a year was first searched in the year after the window in 5 of 9 runs of
+the three cases that test it, against 2 of 9 before those rules. In two of the five, the
+agent then told the guest availability ends in January instead of retrying. Five repeats
+of those cases with and without the new rules gave 6 of 15 against 2 of 15. Pooled with
+the full runs that is 11 of 24 against 4 of 24 (one-sided Fisher p = 0.03), so the
+longer prompt likely made the model skip the date rule more often.
+
+Removing the rules would have traded one behaviour for another, and any later addition
+to the prompt could bring the misses back. **When the same dates a year earlier or later
+fit the window, `date_window_problem` now names them:** "use 2025-02-10 to 2025-02-12
+instead". The retry then needs no reasoning about dates. When no shift fits, the message
+says so, so the model does not hunt for a year that does not exist. In five repeats with
+the new message, the first search still took the wrong year in 6 of 15 runs, but all six
+retried with the named dates and none told the guest the dates were unavailable. The
+first guess still counts against `booking_tool_errors`, which the change does not try to
+move.
+
 ### Tooling choices
 
 | Choice | Replaced | Reason |

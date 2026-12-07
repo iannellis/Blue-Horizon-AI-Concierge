@@ -23,7 +23,6 @@ Environment variables:
 from __future__ import annotations
 
 import dataclasses
-import functools
 import hashlib
 import json
 import logging
@@ -34,6 +33,7 @@ import threading
 import tomllib
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -91,11 +91,6 @@ _HEALTH_TIMEOUT_S: float = 3.0
 # see app_config.toml), so a request after any idle stretch can pay a Neon
 # compute cold-start on top of the query itself.
 _DATA_TIMEOUT_S: float = 20.0
-_HTTP_OK: int = 200
-_HTTP_FORBIDDEN: int = 403
-_HTTP_NOT_FOUND: int = 404
-_HTTP_CONFLICT: int = 409
-_HTTP_SERVICE_UNAVAILABLE: int = 503
 # `error` event codes a resend of the same text cannot fix, so no "Send
 # again" is offered: a spent model budget, a thread bound to another guest,
 # and a turn already running on the same thread.
@@ -192,13 +187,13 @@ def _check_health() -> bool:
     """
     try:
         response = httpx2.get(f"{_API_BASE}/v1/health", timeout=_HEALTH_TIMEOUT_S)
-        return response.status_code == _HTTP_OK  # noqa: TRY300
+        return response.status_code == HTTPStatus.OK  # noqa: TRY300
     except Exception:  # noqa: BLE001
         return False
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def _fetch_customers_uncached() -> list[dict[str, Any]]:
+def _fetch_customers_cached() -> list[dict[str, Any]]:
     """Fetch the guest list backing automated guest assignment.
 
     Cached for five minutes: the seeded customer list never changes between
@@ -229,14 +224,14 @@ def _fetch_customers() -> list[dict[str, Any]]:
 
     """
     try:
-        return _fetch_customers_uncached()
+        return _fetch_customers_cached()
     except Exception as exc:  # noqa: BLE001
         _log_api_failure(exc, "Could not fetch the guest list")
         return []
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def _fetch_booking_window_uncached() -> dict[str, str]:
+def _fetch_booking_window_cached() -> dict[str, str]:
     """Fetch the dates a stay may span.
 
     Cached like the guest list, and for the same reason: it changes only on
@@ -266,7 +261,7 @@ def _booking_window_notice() -> str | None:
 
     """
     try:
-        window = _fetch_booking_window_uncached()
+        window = _fetch_booking_window_cached()
     except Exception as exc:  # noqa: BLE001
         _log_api_failure(exc, "Could not fetch the booking window")
         return None
@@ -387,10 +382,10 @@ class ConfirmOutcome:
 # outcome is genuinely unknown is that it is still safe to try again,
 # never that the guest already has the room.
 _CONFIRM_STATUS_BY_HTTP_CODE: dict[int, str] = {
-    _HTTP_NOT_FOUND: "expired",
-    _HTTP_FORBIDDEN: "wrong_guest",
-    _HTTP_CONFLICT: "refused",
-    _HTTP_SERVICE_UNAVAILABLE: "unavailable",
+    HTTPStatus.NOT_FOUND: "expired",
+    HTTPStatus.FORBIDDEN: "wrong_guest",
+    HTTPStatus.CONFLICT: "refused",
+    HTTPStatus.SERVICE_UNAVAILABLE: "unavailable",
 }
 
 
@@ -451,7 +446,7 @@ def _confirm_proposal(proposal_id: str, customer_id: int) -> ConfirmOutcome:
             keep_pending=True,
         )
 
-    if response.status_code == _HTTP_OK:
+    if response.status_code == HTTPStatus.OK:
         return ConfirmOutcome(
             status="confirmed", message=response.json()["message"], keep_pending=False,
         )
@@ -468,19 +463,15 @@ def _confirm_proposal(proposal_id: str, customer_id: int) -> ConfirmOutcome:
         )
     status = _CONFIRM_STATUS_BY_HTTP_CODE.get(response.status_code, "unreachable")
     detail = _response_field(response, "detail")
-    if status in ("unavailable", "unreachable"):
-        return ConfirmOutcome(
-            status=status,
-            message=detail or (
-                "The booking system is temporarily unavailable. Your "
-                "request is still pending — try Confirm again."
-            ),
-            keep_pending=True,
-        )
+    keep_pending = status in ("unavailable", "unreachable")
+    fallback = (
+        "The booking system is temporarily unavailable. Your request is "
+        "still pending — try Confirm again."
+        if keep_pending
+        else "Could not confirm this request."
+    )
     return ConfirmOutcome(
-        status=status,
-        message=detail or "Could not confirm this request.",
-        keep_pending=False,
+        status=status, message=detail or fallback, keep_pending=keep_pending,
     )
 
 
@@ -802,11 +793,13 @@ def _chat_limits() -> _ChatLimits:
     )
 
 
-@functools.cache
+@st.cache_resource(show_spinner=False)
 def _app_config() -> dict[str, Any]:
-    """Read the API's config file, once.
+    """Read the API's config file, once per process.
 
-    Cached because Streamlit reruns the script on every interaction.
+    Held in `st.cache_resource`, not `functools.cache`: Streamlit executes
+    this file in a fresh module on every rerun, which would empty a
+    module-level cache each time. Callers must not mutate the result.
 
     Returns:
         dict[str, Any]: The parsed TOML document.
@@ -966,7 +959,7 @@ def _render_login_page() -> None:
             key=f"login_{name}",
             on_click=st.login,
             args=(name,),
-            use_container_width=True,
+            width="stretch",
         )
     st.caption(
         "Your name is used only to show who is signed in, and your account ID only "
@@ -1119,7 +1112,7 @@ def _render_sidebar() -> None:
 
         if _AUTH_ENABLED:
             st.caption(f"Signed in as **{st.user.name or st.user.email}**")
-            st.button("Sign out", on_click=_handle_sign_out, use_container_width=True)
+            st.button("Sign out", on_click=_handle_sign_out, width="stretch")
             st.divider()
 
         # Checked before the guest assignment, which words its failure by it.
@@ -1147,7 +1140,7 @@ def _render_sidebar() -> None:
 
         st.divider()
 
-        if st.button("New Conversation", use_container_width=True):
+        if st.button("New Conversation", width="stretch"):
             _reset_session()
             st.rerun()
 
@@ -1352,7 +1345,7 @@ def _http_error_message(exc: httpx2.HTTPStatusError) -> str:
         str: User-facing error message.
 
     """
-    if exc.response.status_code == _HTTP_SERVICE_UNAVAILABLE:
+    if exc.response.status_code == HTTPStatus.SERVICE_UNAVAILABLE:
         # The readiness gate's own body carries `message`, already picked
         # between "still starting up" and "won't resolve on its own" server
         # side -- see api.app._not_ready_response. The fallback only fires
@@ -1456,7 +1449,7 @@ def _render_proposal_dialog(proposal: dict[str, Any]) -> None:
     renderer(proposal["summary"])
 
     col_confirm, col_cancel = st.columns(2)
-    if col_confirm.button("Confirm", type="primary", use_container_width=True):
+    if col_confirm.button("Confirm", type="primary", width="stretch"):
         customer_id = st.session_state.customer_id
         # Set by an earlier attempt on this same proposal that came back
         # "unavailable" or "unreachable" -- see the branch below. Tracked so
@@ -1482,7 +1475,7 @@ def _render_proposal_dialog(proposal: dict[str, Any]) -> None:
             st.session_state.messages.append({"role": "assistant", "content": message})
             st.rerun()
 
-    if col_cancel.button("Cancel", use_container_width=True):
+    if col_cancel.button("Cancel", width="stretch"):
         _dismiss_pending_proposal()
         st.rerun()
 
@@ -1541,7 +1534,7 @@ def _render_pending_resend() -> None:
     online = st.session_state.api_online
     limited = _turn_limit_reset_at(_visitor_key()) is not None
     if st.button(
-        "Send again", disabled=not online or limited, use_container_width=True,
+        "Send again", disabled=not online or limited, width="stretch",
     ):
         if not _reserve_turn(_visitor_key()):
             st.rerun()

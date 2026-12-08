@@ -37,7 +37,7 @@ from blue_horizon.agents.orchestration.formatting import (
 from blue_horizon.agents.orchestration.resources import OrchestrationResources
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, AsyncIterator
 
     from langchain_core.runnables import RunnableConfig
     from langgraph.graph.state import CompiledStateGraph
@@ -328,12 +328,7 @@ class OrchestrationManager:
                 an expected outcome to render as a chat reply.
 
         """
-        self.bind_thread_customer(thread_id=thread_id, customer_id=customer_id)
-        agent = require(self._agent, "Orchestration agent")
-        self._claim_thread(thread_id)
-        try:
-            self.get_booking_resources().proposals.invalidate_thread(thread_id)
-
+        async with self._turn(thread_id, customer_id) as agent:
             state: ConversationState = {"messages": [HumanMessage(content=user_text)]}
 
             usage = UsageMetadataCallbackHandler()
@@ -366,27 +361,43 @@ class OrchestrationManager:
             if _turn_discards_proposal(result):
                 self.get_booking_resources().proposals.invalidate_thread(thread_id)
             return result
-        finally:
-            self._threads_in_flight.discard(thread_id)
 
-    def _claim_thread(self, thread_id: str) -> None:
-        """Mark a thread as running a turn, refusing if it already is.
+    @contextlib.asynccontextmanager
+    async def _turn(
+        self, thread_id: str, customer_id: int,
+    ) -> AsyncIterator[CompiledStateGraph]:
+        """Claim a thread for one turn and release it however the turn ends.
 
-        Called before the turn invalidates the thread's pending proposal, so
-        a refused turn leaves the running turn's proposal alone.
+        Binds the guest, then claims the thread before invalidating its
+        pending proposal, so a refused turn leaves the running turn's
+        proposal alone.
 
         Args:
             thread_id: Conversation identifier.
+            customer_id: Server-resolved guest identity.
+
+        Yields:
+            CompiledStateGraph: The orchestration agent.
 
         Raises:
+            ThreadCustomerMismatchError: If `thread_id` is already bound to a
+                different `customer_id`.
+            RuntimeError: If the orchestration agent is not ready.
             ThreadBusyError: If a turn on `thread_id` is already running.
 
         """
+        self.bind_thread_customer(thread_id=thread_id, customer_id=customer_id)
+        agent = require(self._agent, "Orchestration agent")
         if thread_id in self._threads_in_flight:
             logger.warning("Refused turn on thread_id=%s: one in flight", thread_id)
             msg = f"thread_id {thread_id!r} already has a turn in progress."
             raise ThreadBusyError(msg)
         self._threads_in_flight.add(thread_id)
+        try:
+            self.get_booking_resources().proposals.invalidate_thread(thread_id)
+            yield agent
+        finally:
+            self._threads_in_flight.discard(thread_id)
 
     async def ainvoke_stream(
         self,
@@ -435,13 +446,8 @@ class OrchestrationManager:
                 between a not-ready manager and this method in production.
 
         """
-        self.bind_thread_customer(thread_id=thread_id, customer_id=customer_id)
-        agent = require(self._agent, "Orchestration agent")
-        self._claim_thread(thread_id)
-        try:
+        async with self._turn(thread_id, customer_id) as agent:
             booking_resources = self.get_booking_resources()
-            booking_resources.proposals.invalidate_thread(thread_id)
-
             state: ConversationState = {"messages": [HumanMessage(content=user_text)]}
             usage = UsageMetadataCallbackHandler()
             config: RunnableConfig = {
@@ -528,8 +534,6 @@ class OrchestrationManager:
                 ai_messages[-1]["content"] if ai_messages else "No response received."
             )
             yield {"type": "done", "response": response_text}
-        finally:
-            self._threads_in_flight.discard(thread_id)
 
     def get_readiness_message(self) -> str:
         """Return guest-facing copy for the current non-ready readiness state.

@@ -773,6 +773,58 @@ class TestThreadBusy:
         assert events[-1] == {"type": "done", "response": "Reply."}
         assert agent.astream_events.call_count == 2  # noqa: PLR2004
 
+    def test_ainvoke_releases_thread_when_graph_raises(self) -> None:
+        """An exception escaping the graph still frees the thread."""
+        agent = MagicMock()
+        agent.ainvoke = AsyncMock(side_effect=[ValueError("boom"), {"messages": []}])
+        manager = _make_manager(agent=agent)
+
+        async def _scenario() -> None:
+            with pytest.raises(ValueError, match="boom"):
+                await manager.ainvoke(thread_id="t1", user_text="hi", customer_id=1)
+            await manager.ainvoke(thread_id="t1", user_text="again", customer_id=1)
+
+        asyncio.run(_scenario())
+        assert agent.ainvoke.await_count == 2  # noqa: PLR2004
+
+    def test_stream_releases_thread_when_graph_raises(self) -> None:
+        """An exception escaping the streamed graph still frees the thread."""
+
+        async def _failing_events(
+            *_args: object, **_kwargs: object,
+        ) -> AsyncGenerator[dict[str, Any]]:
+            msg = "boom"
+            raise ValueError(msg)
+            yield {}  # pragma: no cover - makes this an async generator
+
+        agent = MagicMock()
+        agent.astream_events.side_effect = [_failing_events(), _async_events([])]
+        manager = _make_manager(agent=agent)
+
+        async def _scenario() -> None:
+            with pytest.raises(ValueError, match="boom"):
+                await _run_stream(manager)
+            await _run_stream(manager)
+
+        asyncio.run(_scenario())
+        assert agent.astream_events.call_count == 2  # noqa: PLR2004
+
+    def test_stream_releases_thread_when_consumer_stops_early(self) -> None:
+        """Closing the stream after its first event frees the thread."""
+        stage = {"event": "on_chain_start", "metadata": {"langgraph_node": "router"}}
+        agent = MagicMock()
+        agent.astream_events.side_effect = lambda *_a, **_k: _async_events([stage])
+        manager = _make_manager(agent=agent)
+
+        async def _scenario() -> None:
+            gen = manager.ainvoke_stream(thread_id="t1", user_text="hi", customer_id=1)
+            await anext(gen)
+            await gen.aclose()
+            await _run_stream(manager)
+
+        asyncio.run(_scenario())
+        assert agent.astream_events.call_count == 2  # noqa: PLR2004
+
 
 class TestFlaggedTurn:
     """A flagged reply cannot leave a proposal behind; both flags are logged."""

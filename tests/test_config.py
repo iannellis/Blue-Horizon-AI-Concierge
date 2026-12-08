@@ -277,43 +277,41 @@ def test_load_packaged_app_config() -> None:
 
 
 class _PositiveModel(_FrozenModel):
-    """Minimal model exercising `PositiveInt` (clamp to 1) in isolation."""
+    """Minimal model exercising `PositiveInt` in isolation."""
 
     a: PositiveInt
 
 
 class _NonNegModel(_FrozenModel):
-    """Minimal model exercising `NonNegInt` (clamp to 0) in isolation."""
+    """Minimal model exercising `NonNegInt` in isolation."""
 
     a: NonNegInt
 
 
-class TestClampedTypes:
-    """`PositiveInt`/`NonNegInt` coerce out-of-range values instead of rejecting them.
+class TestRangeCheckedTypes:
+    """`PositiveInt`/`NonNegInt` reject out-of-range values instead of coercing them."""
 
-    This is the behaviour the former per-class ``@field_validator(...,
-    mode="before")`` methods provided; moving the clamp into a reusable
-    ``Annotated`` type must not silently turn coercion into rejection.
-    """
+    @pytest.mark.parametrize("value", [-5, 0])
+    def test_positive_int_rejects_below_one(self, value: int) -> None:
+        """Zero and negatives fail validation rather than becoming 1."""
+        with pytest.raises(ValidationError):
+            _PositiveModel(a=value)
 
-    def test_positive_int_clamps_negative_to_one(self) -> None:
-        """A negative value is raised to 1, not rejected."""
-        assert _PositiveModel(a=-5).a == 1
-
-    def test_positive_int_clamps_zero_to_one(self) -> None:
-        """Zero is raised to 1, not rejected."""
-        assert _PositiveModel(a=0).a == 1
+    def test_positive_int_accepts_boundary(self) -> None:
+        """One is the smallest valid value."""
+        assert _PositiveModel(a=1).a == 1
 
     def test_positive_int_passes_through_in_range_value(self) -> None:
         """A value already >= 1 is left unchanged."""
         assert _PositiveModel(a=7).a == 7  # noqa: PLR2004
 
-    def test_non_neg_int_clamps_negative_to_zero(self) -> None:
-        """A negative value is raised to 0, not rejected."""
-        assert _NonNegModel(a=-5).a == 0
+    def test_non_neg_int_rejects_negative(self) -> None:
+        """A negative value fails validation rather than becoming 0."""
+        with pytest.raises(ValidationError):
+            _NonNegModel(a=-5)
 
-    def test_non_neg_int_passes_through_zero(self) -> None:
-        """Zero is a valid value on its own and is left unchanged."""
+    def test_non_neg_int_accepts_zero(self) -> None:
+        """Zero is the smallest valid value."""
         assert _NonNegModel(a=0).a == 0
 
 
@@ -326,7 +324,7 @@ class _NonBlankModel(_FrozenModel):
 class TestNonBlankStr:
     """`NonBlankStr` rejects a value that could never name a reachable service.
 
-    Unlike the clamped integer types it does not coerce: there is no
+    Like the integer range types it does not coerce: there is no
     sensible default URL to substitute for an empty one.
     """
 

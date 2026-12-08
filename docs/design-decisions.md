@@ -1810,3 +1810,12 @@ The proposed fix is to strip sentinel segments from the reference before scoring
 than skipping the whole turn. The segment-splitting logic already exists; filtering to
 non-sentinel segments is the same parsing with a different reducer. This is tracked in
 [Datasets and Baselines](evaluation/datasets.md#known-issue-sentinel-bundled-compound-references).
+
+### Config integers are rejected when out of range, not raised to the minimum
+
+The `PositiveInt` and `NonNegInt` config types used to clamp a value up to its minimum
+before the range check ran, so the range check could never fail. A typo such as `0` for
+a count that must be at least 1 quietly became `1` and the app started with a setting
+nobody chose. The clamp is gone: an out-of-range value now fails when the config loads,
+with a validation error that names the field. `ready_timeout_s` in the eval config
+follows the same rule.

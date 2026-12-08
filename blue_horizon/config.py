@@ -11,7 +11,6 @@ from typing import Annotated, Literal, Self
 
 from pydantic import (
     BaseModel,
-    BeforeValidator,
     Field,
     StringConstraints,
     model_validator,
@@ -28,34 +27,9 @@ class FrozenModel(BaseModel):
     model_config = {"frozen": True}
 
 
-def clamp(minimum: float) -> BeforeValidator:
-    """Build a before-validator that raises a value up to `minimum`.
-
-    Used inline inside an ``Annotated[...]`` field type for the many
-    tunables that were previously enforced by a per-class
-    ``@field_validator(..., mode="before")`` calling ``max(minimum, value)``.
-    A plain function returning a dynamically-built ``Annotated[...]`` type
-    cannot be used as a field annotation itself -- pyright requires a type
-    alias's right-hand side to be a literal type expression, not a call --
-    so this returns only the validator, to be spliced into a literal
-    ``Annotated[...]`` at each call site (see `PositiveInt`/`NonNegInt`
-    below, and `eval.config.OrchestrationConfig.ready_timeout_s` for a
-    one-off minimum not worth its own named alias).
-
-    Args:
-        minimum: Smallest value the field may hold. Raw values below it are
-            raised to it before validation; values at or above it pass
-            through unchanged.
-
-    Returns:
-        BeforeValidator: Validator metadata for use inside ``Annotated[...]``.
-
-    """
-    return BeforeValidator(lambda v: max(minimum, v))
-
-
-PositiveInt = Annotated[int, clamp(1), Field(ge=1)]
-NonNegInt = Annotated[int, clamp(0), Field(ge=0)]
+# Out-of-range values are rejected at load, not coerced.
+PositiveInt = Annotated[int, Field(ge=1)]
+NonNegInt = Annotated[int, Field(ge=0)]
 # Rejects, rather than coerces, an empty or all-whitespace value: an
 # environment variable set to "" passes plain `str` validation but can never
 # name a reachable service.

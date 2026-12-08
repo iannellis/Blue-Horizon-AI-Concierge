@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
 import pytest
+from pydantic import ValidationError
 
 from eval.config import NeonConfig
 from eval.neon import (
@@ -380,12 +381,15 @@ class TestResetBranch:
 # ---------------------------------------------------------------------------
 
 
-class TestNeonConfigClamping:
-    """`NeonConfig.lock_retry_attempts` still clamps via the shared `PositiveInt`."""
+class TestNeonConfigRange:
+    """`NeonConfig.lock_retry_attempts` rejects values below one via `PositiveInt`."""
 
-    def test_lock_retry_attempts_clamps_below_one(self) -> None:
-        """A configured retry count below 1 is raised to 1, matching prior behaviour."""
-        cfg = NeonConfig(
-            project_id="p", branch_name="b", lock_retry_attempts=-3,
-        )
+    def test_lock_retry_attempts_rejects_below_one(self) -> None:
+        """A configured retry count below 1 fails validation."""
+        with pytest.raises(ValidationError):
+            NeonConfig(project_id="p", branch_name="b", lock_retry_attempts=-3)
+
+    def test_lock_retry_attempts_accepts_one(self) -> None:
+        """One is the smallest valid retry count."""
+        cfg = NeonConfig(project_id="p", branch_name="b", lock_retry_attempts=1)
         assert cfg.lock_retry_attempts == 1

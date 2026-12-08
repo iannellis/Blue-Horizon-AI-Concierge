@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import BeforeValidator, Field, field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from blue_horizon.config import (
@@ -176,9 +176,7 @@ class OrchestrationConfig(FrozenModel):
 
     """
 
-    ready_timeout_s: Annotated[
-        float, BeforeValidator(lambda v: max(0.1, v)), Field(ge=0.1),
-    ]
+    ready_timeout_s: Annotated[float, Field(ge=0.1)]
 
 
 class JudgeConfig(FrozenModel):

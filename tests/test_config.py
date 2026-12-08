@@ -239,6 +239,24 @@ def test_model_call_cap_must_exceed_search_cap() -> None:
         AppConfig.model_validate(config)
 
 
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("load_data", "booking_pgsql", "seeded_customer_count"), 0),
+        (("info", "db", "pool", "max_size"), 0),
+    ],
+)
+def test_zero_count_fields_are_rejected(path: tuple[str, ...], value: int) -> None:
+    """A zero customer count or pool size fails at load rather than later."""
+    config = copy.deepcopy(SAMPLE_APP_CONFIG)
+    section: dict[str, object] = config
+    for key in path[:-1]:
+        section = cast("dict[str, object]", section[key])
+    section[path[-1]] = value
+    with pytest.raises(ValidationError):
+        AppConfig.model_validate(config)
+
+
 def test_load_packaged_app_config() -> None:
     """Load the packaged app_config via importlib.resources and parse it.
 

@@ -30,6 +30,7 @@ class FrozenModel(BaseModel):
 # Out-of-range values are rejected at load, not coerced.
 PositiveInt = Annotated[int, Field(ge=1)]
 NonNegInt = Annotated[int, Field(ge=0)]
+PositiveFloat = Annotated[float, Field(gt=0)]
 # Rejects, rather than coerces, an empty or all-whitespace value: an
 # environment variable set to "" passes plain `str` validation but can never
 # name a reachable service.
@@ -50,10 +51,10 @@ class InfoRetrievalConfig(FrozenModel):
 
     """
 
-    top_k: int
-    max_context_items: int
-    max_queries: int
-    vector_dims: int
+    top_k: PositiveInt
+    max_context_items: PositiveInt
+    max_queries: PositiveInt
+    vector_dims: PositiveInt
 
 
 class InfoEmbeddingsConfig(FrozenModel):
@@ -68,9 +69,9 @@ class InfoEmbeddingsConfig(FrozenModel):
     """
 
     model: str
-    batch_size: int
-    timeout_s: float
-    max_retries: int
+    batch_size: PositiveInt
+    timeout_s: PositiveFloat
+    max_retries: NonNegInt
 
 
 class LlmConfig(FrozenModel):
@@ -88,9 +89,9 @@ class LlmConfig(FrozenModel):
 
     model: str
     reasoning_effort: str
-    timeout_s: float
-    max_retries: int
-    max_output_tokens: int = Field(ge=1)
+    timeout_s: PositiveFloat
+    max_retries: NonNegInt
+    max_output_tokens: PositiveInt
 
 
 class InfoPromptsConfig(FrozenModel):
@@ -130,11 +131,11 @@ class DbPoolConfig(FrozenModel):
 
     """
 
-    min_size: int
-    max_size: int
-    timeout_s: float
-    max_idle_s: float
-    reconnect_timeout_s: float
+    min_size: NonNegInt
+    max_size: PositiveInt
+    timeout_s: PositiveFloat
+    max_idle_s: PositiveFloat
+    reconnect_timeout_s: PositiveFloat
 
 
 class DbRetryConfig(FrozenModel):
@@ -146,8 +147,8 @@ class DbRetryConfig(FrozenModel):
 
     """
 
-    max_transient_retries: int
-    transient_retry_backoff_s: float
+    max_transient_retries: NonNegInt
+    transient_retry_backoff_s: Annotated[float, Field(ge=0)]
 
 
 class DbConfig(FrozenModel):
@@ -207,11 +208,11 @@ class BookingAgentConfig(FrozenModel):
 
     """
 
-    default_search_results: int = Field(ge=1)
-    max_search_results: int = Field(ge=1)
-    max_search_calls_per_turn: int = Field(ge=1)
-    max_model_calls_per_turn: int = Field(ge=2)
-    max_search_room_numbers: int = Field(ge=1)
+    default_search_results: PositiveInt
+    max_search_results: PositiveInt
+    max_search_calls_per_turn: PositiveInt
+    max_model_calls_per_turn: Annotated[int, Field(ge=2)]
+    max_search_room_numbers: PositiveInt
 
     @model_validator(mode="after")
     def _limits_consistent(self) -> Self:
@@ -262,7 +263,7 @@ class BookingProposalsConfig(FrozenModel):
 
     """
 
-    ttl_s: float
+    ttl_s: PositiveFloat
 
 
 class BookingLimitsConfig(FrozenModel):
@@ -277,8 +278,8 @@ class BookingLimitsConfig(FrozenModel):
 
     """
 
-    max_room_nights_per_guest: int = Field(ge=1)
-    room_night_window_hours: int = Field(ge=1)
+    max_room_nights_per_guest: PositiveInt
+    room_night_window_hours: PositiveInt
 
 
 class BookingSqlConfig(FrozenModel):
@@ -334,7 +335,7 @@ class LoadDataBookingConfig(FrozenModel):
     """
 
     data_path: Path
-    seeded_customer_count: int
+    seeded_customer_count: PositiveInt
 
 
 class LoadDataConfig(FrozenModel):
@@ -377,14 +378,14 @@ class OrchestrationRuntimeConfig(FrozenModel):
 
     """
 
-    init_retry_base_s: float
-    init_retry_max_s: float
-    router_timeout_s: float
-    injection_check_timeout_s: float
-    info_timeout_s: float
-    booking_timeout_s: float
-    llm_concurrency: Annotated[int, Field(ge=1)]
-    unavailable_retry_after_s: Annotated[float, Field(gt=0.0)]
+    init_retry_base_s: PositiveFloat
+    init_retry_max_s: PositiveFloat
+    router_timeout_s: PositiveFloat
+    injection_check_timeout_s: PositiveFloat
+    info_timeout_s: PositiveFloat
+    booking_timeout_s: PositiveFloat
+    llm_concurrency: PositiveInt
+    unavailable_retry_after_s: PositiveFloat
     max_history_turns: PositiveInt
 
 
@@ -399,7 +400,7 @@ class OrchestrationModerationConfig(FrozenModel):
     """
 
     model: str
-    timeout_s: Annotated[float, Field(gt=0)]
+    timeout_s: PositiveFloat
     max_retries: NonNegInt
 
 
@@ -516,8 +517,8 @@ class AxiomLoggingConfig(FrozenModel):
     otlp_endpoint: str
     batch_size: PositiveInt
     max_queue_size: PositiveInt
-    flush_interval_s: Annotated[float, Field(gt=0)]
-    export_timeout_s: Annotated[float, Field(gt=0)]
+    flush_interval_s: PositiveFloat
+    export_timeout_s: PositiveFloat
 
 
 class LoggingConfig(FrozenModel):
@@ -552,7 +553,7 @@ class McpRateLimitConfig(FrozenModel):
 
     """
 
-    max_requests_per_second: Annotated[float, Field(gt=0)]
+    max_requests_per_second: PositiveFloat
     burst_capacity: PositiveInt
 
 

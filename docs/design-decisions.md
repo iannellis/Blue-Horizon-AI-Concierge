@@ -1819,3 +1819,19 @@ a count that must be at least 1 quietly became `1` and the app started with a se
 nobody chose. The clamp is gone: an out-of-range value now fails when the config loads,
 with a validation error that names the field. `ready_timeout_s` in the eval config
 follows the same rule.
+
+### Loaded bookings are priced from nightly rates, not the source total
+
+The loader shortens a pre-existing booking that runs past the dates `room_availability`
+covers, but it kept the source `total_amount` for the full original stay. 536 of the
+14,617 loaded bookings were stored above the price of the nights they actually hold; one
+stay cut to a single $4,902 night carried $51,142. A whole-stay cancel refunds the stored
+total, so cancelling one of those refunded money for nights the booking no longer had.
+Some unclamped bookings also disagreed with their nightly prices, so the same booking
+refunded different amounts depending on whether it was cancelled outright or trimmed,
+since a trim refunds the nightly prices it releases.
+
+The loader now sets every loaded booking's `total_amount` to the sum of its nights'
+`room_availability.price`, the rule the app already uses for bookings it makes, and fails
+the load if any kept night has no price. The fix reaches a branch only after the Parent
+branch is reloaded and the branch reset from it.

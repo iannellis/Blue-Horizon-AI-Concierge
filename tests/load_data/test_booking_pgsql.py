@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Self, cast
 
 import pandas as pd
 import psycopg.sql
+import pytest
 
 from blue_horizon.load_data.booking_pgsql import (
     _insert_bookings_rows,
@@ -174,19 +175,63 @@ class TestPrepareAcceptedBookings:
         ).to_pickle(bookings_path)
 
         df_rooms = pd.DataFrame({"room_number": [101, 102], "room_id": [1, 2]})
-        df_availability = pd.DataFrame(
-            {"date": pd.to_datetime(["2025-01-01", "2025-01-10"])},
-        )
+        df_availability = _nightly_availability()
 
         accepted = prepare_accepted_bookings(tmp_path, df_rooms, df_availability)
 
         # BK2 loses to BK1's earlier check_out (both room 101); BK5 is
         # entirely outside room_availability's range and is dropped.
         assert set(accepted["source_booking_id"]) == {"BK1", "BK3", "BK4"}
-        bk4 = accepted.set_index("source_booking_id").loc["BK4"]
+        by_id = accepted.set_index("source_booking_id")
+        bk4 = by_id.loc["BK4"]
         assert bk4["room_id"] == 2  # noqa: PLR2004
         # BK4's check_in (2024-12-30) was clamped up to the covered range's start.
         assert bk4["check_in"] == pd.Timestamp("2025-01-01")
+        # Totals are nightly prices, not the source's 100.0: BK4 keeps only
+        # Jan 1 on room 2 (2 * 1); BK1 is Jan 2-4 on room 1 (2 + 3 + 4).
+        assert bk4["total_amount"] == 2.0  # noqa: PLR2004
+        assert by_id.loc["BK1", "total_amount"] == 9.0  # noqa: PLR2004
+
+    def test_unpriced_night_raises(self, tmp_path: Path) -> None:
+        """A kept night with no room_availability price fails the load."""
+        pd.DataFrame(
+            {
+                "customer_id": [1],
+                "room_number": [101],
+                "check_in": pd.to_datetime(["2025-01-02"]),
+                "check_out": pd.to_datetime(["2025-01-04"]),
+                "total_amount": [100.0],
+            },
+            index=pd.Index(["BK1"], name="booking_id"),
+        ).to_pickle(tmp_path / "room_bookings.pkl")
+        df_rooms = pd.DataFrame({"room_number": [101], "room_id": [1]})
+        df_availability = _nightly_availability()
+        df_availability.loc[
+            df_availability["date"] == pd.Timestamp("2025-01-03"), "price",
+        ] = None
+
+        with pytest.raises(ValueError, match="no room_availability price"):
+            prepare_accepted_bookings(tmp_path, df_rooms, df_availability)
+
+
+def _nightly_availability() -> pd.DataFrame:
+    """Build Jan 1-10 2025 availability for rooms 1 and 2.
+
+    Each night's price is the day of the month times the room id, so a sum
+    shows exactly which nights were priced.
+
+    Returns:
+        pd.DataFrame: Rows with `room_id`, `date`, and `price`.
+
+    """
+    dates = pd.date_range("2025-01-01", "2025-01-10", freq="D")
+    return pd.DataFrame(
+        [
+            {"room_id": room_id, "date": date, "price": float(date.day * room_id)}
+            for room_id in (1, 2)
+            for date in dates
+        ],
+    )
 
 
 class TestSelectRichestCustomerIds:

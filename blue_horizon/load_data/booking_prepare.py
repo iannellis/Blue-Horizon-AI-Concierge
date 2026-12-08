@@ -56,16 +56,6 @@ CUSTOMERS_COLUMNS: Sequence[str] = [
     "last_name",
 ]
 
-# There is no email/notification functionality in this project, so the
-# remaining source columns customers.pkl has (email, phone, address, ...)
-# are never loaded, for any customer. How many customers get the dense low
-# `customer_id` block reserved for the UI's automated guest assignment /
-# eval-harness identities
-# is not hard-coded here -- see `AppConfig.load_data.booking_pgsql.
-# seeded_customer_count`'s docstring, and `prepare_customers_dataframe`
-# below, for why it must stay a single, shared value rather than a constant
-# private to this module.
-
 
 def prepare_rooms_dataframe(
     data_path: Path,
@@ -162,6 +152,12 @@ def prepare_accepted_bookings(
         `customer_id` (still the source pickle's ids, not yet remapped to the
         loaded `customers` table -- see `prepare_customers_dataframe`),
         `room_id`, `check_in`, `check_out`, and `total_amount` columns.
+        `total_amount` is recomputed from nightly prices (see
+        `_sum_nightly_prices`).
+
+    Raises:
+        ValueError: If a booking names an unknown room, or a kept night has
+            no price.
 
     """
     bookings_path = data_path / "room_bookings.pkl"
@@ -174,6 +170,7 @@ def prepare_accepted_bookings(
 
     accepted_mask = _select_non_overlapping_bookings(df_bookings)
     accepted = df_bookings.loc[accepted_mask].reset_index(drop=True)
+    accepted["total_amount"] = _sum_nightly_prices(accepted, df_availability)
     logger.info(
         "%s of %s in-range pre-existing bookings kept (%s skipped for "
         "overlapping another kept booking on the same room).",
@@ -322,6 +319,48 @@ def _select_non_overlapping_bookings(df: pd.DataFrame) -> pd.Series:
         if kept:
             last_check_out[room_id] = check_out
     return pd.Series(keep, index=sorted_df.index).reindex(df.index)
+
+
+def _sum_nightly_prices(
+    df_bookings: pd.DataFrame,
+    df_availability: pd.DataFrame,
+) -> pd.Series:
+    """Price each booking as the sum of its nights' `room_availability.price`.
+
+    The source `total_amount` is not used: it covers the stay before
+    `_clamp_booking_dates_to_availability` shortened it, and does not always
+    match the nightly prices even when unclamped. A whole-stay cancel refunds
+    the stored total while a trim refunds nightly prices, so both must agree.
+
+    Args:
+        df_bookings: Bookings with `room_id`, `check_in`, `check_out`.
+        df_availability: Prepared availability data with `room_id`, `date`,
+            and `price` columns.
+
+    Returns:
+        pd.Series: Total price per booking, aligned to `df_bookings`' index.
+
+    Raises:
+        ValueError: If any booked night has no price.
+
+    """
+    nights = df_bookings.loc[:, ["room_id"]].copy()
+    nights["date"] = [
+        pd.date_range(check_in, check_out, freq="D", inclusive="left")
+        for check_in, check_out in zip(
+            df_bookings["check_in"], df_bookings["check_out"], strict=True,
+        )
+    ]
+    nights = nights.explode("date").reset_index(names="booking_index")
+    nights["date"] = pd.to_datetime(nights["date"])
+    prices = cast("pd.DataFrame", df_availability[["room_id", "date", "price"]])
+    prices = prices.assign(date=pd.to_datetime(prices["date"]))
+    priced = nights.merge(prices, on=["room_id", "date"], how="left")
+    if bool(priced["price"].isna().any()):
+        msg = "Some pre-existing booking nights have no room_availability price."
+        raise ValueError(msg)
+    totals = priced.groupby("booking_index")["price"].sum().round(2)
+    return totals.reindex(df_bookings.index)
 
 
 def history_booked_at(df_availability: pd.DataFrame) -> dt.datetime:

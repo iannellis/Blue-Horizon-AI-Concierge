@@ -27,10 +27,10 @@
 --        - SELECT, UPDATE on `public.room_availability`
 --        - SELECT, INSERT, UPDATE on `public.bookings`
 --        - SELECT, INSERT, UPDATE, DELETE on `public.booking_rooms` (a fully
---          cancelled room-stay is deleted, not flagged -- see
+--          cancelled room-stay is deleted, not flagged; see
 --          `write_ops.cancel_booking`)
---        - USAGE on the `customers`, `bookings`, `booking_rooms` identity
---          sequences and on the `booking_status` enum
+--        - USAGE on the `bookings` and `booking_rooms` identity sequences
+--          and on the `booking_status` enum
 -- 5. Sets a role-level `statement_timeout` of 10s on both roles. A role
 --    default rather than a per-connection SET, so it survives PgBouncer
 --    transaction pooling. It bounds every statement either role issues,
@@ -43,14 +43,14 @@
 -- - `blue_horizon/load_data/booking_pgsql.py`'s `reload_sql_tables()` and
 --   `blue_horizon/load_data/information_pgsql.py`'s `main()` both run this
 --   automatically, as their last step, against the same connection they
---   used to reload the data -- so a normal data reload can no longer leave
+--   used to reload the data, so a normal data reload can no longer leave
 --   the agent roles without grants. The information loader needs the
 --   booking tables to exist already, since this script grants on them too. Run it by hand only for an
 --   out-of-band fix (e.g. a branch that somehow lost its grants without a
 --   reload) or while debugging.
 -- - Run this on the branch whose permissions you want to fix, typically
 --   immediately after reloading data (a branch's *parent*, per the plan's
---   branch-discipline notes — the loader drops and recreates tables, so
+--   branch-discipline notes; the loader drops and recreates tables, so
 --   running this against a branch that then gets reset from that parent
 --   would be wasted).
 -- - If your role names differ from `bh_agent_ro` / `bh_agent_rw`, change the

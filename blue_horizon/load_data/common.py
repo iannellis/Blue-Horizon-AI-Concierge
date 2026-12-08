@@ -17,6 +17,7 @@ from blue_horizon.config import load_app_config
 
 if TYPE_CHECKING:
     import psycopg
+    from psycopg.sql import Composable
 
 
 def repo_root() -> Path:
@@ -59,7 +60,7 @@ def regrant_booking_agent_role(conn: psycopg.Connection) -> None:
     which drops any grants that were on it. Without this step, a reload
     silently leaves both booking-agent roles with zero
     privileges on every table until someone notices and reruns the SQL file by
-    hand — which is exactly what caused a real `InsufficientPrivilege` failure
+    hand, which is exactly what caused a real `InsufficientPrivilege` failure
     across the whole `db_integration` test suite after a reload with no
     follow-up regrant.
 
@@ -82,13 +83,34 @@ def regrant_booking_agent_role(conn: psycopg.Connection) -> None:
         FileNotFoundError: If `regrant_booking_agent_role.sql` is missing.
 
     """
-    sql_path = Path(__file__).with_name("regrant_booking_agent_role.sql")
+    run_sql_file(conn, "regrant_booking_agent_role.sql")
+
+
+def run_sql_file(
+    conn: psycopg.Connection,
+    filename: str,
+    **params: Composable,
+) -> None:
+    """Execute a `.sql` file that sits next to this module as one statement.
+
+    Args:
+        conn: Active database connection.
+        filename: Name of the SQL file in the `load_data` directory.
+        **params: Placeholder values for ``SQL.format``. When none are given,
+            the text is executed without ``format``, so braces in it stay literal.
+
+    Raises:
+        FileNotFoundError: If the file is missing.
+
+    """
+    sql_path = Path(__file__).with_name(filename)
     # SQL() requires a LiteralString because it does no escaping -- a
     # deliberate guard against composing untrusted/dynamic SQL text. This
     # text is a repo-committed script read verbatim, not untrusted input, so
     # the cast documents that this is exactly the case the guard is fine with.
     sql_text = cast("LiteralString", sql_path.read_text(encoding="utf-8"))
-    conn.execute(SQL(sql_text))
+    query = SQL(sql_text)
+    conn.execute(query.format(**params) if params else query)
 
 
 def read_pickle_dataframe(path: Path) -> pd.DataFrame:

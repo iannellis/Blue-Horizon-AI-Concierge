@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import logging
 import sys
-from pathlib import Path
-from typing import TYPE_CHECKING, LiteralString, cast
+from typing import TYPE_CHECKING, cast
 
 import psycopg
 from psycopg.sql import SQL, Composed, Identifier, Literal
@@ -26,13 +25,115 @@ from blue_horizon.load_data.common import (
     get_pgsql_conn_string,
     regrant_booking_agent_role,
     repo_root,
+    run_sql_file,
 )
 
 if TYPE_CHECKING:
     import datetime as dt
     from collections.abc import Iterable, Sequence
+    from pathlib import Path
 
     import pandas as pd
+
+
+logger = logging.getLogger(__name__)
+
+
+def reload_sql_tables() -> None:
+    """Prepare data and rebuild the room, availability, customer, and booking tables.
+
+    The function reads pickled source data, reconstructs the required enums,
+    and inserts records into `rooms` and `room_availability`. It also
+    (re)creates `customers`, `bookings`, and `booking_rooms`, and loads all
+    three: `customers` gets every source customer (see
+    `prepare_customers_dataframe`), with the
+    `AppConfig.load_data.booking_pgsql.seeded_customer_count` richest by
+    accepted pre-existing booking history remapped to a dense low id range
+    and loaded first, so the UI's automated identity picker and the
+    eval/stress harnesses' simulated-guest selection keep working unchanged;
+    `bookings` and `booking_rooms` get pre-existing
+    reservations for every loaded customer (see `prepare_accepted_bookings`),
+    clamped to the date range `room_availability` covers and filtered down to
+    the maximum non-overlapping subset per room, since `booking_rooms`
+    carries a GiST exclusion constraint (see `setup_schema`'s `schema.sql`)
+    that makes a double-booking impossible to insert, so this also creates
+    the `btree_gist` extension that constraint depends on.
+
+    Loading real bookings can leave `room_availability` rows marked `Booked`
+    with no matching `booking_rooms` reservation, or `Available` despite one
+    existing; `reconcile_room_availability_status` fixes both directions.
+    `setup_maintenance_booking_guard` then adds a trigger refusing any
+    `booking_rooms` write that would cover a night `room_availability` marks
+    `Maintenance`, as a schema-level backstop alongside the GiST constraint --
+    installed only now, after the load above, so it never rejects one of
+    these pre-existing bookings itself (see that function's docstring).
+
+    Finally, it reapplies the `bh_agent_ro`/`bh_agent_rw` grants that the
+    table rebuilds dropped, via `regrant_booking_agent_role`.
+
+    This function drops and recreates every table it touches, so it must be
+    run against a branch's parent, never a branch that gets reset in place,
+    otherwise the next reset restores an empty `customers` table and every
+    booking fails on a foreign-key violation.
+    """
+    try:
+        conn_string = get_pgsql_conn_string()
+        seeded_customer_count = (
+            load_app_config().load_data.booking_pgsql.seeded_customer_count
+        )
+        data_path = get_data_path()
+        df_rooms, room_type_values, bed_type_values, room_status_values = (
+            prepare_rooms_dataframe(data_path)
+        )
+        df_availability, availability_status_values = (
+            prepare_room_availability_dataframe(data_path)
+        )
+        df_accepted_bookings = prepare_accepted_bookings(
+            data_path, df_rooms, df_availability,
+        )
+        df_customers, new_customer_id_by_source_id = prepare_customers_dataframe(
+            data_path, df_accepted_bookings, seeded_customer_count,
+        )
+        df_bookings = remap_bookings_to_new_customer_ids(
+            df_accepted_bookings, new_customer_id_by_source_id,
+        )
+
+        with psycopg.connect(conn_string) as conn:
+            conn.execute("SET search_path TO public;")
+            conn.execute("CREATE EXTENSION IF NOT EXISTS btree_gist;")
+            setup_schema(
+                conn,
+                room_type_values=room_type_values,
+                bed_type_values=bed_type_values,
+                room_status_values=room_status_values,
+                availability_status_values=availability_status_values,
+            )
+
+            copy_dataframe_into_table(
+                conn, table_name="rooms", columns=ROOMS_COLUMNS, df=df_rooms,
+            )
+            copy_dataframe_into_table(
+                conn,
+                table_name="room_availability",
+                columns=ROOM_AVAIL_COLUMNS,
+                df=df_availability,
+            )
+            copy_dataframe_into_table(
+                conn,
+                table_name="customers",
+                columns=CUSTOMERS_COLUMNS,
+                df=df_customers,
+            )
+            insert_bookings_data(
+                conn, df_bookings, booked_at=history_booked_at(df_availability),
+            )
+            reconcile_room_availability_status(conn)
+            setup_maintenance_booking_guard(conn)
+
+            regrant_booking_agent_role(conn)
+    except Exception:  # pragma: no cover - log the failure, then re-raise
+        logger.exception("Failed to rebuild booking tables")
+        raise
 
 
 def get_data_path() -> Path:
@@ -44,34 +145,6 @@ def get_data_path() -> Path:
     """
     app_config = load_app_config()
     return (repo_root() / app_config.load_data.booking_pgsql.data_path).resolve()
-
-
-logger = logging.getLogger(__name__)
-
-
-def build_enum_definition(values: Iterable[str]) -> Composed:
-    """Generate an ordered SQL enum definition string.
-
-    Duplicates are dropped, keeping each label's first position.
-
-    Args:
-        values: Iterable of enum labels that must be preserved in order.
-
-    Returns:
-        Parenthesized, quoted list suitable for CREATE TYPE AS ENUM.
-
-    Raises:
-        ValueError: If `values` is empty.
-
-    """
-    unique_values = list(dict.fromkeys(values))
-    if not unique_values:
-        error_msg = "Enum definitions cannot be empty"
-        logger.error(error_msg)
-        raise ValueError(error_msg)
-
-    values_sql = SQL(", ").join(Literal(value) for value in unique_values)
-    return SQL("({values})").format(values=values_sql)
 
 
 def setup_schema(
@@ -104,18 +177,39 @@ def setup_schema(
         availability_status_values: Room availability status enum labels.
 
     """
-    sql_path = Path(__file__).with_name("schema.sql")
-    sql_text = cast("LiteralString", sql_path.read_text(encoding="utf-8"))
-    conn.execute(
-        SQL(sql_text).format(
-            room_type_values=build_enum_definition(room_type_values),
-            bed_type_values=build_enum_definition(bed_type_values),
-            room_status_values=build_enum_definition(room_status_values),
-            availability_status_values=build_enum_definition(
-                availability_status_values,
-            ),
-        ),
+    run_sql_file(
+        conn,
+        "schema.sql",
+        room_type_values=build_enum_definition(room_type_values),
+        bed_type_values=build_enum_definition(bed_type_values),
+        room_status_values=build_enum_definition(room_status_values),
+        availability_status_values=build_enum_definition(availability_status_values),
     )
+
+
+def build_enum_definition(values: Iterable[str]) -> Composed:
+    """Generate an ordered SQL enum definition string.
+
+    Duplicates are dropped, keeping each label's first position.
+
+    Args:
+        values: Iterable of enum labels that must be preserved in order.
+
+    Returns:
+        Parenthesized, quoted list suitable for CREATE TYPE AS ENUM.
+
+    Raises:
+        ValueError: If `values` is empty.
+
+    """
+    unique_values = list(dict.fromkeys(values))
+    if not unique_values:
+        error_msg = "Enum definitions cannot be empty"
+        logger.error(error_msg)
+        raise ValueError(error_msg)
+
+    values_sql = SQL(", ").join(Literal(value) for value in unique_values)
+    return SQL("({values})").format(values=values_sql)
 
 
 def copy_dataframe_into_table(
@@ -149,6 +243,57 @@ def copy_dataframe_into_table(
             copy.write_row(row)
 
     logger.info("Inserted %s data.", table_name)
+
+
+def insert_bookings_data(
+    conn: psycopg.Connection, df_bookings: pd.DataFrame, *, booked_at: dt.datetime,
+) -> None:
+    """Insert pre-existing bookings into `bookings` and `booking_rooms`.
+
+    Every booking is stamped with the same `booked_at`, which the caller
+    sets before any booking the app itself can make. Left to the column's
+    ``now()`` default, the whole loaded history would read as booked at load
+    time, and for the next day would count toward each seeded guest's
+    room-night limit as if the guest had just booked it.
+
+    Args:
+        conn: Active database connection.
+        df_bookings: Accepted, clamped, customer-remapped bookings with
+            `customer_id`, `room_id`, `check_in`, `check_out`, `total_amount`
+            columns (see `prepare_accepted_bookings` and
+            `remap_bookings_to_new_customer_ids`).
+        booked_at: `booked_at` stamped on every inserted booking.
+
+    """
+    if df_bookings.empty:
+        logger.warning("No pre-existing bookings to insert; skipping.")
+        return
+
+    with conn.cursor() as cur:
+        booking_ids = _insert_bookings_rows(
+            cur, df_bookings["customer_id"].tolist(), booked_at=booked_at,
+        )
+        df_bookings = df_bookings.copy()
+        df_bookings["booking_id"] = booking_ids
+        _set_confirmation_numbers(cur)
+
+        # Selecting a list of column labels always yields a DataFrame; cast
+        # past the same __getitem__ stub imprecision noted above.
+        df_booking_rooms = cast(
+            "pd.DataFrame",
+            df_bookings[
+                ["booking_id", "room_id", "check_in", "check_out", "total_amount"]
+            ],
+        ).copy()
+        df_booking_rooms["check_in"] = cast(
+            "pd.Series", df_booking_rooms["check_in"],
+        ).dt.date
+        df_booking_rooms["check_out"] = cast(
+            "pd.Series", df_booking_rooms["check_out"],
+        ).dt.date
+        _insert_booking_rooms_rows(cur, df_booking_rooms)
+
+    logger.info("Inserted %s bookings and their booking_rooms.", len(df_bookings))
 
 
 def _insert_bookings_rows(
@@ -232,107 +377,6 @@ def _insert_booking_rooms_rows(
     )
 
 
-def insert_bookings_data(
-    conn: psycopg.Connection, df_bookings: pd.DataFrame, *, booked_at: dt.datetime,
-) -> None:
-    """Insert pre-existing bookings into `bookings` and `booking_rooms`.
-
-    Every booking is stamped with the same `booked_at`, which the caller
-    sets before any booking the app itself can make. Left to the column's
-    ``now()`` default, the whole loaded history would read as booked at load
-    time, and for the next day would count toward each seeded guest's
-    room-night limit as if the guest had just booked it.
-
-    Args:
-        conn: Active database connection.
-        df_bookings: Accepted, clamped, customer-remapped bookings with
-            `customer_id`, `room_id`, `check_in`, `check_out`, `total_amount`
-            columns (see `prepare_accepted_bookings` and
-            `_remap_and_filter_bookings_to_loaded_customers`).
-        booked_at: `booked_at` stamped on every inserted booking.
-
-    """
-    if df_bookings.empty:
-        logger.warning("No pre-existing bookings to insert; skipping.")
-        return
-
-    with conn.cursor() as cur:
-        booking_ids = _insert_bookings_rows(
-            cur, df_bookings["customer_id"].tolist(), booked_at=booked_at,
-        )
-        df_bookings = df_bookings.copy()
-        df_bookings["booking_id"] = booking_ids
-        _set_confirmation_numbers(cur)
-
-        # Selecting a list of column labels always yields a DataFrame; cast
-        # past the same __getitem__ stub imprecision noted above.
-        df_booking_rooms = cast(
-            "pd.DataFrame",
-            df_bookings[
-                ["booking_id", "room_id", "check_in", "check_out", "total_amount"]
-            ],
-        ).copy()
-        df_booking_rooms["check_in"] = cast(
-            "pd.Series", df_booking_rooms["check_in"],
-        ).dt.date
-        df_booking_rooms["check_out"] = cast(
-            "pd.Series", df_booking_rooms["check_out"],
-        ).dt.date
-        _insert_booking_rooms_rows(cur, df_booking_rooms)
-
-    logger.info("Inserted %s bookings and their booking_rooms.", len(df_bookings))
-
-
-def _flip_unmatched_booked_rows_to_available(cur: psycopg.Cursor) -> int:
-    """Flip `room_availability` rows marked `Booked` with no matching reservation.
-
-    Args:
-        cur: Open cursor inside an active connection.
-
-    Returns:
-        int: Number of rows flipped to `Available`.
-
-    """
-    cur.execute("""
-        UPDATE room_availability AS ra
-        SET status = 'Available'
-        WHERE ra.status = 'Booked'
-          AND NOT EXISTS (
-            SELECT 1
-            FROM booking_rooms AS br
-            WHERE br.room_id = ra.room_id
-              AND ra.date >= br.check_in
-              AND ra.date < br.check_out
-          );
-        """)
-    return cur.rowcount
-
-
-def _flip_unmatched_available_rows_to_booked(cur: psycopg.Cursor) -> int:
-    """Flip `room_availability` rows marked `Available` despite a matching reservation.
-
-    Args:
-        cur: Open cursor inside an active connection.
-
-    Returns:
-        int: Number of rows flipped to `Booked`.
-
-    """
-    cur.execute("""
-        UPDATE room_availability AS ra
-        SET status = 'Booked'
-        WHERE ra.status = 'Available'
-          AND EXISTS (
-            SELECT 1
-            FROM booking_rooms AS br
-            WHERE br.room_id = ra.room_id
-              AND ra.date >= br.check_in
-              AND ra.date < br.check_out
-          );
-        """)
-    return cur.rowcount
-
-
 def reconcile_room_availability_status(conn: psycopg.Connection) -> None:
     """Reconcile `room_availability.status` against loaded `booking_rooms`, both ways.
 
@@ -354,13 +398,64 @@ def reconcile_room_availability_status(conn: psycopg.Connection) -> None:
 
     """
     with conn.cursor() as cur:
-        flipped_to_available = _flip_unmatched_booked_rows_to_available(cur)
-        flipped_to_booked = _flip_unmatched_available_rows_to_booked(cur)
+        flipped_to_available = _flip_unmatched_rows(
+            cur,
+            from_status="Booked",
+            to_status="Available",
+            reservation_test=SQL("NOT EXISTS"),
+        )
+        flipped_to_booked = _flip_unmatched_rows(
+            cur,
+            from_status="Available",
+            to_status="Booked",
+            reservation_test=SQL("EXISTS"),
+        )
     logger.info(
         "Reconciled room_availability against booking_rooms: %s rows set to "
         "Available, %s rows set to Booked.",
         flipped_to_available, flipped_to_booked,
     )
+
+
+def _flip_unmatched_rows(
+    cur: psycopg.Cursor,
+    *,
+    from_status: str,
+    to_status: str,
+    reservation_test: SQL,
+) -> int:
+    """Flip `room_availability` rows whose status disagrees with `booking_rooms`.
+
+    Args:
+        cur: Open cursor inside an active connection.
+        from_status: Status of the rows to examine.
+        to_status: Status to set on the rows that disagree.
+        reservation_test: ``SQL("EXISTS")`` or ``SQL("NOT EXISTS")``, applied to
+            "a `booking_rooms` reservation covers this night".
+
+    Returns:
+        int: Number of rows flipped.
+
+    """
+    cur.execute(
+        SQL("""
+        UPDATE room_availability AS ra
+        SET status = {to_status}
+        WHERE ra.status = {from_status}
+          AND {reservation_test} (
+            SELECT 1
+            FROM booking_rooms AS br
+            WHERE br.room_id = ra.room_id
+              AND ra.date >= br.check_in
+              AND ra.date < br.check_out
+          );
+        """).format(
+            to_status=Literal(to_status),
+            from_status=Literal(from_status),
+            reservation_test=reservation_test,
+        ),
+    )
+    return cur.rowcount
 
 
 def setup_maintenance_booking_guard(conn: psycopg.Connection) -> None:
@@ -375,106 +470,7 @@ def setup_maintenance_booking_guard(conn: psycopg.Connection) -> None:
         conn: Active database connection.
 
     """
-    sql_path = Path(__file__).with_name("maintenance_booking_guard.sql")
-    sql_text = cast("LiteralString", sql_path.read_text(encoding="utf-8"))
-    conn.execute(SQL(sql_text))
-
-
-def reload_sql_tables() -> None:
-    """Prepare data and rebuild the room, availability, customer, and booking tables.
-
-    The function reads pickled source data, reconstructs the required enums,
-    and inserts records into `rooms` and `room_availability`. It also
-    (re)creates `customers`, `bookings`, and `booking_rooms`, and loads all
-    three: `customers` gets every source customer (see
-    `prepare_customers_dataframe`), with the
-    `AppConfig.load_data.booking_pgsql.seeded_customer_count` richest by
-    accepted pre-existing booking history remapped to a dense low id range
-    and loaded first, so the UI's automated identity picker and the
-    eval/stress harnesses' simulated-guest selection keep working unchanged;
-    `bookings` and `booking_rooms` get pre-existing
-    reservations for every loaded customer (see `prepare_accepted_bookings`),
-    clamped to the date range `room_availability` covers and filtered down to
-    the maximum non-overlapping subset per room, since `booking_rooms`
-    carries a GiST exclusion constraint (see `setup_schema`'s `schema.sql`)
-    that makes a double-booking impossible to insert, so this also creates
-    the `btree_gist` extension that constraint depends on.
-
-    Loading real bookings can leave `room_availability` rows marked `Booked`
-    with no matching `booking_rooms` reservation, or `Available` despite one
-    existing; `reconcile_room_availability_status` fixes both directions.
-    `setup_maintenance_booking_guard` then adds a trigger refusing any
-    `booking_rooms` write that would cover a night `room_availability` marks
-    `Maintenance`, as a schema-level backstop alongside the GiST constraint --
-    installed only now, after the load above, so it never rejects one of
-    these pre-existing bookings itself (see that function's docstring).
-
-    Finally, it reapplies the `bh_agent_ro`/`bh_agent_rw` grants that the
-    table rebuilds dropped, via `regrant_booking_agent_role`.
-
-    This function drops and recreates every table it touches, so it must be
-    run against a branch's parent, never a branch that gets reset in place —
-    otherwise the next reset restores an empty `customers` table and every
-    booking fails on a foreign-key violation.
-    """
-    try:
-        conn_string = get_pgsql_conn_string()
-        seeded_customer_count = (
-            load_app_config().load_data.booking_pgsql.seeded_customer_count
-        )
-        data_path = get_data_path()
-        df_rooms, room_type_values, bed_type_values, room_status_values = (
-            prepare_rooms_dataframe(data_path)
-        )
-        df_availability, availability_status_values = (
-            prepare_room_availability_dataframe(data_path)
-        )
-        df_accepted_bookings = prepare_accepted_bookings(
-            data_path, df_rooms, df_availability,
-        )
-        df_customers, new_customer_id_by_source_id = prepare_customers_dataframe(
-            data_path, df_accepted_bookings, seeded_customer_count,
-        )
-        df_bookings = remap_bookings_to_new_customer_ids(
-            df_accepted_bookings, new_customer_id_by_source_id,
-        )
-
-        with psycopg.connect(conn_string) as conn:
-            conn.execute("SET search_path TO public;")
-            conn.execute("CREATE EXTENSION IF NOT EXISTS btree_gist;")
-            setup_schema(
-                conn,
-                room_type_values=room_type_values,
-                bed_type_values=bed_type_values,
-                room_status_values=room_status_values,
-                availability_status_values=availability_status_values,
-            )
-
-            copy_dataframe_into_table(
-                conn, table_name="rooms", columns=ROOMS_COLUMNS, df=df_rooms,
-            )
-            copy_dataframe_into_table(
-                conn,
-                table_name="room_availability",
-                columns=ROOM_AVAIL_COLUMNS,
-                df=df_availability,
-            )
-            copy_dataframe_into_table(
-                conn,
-                table_name="customers",
-                columns=CUSTOMERS_COLUMNS,
-                df=df_customers,
-            )
-            insert_bookings_data(
-                conn, df_bookings, booked_at=history_booked_at(df_availability),
-            )
-            reconcile_room_availability_status(conn)
-            setup_maintenance_booking_guard(conn)
-
-            regrant_booking_agent_role(conn)
-    except Exception:  # pragma: no cover - retries logged
-        logger.exception("Failed to rebuild booking tables")
-        raise
+    run_sql_file(conn, "maintenance_booking_guard.sql")
 
 
 if __name__ == "__main__":

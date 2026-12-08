@@ -125,6 +125,8 @@ Pre-existing reservations for every loaded customer go into `bookings` and
 `booking_rooms`, clamped to the date range `room_availability` covers and filtered to
 the maximum non-overlapping subset per room, since the source data contains overlapping
 stays for a given room and the `booking_rooms_no_overlap` constraint refuses those.
+Each kept booking's `total_amount` is the sum of its nights' `room_availability.price`,
+not the source amount, which still covers the stay before any clamping.
 
 Loading real bookings can leave `room_availability` out of sync with what actually got
 kept, in either direction, so the loader reconciles it against the loaded

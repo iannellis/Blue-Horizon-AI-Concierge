@@ -300,7 +300,7 @@ class TestConfirm:
             *,
             customer_id: int,
             rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
             room_night_limit: write_ops.RoomNightLimit | None = None,
         ) -> _FakeCommitResult:
             """Record the call and return a fixed result.
@@ -372,7 +372,7 @@ class TestConfirm:
             customer_id: int,
             booking_id: int,
             rooms: Sequence[write_ops.CancelRoomInstruction] | None,
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
         ) -> _FakeCommitResult:
             """Record the call and return a fixed result.
 
@@ -446,7 +446,7 @@ class TestConfirm:
             customer_id: int,
             booking_id: int,
             changes: Sequence[write_ops.ModifyRoomInstruction],
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
             room_night_limit: write_ops.RoomNightLimit | None = None,
         ) -> _FakeCommitResult:
             """Record the call and return a fixed result.
@@ -517,7 +517,7 @@ class TestConfirm:
             *,
             customer_id: int,
             rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
             room_night_limit: write_ops.RoomNightLimit | None = None,
         ) -> _FakeCommitResult:
             """Count the call and return a fixed result.
@@ -581,7 +581,7 @@ class TestConfirm:
             *,
             customer_id: int,
             rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
             room_night_limit: write_ops.RoomNightLimit | None = None,
         ) -> _FakeCommitResult:
             """Count the call, yield to the other confirm, and return a result.
@@ -643,7 +643,7 @@ class TestConfirm:
             *,
             customer_id: int,
             rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
             room_night_limit: write_ops.RoomNightLimit | None = None,
         ) -> _FakeCommitResult:
             """Refuse unconditionally, simulating nights taken in the meantime."""
@@ -694,7 +694,7 @@ class TestConfirm:
             *,
             customer_id: int,
             rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
             room_night_limit: write_ops.RoomNightLimit | None = None,
         ) -> _FakeCommitResult:
             """Simulate a dead pool on the first call only."""
@@ -743,7 +743,7 @@ class TestConfirm:
             *,
             customer_id: int,
             rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
             room_night_limit: write_ops.RoomNightLimit | None = None,
         ) -> _FakeCommitResult:
             """Simulate the ack being lost after a commit that landed."""
@@ -815,7 +815,7 @@ class TestConfirm:
             *,
             customer_id: int,
             rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
             room_night_limit: write_ops.RoomNightLimit | None = None,
         ) -> _FakeCommitResult:
             """Simulate a dead pool."""
@@ -880,7 +880,7 @@ class TestConfirm:
             customer_id: int,
             booking_id: int,
             rooms: Sequence[write_ops.CancelRoomInstruction] | None,
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
         ) -> _FakeCommitResult:
             """Simulate a dead pool."""
             _ = write_pool, customer_id, booking_id, rooms, expected_total
@@ -941,7 +941,7 @@ class TestConfirm:
             *,
             customer_id: int,
             rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
             room_night_limit: write_ops.RoomNightLimit | None = None,
         ) -> _FakeCommitResult:
             """Fail with BookingUnavailableError once, then succeed."""
@@ -1002,7 +1002,7 @@ class TestConfirm:
             *,
             customer_id: int,
             rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
             room_night_limit: write_ops.RoomNightLimit | None = None,
         ) -> _FakeCommitResult:
             """Simulate a dead pool."""
@@ -1057,7 +1057,7 @@ class TestConfirm:
             *,
             customer_id: int,
             rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
             room_night_limit: write_ops.RoomNightLimit | None = None,
         ) -> _FakeCommitResult:
             """Simulate a dead pool."""
@@ -1126,7 +1126,7 @@ class TestConfirm:
             *,
             customer_id: int,
             rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
             room_night_limit: write_ops.RoomNightLimit | None = None,
         ) -> _FakeCommitResult:
             """Return a fixed successful result, ignoring all arguments.
@@ -1185,7 +1185,7 @@ class TestConfirm:
             *,
             customer_id: int,
             rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
             room_night_limit: write_ops.RoomNightLimit | None = None,
         ) -> _FakeCommitResult:
             """Refuse as the real write does when its total disagrees.
@@ -1258,7 +1258,7 @@ class TestAuditLogging:
             *,
             customer_id: int,
             rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal | None = None,
+            expected_total: Decimal,
             room_night_limit: write_ops.RoomNightLimit | None = None,
         ) -> _FakeCommitResult:
             """Return a fixed successful result, ignoring all arguments."""

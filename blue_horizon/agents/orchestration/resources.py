@@ -201,9 +201,7 @@ class OrchestrationResources:
                 resources=self.booking_resources,
             )
 
-        except ConfigurationError:
-            raise
-        except OperationalError:
+        except (ConfigurationError, OperationalError):
             raise
         except Exception as exc:
             msg = "Orchestration resources failed during startup"

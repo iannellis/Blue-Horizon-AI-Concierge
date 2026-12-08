@@ -267,7 +267,7 @@ async def price_modification(
     return instructions, summary_changes, unchanged_total + changed_total
 
 
-async def room_id_for_number(pool: Any, room_number: int) -> int:  # noqa: ANN401
+async def room_id_for_number(pool: AsyncConnectionPool[Any], room_number: int) -> int:
     """Resolve a guest-facing room number into its internal room_id.
 
     Args:

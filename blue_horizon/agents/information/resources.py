@@ -7,26 +7,19 @@ reused across requests.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import math
 from typing import TYPE_CHECKING, Any
 
 from langchain_openai import OpenAIEmbeddings
 from psycopg import sql
-from tenacity import (
-    AsyncRetrying,
-    before_sleep_log,
-    retry_if_exception,
-    stop_after_attempt,
-    wait_exponential,
-)
 
 from blue_horizon.agents._lifecycle import require
 from blue_horizon.agents.booking.db_utils import (
+    RO_LABEL,
     check_credentials,
-    is_retryable_conn_error,
     make_pool,
+    transient_retrying,
 )
 from blue_horizon.agents.exceptions import ConfigurationError, OperationalError
 from blue_horizon.agents.information.models import RetrievalItem, Source
@@ -39,8 +32,6 @@ if TYPE_CHECKING:
     from blue_horizon.config import InfoRagConfig
 
 logger = logging.getLogger(__name__)
-
-_RO_LABEL = "read-only (bh_agent_ro)"
 
 # Score is 1 - cosine distance: higher is more similar.
 _SEARCH_SQL = sql.SQL(
@@ -123,21 +114,19 @@ class InfoRagResources:
         try:
             await check_credentials(
                 self._pgsql_ro_db_url,
-                _RO_LABEL,
+                RO_LABEL,
                 timeout_s=self._config.db.pool.timeout_s,
             )
             await self._open_pool()
             await self._validate_table()
             catalog_categories = await self._fetch_catalog_categories()
-            self.system_prompt = await asyncio.to_thread(
-                build_system_prompt,
+            # Small packaged files, cached after the first read: no thread needed.
+            self.system_prompt = build_system_prompt(
                 top_k=self.top_k,
                 catalog_categories=catalog_categories,
                 prompt_resource=self._system_prompt_resource,
             )
-            self.parser_prompt = await asyncio.to_thread(
-                load_packaged_text, self._parser_prompt_resource,
-            )
+            self.parser_prompt = load_packaged_text(self._parser_prompt_resource)
         except (ConfigurationError, OperationalError):
             raise
         except Exception as exc:
@@ -296,14 +285,7 @@ class InfoRagResources:
 
         """
         pool = require(self.pool, "Information DB pool")
-        retry = self._config.db.retry
-        async for attempt in AsyncRetrying(
-            retry=retry_if_exception(is_retryable_conn_error),
-            stop=stop_after_attempt(retry.max_transient_retries + 1),
-            wait=wait_exponential(multiplier=retry.transient_retry_backoff_s),
-            before_sleep=before_sleep_log(logger, logging.WARNING),
-            reraise=True,
-        ):
+        async for attempt in transient_retrying(self._config.db.retry, logger):
             with attempt:
                 async with (
                     pool.connection(timeout=self._config.db.pool.timeout_s) as conn,

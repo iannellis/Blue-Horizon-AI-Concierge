@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from blue_horizon.agents._lifecycle import require
 from blue_horizon.agents.booking import write_ops
 from blue_horizon.agents.booking.db_utils import (
+    RO_LABEL,
     TOOL_ERROR_MESSAGE_FOR_MODEL,
     assert_pool_is_read_only,
     check_credentials,
@@ -41,10 +42,7 @@ if TYPE_CHECKING:
     from blue_horizon.agents.booking.search import SearchArgsBase
     from blue_horizon.config import BookingSqlConfig
 
-# How each URL is named in startup error messages. By role, not environment
-# variable: the URLs may come from the application's variables or from an
-# eval override, and this module is not told which.
-_RO_LABEL = "read-only (bh_agent_ro)"
+# Named by role, like `db_utils.RO_LABEL`; only this module uses the write URL.
 _RW_LABEL = "read-write (bh_agent_rw)"
 
 
@@ -150,7 +148,7 @@ class BookingSqlResources:
         try:
             timeout_s = self.config.db.pool.timeout_s
             await check_credentials(
-                self.pgsql_ro_db_url, _RO_LABEL, timeout_s=timeout_s,
+                self.pgsql_ro_db_url, RO_LABEL, timeout_s=timeout_s,
             )
             await check_credentials(
                 self.pgsql_rw_db_url, _RW_LABEL, timeout_s=timeout_s,
@@ -158,9 +156,7 @@ class BookingSqlResources:
             await self._open_pools()
             await assert_pool_is_read_only(self.get_read_pool())
             await self._render_system_prompt()
-        except ConfigurationError:
-            raise
-        except OperationalError:
+        except (ConfigurationError, OperationalError):
             raise
         except Exception as exc:
             msg = "Booking SQL resources failed during startup"

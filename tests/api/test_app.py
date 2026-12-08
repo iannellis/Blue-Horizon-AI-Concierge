@@ -22,6 +22,7 @@ import os
 import time
 import uuid
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
@@ -29,7 +30,7 @@ import pytest
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
-from blue_horizon.agents.booking import serialization, write_ops
+from blue_horizon.agents.booking import queries, serialization, write_ops
 from tests.selector_loop import SELECTOR_LOOP, run_on_selector_loop
 
 if TYPE_CHECKING:
@@ -216,16 +217,19 @@ class TestBookingsScoping:
             async with _rw_pool() as pool:
                 customer_id = await _first_customer_id()
                 request = await _find_available_room_request()
+                priced = await write_ops.price_rooms(pool, [request])
                 result = await write_ops.commit_booking(
-                    pool, customer_id=customer_id, rooms=[request],
+                    pool,
+                    customer_id=customer_id,
+                    rooms=[request],
+                    expected_total=sum(
+                        (stay.total_amount for stay in priced), Decimal("0.00"),
+                    ),
                 )
                 return customer_id, result
 
         async def _cleanup(customer_id: int, booking_id: int) -> None:
-            async with _rw_pool() as pool:
-                await write_ops.cancel_booking(
-                    pool, customer_id=customer_id, booking_id=booking_id,
-                )
+            await _cancel_booking(customer_id, booking_id)
 
         customer_id, committed = run_on_selector_loop(_setup())
         try:
@@ -576,6 +580,11 @@ async def _cancel_booking(customer_id: int, booking_id: int) -> None:
 
     """
     async with _rw_pool() as pool:
+        bookings = await queries.list_bookings(pool, customer_id=customer_id)
+        held = next(b for b in bookings if b.booking_id == booking_id)
         await write_ops.cancel_booking(
-            pool, customer_id=customer_id, booking_id=booking_id,
+            pool,
+            customer_id=customer_id,
+            booking_id=booking_id,
+            expected_total=held.total_amount,
         )

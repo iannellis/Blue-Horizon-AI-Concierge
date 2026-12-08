@@ -1,24 +1,33 @@
 """Database utilities for the booking agent.
 
 Provides pool construction, metadata fetching, the startup credential and
-read-only checks, transient-error detection, and the `search_rooms` tool-error
+read-only checks, transient-error detection and retry, the read-only role's
+startup error label, and the `search_rooms` tool-error
 text handed to the model. None of these reach a guest directly; see
 `TOOL_ERROR_MESSAGE_FOR_MODEL`.
 """
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any, Final
 
 import psycopg
 from psycopg import sql
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
+from tenacity import (
+    AsyncRetrying,
+    before_sleep_log,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 from blue_horizon.agents.booking.search import RoomsMetadata
 from blue_horizon.agents.exceptions import ConfigurationError, OperationalError
 
 if TYPE_CHECKING:
-    from blue_horizon.config import DbPoolConfig
+    from blue_horizon.config import DbPoolConfig, DbRetryConfig
 
 # Postgres enum types whose values become `search_rooms` argument vocabularies.
 ENUM_TYPES: Final[tuple[str, ...]] = ("room_bed_type", "room_type")
@@ -43,6 +52,10 @@ TOOL_ERROR_MESSAGE_FOR_MODEL: Final = (
     "change or retry it yourself. Tell the guest the booking system is "
     "temporarily unavailable right now."
 )
+
+# How the read-only URL is named in startup error messages. By role, not
+# environment variable: callers may be handed an eval override instead.
+RO_LABEL: Final = "read-only (bh_agent_ro)"
 
 # libpq reports a rejected password with no SQLSTATE at connection time, so
 # this message fragment is the only signal available.
@@ -259,6 +272,31 @@ async def assert_pool_is_read_only(pool: AsyncConnectionPool[Any]) -> None:
         "-- refusing to start with the read-only guarantee unverified."
     )
     raise ConfigurationError(msg)
+
+
+def transient_retrying(
+    retry: DbRetryConfig, retry_logger: logging.Logger,
+) -> AsyncRetrying:
+    """Build the retry loop every read-only search runs under.
+
+    Args:
+        retry: Attempt count and backoff.
+        retry_logger: Logger the warning before each retry is written to,
+            so the line names the caller's module.
+
+    Returns:
+        AsyncRetrying: Retries a transient connection error
+        (`is_retryable_conn_error`) with exponential backoff, and reraises
+        the last error once the attempts run out.
+
+    """
+    return AsyncRetrying(
+        retry=retry_if_exception(is_retryable_conn_error),
+        stop=stop_after_attempt(retry.max_transient_retries + 1),
+        wait=wait_exponential(multiplier=retry.transient_retry_backoff_s),
+        before_sleep=before_sleep_log(retry_logger, logging.WARNING),
+        reraise=True,
+    )
 
 
 def is_retryable_conn_error(exc: BaseException) -> bool:

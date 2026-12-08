@@ -23,6 +23,7 @@ from fastmcp.server.middleware.rate_limiting import RateLimitingMiddleware
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from blue_horizon.agents.booking import (
+    RO_LABEL,
     SEARCH_TOOL_DESCRIPTION,
     assert_pool_is_read_only,
     build_search_args_model,
@@ -42,8 +43,6 @@ if TYPE_CHECKING:
 # Run every coroutine on a selector loop: psycopg's async mode can't use the
 # Proactor loop that Windows uses by default.
 _LOOP = asyncio.SelectorEventLoop
-
-_RO_LABEL = "read-only (bh_agent_ro)"
 
 # The `error` text of a failed search. Written for a client that brings its own
 # prompt: the booking agent's DATABASE_UNAVAILABLE marker means nothing to one.
@@ -86,7 +85,7 @@ configure_logging(
 logger = logging.getLogger(__name__)
 
 _run_startup(
-    check_credentials(sql_ro_url, _RO_LABEL, timeout_s=cfg.booking.db.pool.timeout_s),
+    check_credentials(sql_ro_url, RO_LABEL, timeout_s=cfg.booking.db.pool.timeout_s),
 )
 
 rooms_meta = _run_startup(fetch_rooms_metadata(sql_ro_url))

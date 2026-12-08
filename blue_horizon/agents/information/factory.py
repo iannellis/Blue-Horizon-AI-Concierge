@@ -336,8 +336,7 @@ async def respond_node(
         State patch with the LLM response appended to messages.
 
     Raises:
-        Exception: Whatever the responder model raised, re-raised after it
-            is logged.
+        Exception: Whatever the responder model raised, unlogged here.
 
     """
     top_items = state.get("top_results", [])
@@ -345,18 +344,13 @@ async def respond_node(
         state.get("dropped_queries", []),
     )
     system_prompt = resources.get_system_prompt()
-    try:
-        response = await responder_llm.ainvoke(
-            [
-                SystemMessage(
-                    content=(f"{system_prompt}{context_block}"),
-                ),
-                *state["messages"],
-            ],
-        )
-    except Exception as exc:
-        _log_node_failure("respond", exc)
-        raise
+    # Not caught here: the orchestrator's part node logs the failure, once.
+    response = await responder_llm.ainvoke(
+        [
+            SystemMessage(content=f"{system_prompt}{context_block}"),
+            *state["messages"],
+        ],
+    )
     return {"messages": [response]}
 
 

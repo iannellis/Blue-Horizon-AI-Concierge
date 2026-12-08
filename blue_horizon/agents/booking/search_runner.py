@@ -16,18 +16,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any, Literal
 
-from tenacity import (
-    AsyncRetrying,
-    before_sleep_log,
-    retry_if_exception,
-    stop_after_attempt,
-    wait_exponential,
-)
-
-from blue_horizon.agents.booking.db_utils import (
-    CONN_ERRORS,
-    is_retryable_conn_error,
-)
+from blue_horizon.agents.booking.db_utils import CONN_ERRORS, transient_retrying
 from blue_horizon.agents.booking.search import run_room_search
 
 if TYPE_CHECKING:
@@ -82,13 +71,7 @@ async def search_rooms_with_retry(
     # Spans every attempt and backoff, so a cold Neon start shows up here.
     started = time.perf_counter()
     try:
-        async for attempt in AsyncRetrying(
-            retry=retry_if_exception(is_retryable_conn_error),
-            stop=stop_after_attempt(retry.max_transient_retries + 1),
-            wait=wait_exponential(multiplier=retry.transient_retry_backoff_s),
-            before_sleep=before_sleep_log(logger, logging.WARNING),
-            reraise=True,
-        ):
+        async for attempt in transient_retrying(retry, logger):
             with attempt:
                 result = await _search_once(
                     pool, args, checkout_timeout_s=checkout_timeout_s,

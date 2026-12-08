@@ -27,7 +27,8 @@ from typing import TYPE_CHECKING, Any, LiteralString, cast
 import psycopg
 from psycopg import errors as psycopg_errors
 from psycopg.rows import dict_row
-from psycopg_pool import PoolTimeout
+
+from blue_horizon.agents.booking.db_utils import CONN_ERRORS
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -541,7 +542,7 @@ async def commit_booking(
     *,
     customer_id: int,
     rooms: Sequence[RoomRequest],
-    expected_total: Decimal | None = None,
+    expected_total: Decimal,
     room_night_limit: RoomNightLimit | None = None,
 ) -> CommitResult:
     """Book every requested room-night, all-or-nothing, in one transaction.
@@ -550,9 +551,8 @@ async def commit_booking(
         pool: Read-write booking database pool (`bh_agent_rw`).
         customer_id: Server-injected identity of the booking guest.
         rooms: Room, date-range requests to book.
-        expected_total: Total the guest's confirmation dialog showed. When
-            set, nothing is booked unless the total priced under lock
-            matches it. ``None`` skips the check.
+        expected_total: Total the guest's confirmation dialog showed. Nothing
+            is booked unless the total priced under lock matches it.
         room_night_limit: Limit on the room-nights the guest may book. When
             set, the guest's advisory lock is taken first, so two confirms
             for one guest cannot both pass the count. ``None`` skips it.
@@ -570,7 +570,7 @@ async def commit_booking(
             availability). No partial writes are made either way.
         BookingLimitError: If `room_night_limit` is set and the booking
             would take the guest past it. Nothing is written.
-        PricingMismatchError: If `expected_total` is set and differs from
+        PricingMismatchError: If `expected_total` differs from
             the total priced under lock. Nothing is written.
         BookingUnavailableError: If the database could not be reached at
             all. No statement was necessarily sent, so a retry is a clean
@@ -642,7 +642,7 @@ async def cancel_booking(
     customer_id: int,
     booking_id: int,
     rooms: Sequence[CancelRoomInstruction] | None = None,
-    expected_total: Decimal | None = None,
+    expected_total: Decimal,
 ) -> CancelResult:
     """Cancel whole room-stays, or shrink one from either end, in one transaction.
 
@@ -652,9 +652,9 @@ async def cancel_booking(
         booking_id: Booking to cancel or shrink.
         rooms: Per-room-stay instructions. ``None`` cancels every room-stay on
             the booking outright.
-        expected_total: Refund the guest's confirmation dialog showed. When
-            set, the transaction is rolled back unless the refund computed
-            under lock matches it. ``None`` skips the check.
+        expected_total: Refund the guest's confirmation dialog showed. The
+            transaction is rolled back unless the refund computed under lock
+            matches it.
 
     Returns:
         CancelResult: Refunded amount and whether the booking is now fully
@@ -665,7 +665,7 @@ async def cancel_booking(
             is already cancelled, references an unknown or repeated
             `booking_room_id`, or any instruction would leave a mid-stay
             hole. No partial writes are made.
-        PricingMismatchError: If `expected_total` is set and differs from
+        PricingMismatchError: If `expected_total` differs from
             the refund computed under lock. The transaction is rolled back.
         BookingUnavailableError: If the database could not be reached at
             all. No statement was necessarily sent, so a retry is a clean
@@ -727,7 +727,7 @@ async def modify_booking(  # noqa: PLR0913
     customer_id: int,
     booking_id: int,
     changes: Sequence[ModifyRoomInstruction],
-    expected_total: Decimal | None = None,
+    expected_total: Decimal,
     room_night_limit: RoomNightLimit | None = None,
 ) -> ModifyResult:
     """Release and reacquire room-stays atomically; nothing changes unless all succeed.
@@ -739,9 +739,8 @@ async def modify_booking(  # noqa: PLR0913
         changes: Replacement room, date-range requests, one per existing
             `booking_rooms` row being changed.
         expected_total: Booking total after modification that the guest's
-            confirmation dialog showed. When set, the transaction is rolled
-            back unless the total after the changes matches it. ``None``
-            skips the check.
+            confirmation dialog showed. The transaction is rolled back
+            unless the total after the changes matches it.
         room_night_limit: Limit on the room-nights the guest may book,
             applied only when the change adds room-nights. ``None`` skips
             it.
@@ -761,7 +760,7 @@ async def modify_booking(  # noqa: PLR0913
         BookingLimitError: If `room_night_limit` is set and the change adds
             room-nights that take the guest past it. The transaction is
             rolled back.
-        PricingMismatchError: If `expected_total` is set and differs from
+        PricingMismatchError: If `expected_total` differs from
             the booking's total after the changes. The transaction is
             rolled back.
         BookingUnavailableError: If the database could not be reached at
@@ -993,12 +992,7 @@ def reraise_operational_as_unavailable() -> Iterator[None]:
     """
     try:
         yield
-    except (
-        psycopg.OperationalError,
-        psycopg.InterfaceError,
-        PoolTimeout,
-        TimeoutError,
-    ) as exc:
+    except CONN_ERRORS as exc:
         msg = "Could not reach the database to complete this request."
         raise BookingUnavailableError(msg) from exc
 
@@ -1106,7 +1100,7 @@ async def _insert_booking(
 
 
 def _require_expected_total(
-    expected_total: Decimal | None, computed_total: Decimal,
+    expected_total: Decimal, computed_total: Decimal,
 ) -> None:
     """Refuse a write whose total differs from the one the guest was shown.
 
@@ -1114,16 +1108,15 @@ def _require_expected_total(
     here rolls the whole write back.
 
     Args:
-        expected_total: Total shown in the confirmation dialog, or ``None``
-            to skip the check.
+        expected_total: Total shown in the confirmation dialog.
         computed_total: Total the write computed under lock.
 
     Raises:
-        PricingMismatchError: If `expected_total` is set and differs from
+        PricingMismatchError: If `expected_total` differs from
             `computed_total`.
 
     """
-    if expected_total is not None and computed_total != expected_total:
+    if computed_total != expected_total:
         raise PricingMismatchError(
             expected_total=expected_total, computed_total=computed_total,
         )

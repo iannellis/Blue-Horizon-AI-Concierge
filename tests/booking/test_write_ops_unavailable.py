@@ -10,6 +10,7 @@ that exercise these same functions against a real database.
 
 import asyncio
 import datetime as dt
+from decimal import Decimal
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -91,20 +92,28 @@ _ROOM_REQUEST = write_ops.RoomRequest(
     check_out=dt.date(2024, 1, 3),
 )
 
+# Unreached by every test here: each refuses or fails before the total check.
+_TOTAL = Decimal("0.00")
+
 # One case per write_ops write function, each hitting the pool-acquisition
 # boundary before doing anything function-specific.
 _WRITE_CALLS: dict[str, tuple[Any, dict[str, Any]]] = {
     "commit_booking": (
         write_ops.commit_booking,
-        {"customer_id": 1, "rooms": [_ROOM_REQUEST]},
+        {"customer_id": 1, "rooms": [_ROOM_REQUEST], "expected_total": _TOTAL},
     ),
     "cancel_booking": (
         write_ops.cancel_booking,
-        {"customer_id": 1, "booking_id": 1},
+        {"customer_id": 1, "booking_id": 1, "expected_total": _TOTAL},
     ),
     "modify_booking": (
         write_ops.modify_booking,
-        {"customer_id": 1, "booking_id": 1, "changes": []},
+        {
+            "customer_id": 1,
+            "booking_id": 1,
+            "changes": [],
+            "expected_total": _TOTAL,
+        },
     ),
 }
 
@@ -143,7 +152,7 @@ class TestPoolAcquisitionFailureIsUnavailable:
         with pytest.raises(write_ops.BookingUnavailableError) as exc_info:
             asyncio.run(
                 write_ops.commit_booking(
-                    pool, customer_id=1, rooms=[_ROOM_REQUEST],
+                    pool, customer_id=1, rooms=[_ROOM_REQUEST], expected_total=_TOTAL,
                 ),
             )
         assert exc_info.value.__cause__ is original
@@ -163,7 +172,7 @@ class TestBookingWriteErrorNotSwallowed:
         with pytest.raises(write_ops.BookingWriteError) as exc_info:
             asyncio.run(
                 write_ops.commit_booking(
-                    pool, customer_id=1, rooms=[_ROOM_REQUEST],
+                    pool, customer_id=1, rooms=[_ROOM_REQUEST], expected_total=_TOTAL,
                 ),
             )
         assert "not available" in str(exc_info.value)
@@ -173,7 +182,9 @@ class TestBookingWriteErrorNotSwallowed:
         pool = _pool_with_no_available_nights()
         with pytest.raises(write_ops.BookingWriteError) as exc_info:
             asyncio.run(
-                write_ops.cancel_booking(pool, customer_id=1, booking_id=1),
+                write_ops.cancel_booking(
+                    pool, customer_id=1, booking_id=1, expected_total=_TOTAL,
+                ),
             )
         assert "does not exist" in str(exc_info.value)
 
@@ -269,7 +280,11 @@ class TestRepeatedRoomStayRefused:
         with pytest.raises(write_ops.BookingWriteError, match="only once"):
             asyncio.run(
                 write_ops.cancel_booking(
-                    pool, customer_id=1, booking_id=1, rooms=[trim, trim],
+                    pool,
+                    customer_id=1,
+                    booking_id=1,
+                    rooms=[trim, trim],
+                    expected_total=_TOTAL,
                 ),
             )
 
@@ -286,6 +301,10 @@ class TestRepeatedRoomStayRefused:
         with pytest.raises(write_ops.BookingWriteError, match="only once"):
             asyncio.run(
                 write_ops.modify_booking(
-                    pool, customer_id=1, booking_id=1, changes=[change, change],
+                    pool,
+                    customer_id=1,
+                    booking_id=1,
+                    changes=[change, change],
+                    expected_total=_TOTAL,
                 ),
             )

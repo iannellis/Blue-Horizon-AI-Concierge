@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
 from contextlib import asynccontextmanager
@@ -122,35 +123,24 @@ app = FastAPI(lifespan=lifespan)
 router = APIRouter(prefix="/v1")
 
 
-def _error_message(exc: Exception) -> str:
-    """Translate an exception into user-facing copy for an `error` event.
-
-    Args:
-        exc: Exception raised while streaming a chat turn.
-
-    Returns:
-        str: User-facing error message.
-
-    """
-    if isinstance(exc, ThreadCustomerMismatchError):
-        return "This conversation belongs to a different guest."
-    if isinstance(exc, ThreadBusyError):
-        return "Your previous message is still being answered."
-    return load_app_config().orchestration.messages.error
-
-
 # Maps an exception type this module can specifically recognise to the
-# additive `code` on a mid-turn `error` SSE event raised by the pump itself.
-# Anything else falls back to "internal" in `_error_event`. A turn that
-# failed inside the graph never reaches this map: the orchestrator yields its
-# own `error` event carrying the turn's `TurnErrorCode` (`"timeout"`,
+# `(code, message)` of a mid-turn `error` SSE event raised by the pump itself.
+# Anything else falls back to ("internal", generic message) in `_error_event`.
+# A turn that failed inside the graph never reaches this map: the orchestrator
+# yields its own `error` event carrying the turn's `TurnErrorCode` (`"timeout"`,
 # `"internal"`, or `"unavailable"` when the booking agent could not reach its
 # database), which the pump forwards unchanged. A readiness `"failed"` is not
 # reachable mid-stream at all, since an unready agent is stopped by the
 # readiness gate before _event_stream ever starts.
-_MID_TURN_ERROR_CODE_BY_EXCEPTION: dict[type[Exception], str] = {
-    ThreadCustomerMismatchError: "thread_mismatch",
-    ThreadBusyError: "thread_busy",
+_MID_TURN_ERROR_BY_EXCEPTION: dict[type[Exception], tuple[str, str]] = {
+    ThreadCustomerMismatchError: (
+        "thread_mismatch",
+        "This conversation belongs to a different guest.",
+    ),
+    ThreadBusyError: (
+        "thread_busy",
+        "Your previous message is still being answered.",
+    ),
 }
 
 
@@ -171,11 +161,11 @@ def _error_event(exc: Exception) -> dict[str, Any]:
         dict[str, Any]: `{"type": "error", "message": str, "code": str}`.
 
     """
-    return {
-        "type": "error",
-        "message": _error_message(exc),
-        "code": _MID_TURN_ERROR_CODE_BY_EXCEPTION.get(type(exc), "internal"),
-    }
+    code, message = _MID_TURN_ERROR_BY_EXCEPTION.get(type(exc)) or (
+        "internal",
+        load_app_config().orchestration.messages.error,
+    )
+    return {"type": "error", "message": message, "code": code}
 
 
 def _chat_retry_after_s() -> int:
@@ -260,7 +250,7 @@ async def list_customers() -> list[dict[str, Any]]:
     try:
         write_pool = resources.get_write_pool()
     except RuntimeError as exc:
-        raise _not_ready_error() from exc
+        raise _unavailable(orchestrator.get_readiness_message()) from exc
     seeded_customer_count = (
         load_app_config().load_data.booking_pgsql.seeded_customer_count
     )
@@ -269,15 +259,8 @@ async def list_customers() -> list[dict[str, Any]]:
             write_pool, seeded_customer_count=seeded_customer_count,
         )
     except write_ops.BookingUnavailableError as exc:
-        raise _database_unreachable(exc) from exc
-    return [
-        {
-            "customer_id": c.customer_id,
-            "first_name": c.first_name,
-            "last_name": c.last_name,
-        }
-        for c in customers
-    ]
+        raise _unavailable(str(exc)) from exc
+    return [dataclasses.asdict(c) for c in customers]
 
 
 @router.get("/bookings")
@@ -306,50 +289,35 @@ async def list_bookings(customer_id: int) -> dict[str, Any]:
     try:
         write_pool = resources.get_write_pool()
     except RuntimeError as exc:
-        raise _not_ready_error() from exc
+        raise _unavailable(orchestrator.get_readiness_message()) from exc
     try:
         with log_context(customer_id=customer_id):
             bookings = await queries.list_bookings(
                 write_pool, customer_id=customer_id,
             )
     except write_ops.BookingUnavailableError as exc:
-        raise _database_unreachable(exc) from exc
+        raise _unavailable(str(exc)) from exc
     return {"bookings": [serialization.serialize_booking(b) for b in bookings]}
 
 
-def _not_ready_error() -> HTTPException:
-    """Build the 503 for a read endpoint called before the booking agent is up.
+def _unavailable(detail: str) -> HTTPException:
+    """Build a 503 with a `Retry-After` header for a request that cannot be served.
 
-    Returns:
-        HTTPException: 503 carrying the readiness message and a
-        `Retry-After` header.
-
-    """
-    return HTTPException(
-        status_code=503,
-        detail=orchestrator.get_readiness_message(),
-        headers={"Retry-After": str(_chat_retry_after_s())},
-    )
-
-
-def _database_unreachable(exc: write_ops.BookingUnavailableError) -> HTTPException:
-    """Build the 503 for a read endpoint whose database could not be reached.
-
-    Distinct from the startup-window 503 above only in its `detail`: the
-    pool exists, but a connection could not be obtained (a network outage,
-    or a Neon compute resuming). A read is idempotent, so the client may
-    simply ask again after `Retry-After`.
+    Used for both the startup window (the booking agent is not up yet) and a
+    database that could not be reached (a network outage, or a Neon compute
+    resuming). A read is idempotent, so the client may simply ask again after
+    `Retry-After`.
 
     Args:
-        exc: The unavailability error raised by `write_ops`.
+        detail: Guest-facing message to carry as the response `detail`.
 
     Returns:
-        HTTPException: 503 carrying the error's app-authored message.
+        HTTPException: 503 carrying `detail` and a `Retry-After` header.
 
     """
     return HTTPException(
         status_code=503,
-        detail=str(exc),
+        detail=detail,
         headers={"Retry-After": str(_chat_retry_after_s())},
     )
 
@@ -369,7 +337,7 @@ async def booking_window() -> dict[str, str]:
     """
     meta = orchestrator.get_booking_resources().rooms_metadata
     if meta is None:
-        raise _not_ready_error()
+        raise _unavailable(orchestrator.get_readiness_message())
     return {
         "first_night": meta.first_night.isoformat(),
         "last_check_out": meta.last_check_out.isoformat(),
@@ -601,7 +569,7 @@ async def confirm_booking(payload: ProposalActionPayload) -> dict[str, Any]:
         try:
             write_pool = resources.get_write_pool()
         except RuntimeError as exc:
-            raise _not_ready_error() from exc
+            raise _unavailable(orchestrator.get_readiness_message()) from exc
         try:
             outcome = await resources.proposals.confirm(
                 proposal_id=payload.proposal_id,
@@ -613,7 +581,7 @@ async def confirm_booking(payload: ProposalActionPayload) -> dict[str, Any]:
         except proposals_module.ProposalOwnershipError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except write_ops.BookingUnavailableError as exc:
-            raise _database_unreachable(exc) from exc
+            raise _unavailable(str(exc)) from exc
         except write_ops.BookingWriteError as exc:
             await _record_refusal(resources.proposals, payload.proposal_id, exc)
             raise HTTPException(status_code=409, detail=str(exc)) from exc

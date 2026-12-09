@@ -142,7 +142,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install uv
-          uv export --no-emit-project --frozen --no-hashes --group ui --group eval --group mcp -o ci-requirements.txt
+          uv export --no-emit-project --frozen --no-hashes --group api --group ui --group eval --group mcp -o ci-requirements.txt
           pip install -r ci-requirements.txt
 
       - name: Run unit tests
@@ -172,7 +172,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install uv
-          uv export --no-emit-project --frozen --no-hashes --group ui --group eval --group mcp -o ci-requirements.txt
+          uv export --no-emit-project --frozen --no-hashes --group api --group ui --group eval --group mcp -o ci-requirements.txt
           pip install -r ci-requirements.txt
 
       # Runs before the `eval` job (see `needs:` there) so the two never
@@ -217,7 +217,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install uv
-          uv export --no-emit-project --frozen --no-hashes --group ui --group eval --group mcp -o ci-requirements.txt
+          uv export --no-emit-project --frozen --no-hashes --group api --group ui --group eval --group mcp -o ci-requirements.txt
           pip install -r ci-requirements.txt
 
       - name: Run smoke eval

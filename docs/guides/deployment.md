@@ -86,14 +86,14 @@ metadata, falling back to Python 3.12. The repository root's `.python-version` p
 to 3.14, matching the Dockerfile and CI. Without that file Horizon would have to resolve
 `requires-python`, and its documentation does not say how it treats a range.
 
-Point Horizon's requirements setting at `mcp_server/requirements.txt`. Left to itself,
-Horizon runs `uv sync` on `uv.lock`, which installs every project dependency, including
-any package without a Python 3.14 wheel, and Horizon's image has no compiler, so such
-a build fails. The requirements file is exported
-from the `mcp` dependency group alone, which names `fastmcp` plus the project
-dependencies the server imports. Importing `blue_horizon.agents.booking` also imports its
-LangChain modules, so those are in the group even though the server never calls them.
-`blue_horizon` itself is not installed; it is imported from the cloned repository.
+Leave Horizon's requirements setting empty. Horizon then runs `uv sync` on `uv.lock`,
+which installs the project's base dependencies plus its default groups. The base
+dependencies are exactly what the server imports, and `mcp`, the only default group,
+adds `fastmcp`. The API's own packages (FastAPI, pandas through pandera) live in the
+`api` group, which a plain `uv sync` skips. Importing `blue_horizon.agents.booking` also
+imports its LangChain modules, so those stay in the base dependencies even though the
+server never calls them. `blue_horizon` is installed from the cloned repository as part
+of the sync.
 Horizon does not put the repository root on `sys.path`, so `mcp_booking.py` adds it
 before importing `blue_horizon`.
 Horizon's build copies the repository through the root `.dockerignore`, so that file must
@@ -184,29 +184,18 @@ Secrets, set on the `CI` environment:
 
 Variables: `LANGSMITH_TRACING`, `LANGCHAIN_PROJECT`, `HF_SPACE`.
 
-## Updating the pinned requirements files
+## Updating dependencies
 
-`deploy/requirements.txt` (the `ui` group, installed by the `Dockerfile`) and
-`mcp_server/requirements.txt` (the `mcp` group alone, without the project's
-dependencies, installed by Prefect Horizon) are generated from `uv.lock`. Do not edit
-them by hand. CI needs no committed file: each workflow runs `uv export` for the `ui`,
-`eval`, and `mcp` groups at install time (`mcp` lets the DB tests import the MCP server).
-After changing dependencies in `pyproject.toml`, refresh the lock file and regenerate
-both files:
+`uv.lock` is the only pinned list. The `Dockerfile` installs the `api` and `ui` groups
+from it with `uv sync --frozen --no-default-groups`, which leaves out `fastmcp`, and
+Prefect Horizon runs a plain `uv sync`. CI exports its list at install time with
+`uv export` for the `api`, `ui`, `eval`, and `mcp` groups (`mcp` lets the DB tests import
+the MCP server). After changing dependencies in `pyproject.toml`, run `uv lock` and commit
+`uv.lock` with it.
 
-```bash
-uv lock
-uv run python scripts/export_requirements.py
-```
-
-Commit the changed `uv.lock` and both `requirements.txt` files together. If the MCP
-server starts importing a new package, add it to the `mcp` group.
-
-Use the script rather than a bare `uv export`. `uv export` includes the project itself by
-default, but the image copies only `blue_horizon/` and `ui/`, not `pyproject.toml` or the
-build backend, so pip would be handed a package it cannot build and the image build would
-fail. The script passes `--no-emit-project` to prevent that. To change which groups go
-into which file, edit `REQUIREMENTS_TARGETS` in `scripts/export_requirements.py`.
+Put a package the MCP server imports in the base dependencies, and one only the API,
+the UI, or the loaders need in its group. A package added to the base dependencies is
+installed on Horizon too.
 
 ## The documentation site
 

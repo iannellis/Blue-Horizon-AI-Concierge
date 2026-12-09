@@ -67,12 +67,10 @@ ui/
 
 mcp_server/
   mcp_booking.py       # FastMCP server exposing only search_rooms, read-only
-  requirements.txt     # The mcp dependency group, for Prefect Horizon's build
 
 deploy/                # Docker/deployment configuration
   supervisord.conf     # Runs FastAPI + Streamlit under supervisord
   generate_secrets.py  # Writes Streamlit secrets from HF Space env vars
-  requirements.txt     # Pinned production dependencies, generated from uv.lock
 
 eval/                  # Evaluation framework
 

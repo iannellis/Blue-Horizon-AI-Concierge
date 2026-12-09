@@ -239,8 +239,8 @@ wheels = [
 name = "blue-horizon"
 version = "0.1.0"
 source = { editable = "." }
+default-groups = ["mcp"]
 dependencies = [
-    { name = "fastapi", extra = ["standard"] },
     { name = "httpx2" },
     { name = "langchain" },
     { name = "langchain-openai" },
@@ -249,7 +249,6 @@ dependencies = [
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-instrumentation-logging" },
     { name = "opentelemetry-sdk" },
-    { name = "pandera", extra = ["pandas"] },
     { name = "psycopg", extra = ["binary", "pool"] },
     { name = "pydantic-settings" },
     { name = "python-dotenv" },
@@ -257,6 +256,10 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
+api = [
+    { name = "fastapi", extra = ["standard"] },
+    { name = "pandera", extra = ["pandas"] },
+]
 docs = [
     { name = "mkdocs" },
     { name = "mkdocs-material" },
@@ -277,17 +280,6 @@ lint = [
 ]
 mcp = [
     { name = "fastmcp" },
-    { name = "httpx2" },
-    { name = "langchain" },
-    { name = "langchain-openai" },
-    { name = "langgraph" },
-    { name = "opentelemetry-exporter-otlp-proto-http" },
-    { name = "opentelemetry-instrumentation-logging" },
-    { name = "opentelemetry-sdk" },
-    { name = "psycopg", extra = ["binary", "pool"] },
-    { name = "pydantic-settings" },
-    { name = "python-dotenv" },
-    { name = "tenacity" },
 ]
 notebook = [
     { name = "ipykernel" },
@@ -298,7 +290,6 @@ ui = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fastapi", extras = ["standard"], specifier = ">=0.129.0" },
     { name = "httpx2", specifier = ">=2.0.0,<3.0.0" },
     { name = "langchain", specifier = ">=1.1.0,<2.0.0" },
     { name = "langchain-openai", specifier = ">=1.1.0,<2.0.0" },
@@ -307,7 +298,6 @@ requires-dist = [
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.30.0,<2.0.0" },
     { name = "opentelemetry-instrumentation-logging", specifier = ">=0.50b0,<1.0.0" },
     { name = "opentelemetry-sdk", specifier = ">=1.30.0,<2.0.0" },
-    { name = "pandera", extras = ["pandas"], specifier = ">=0.30.1,<1.0.0" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2.12,<4.0.0" },
     { name = "pydantic-settings", specifier = ">=2.12.0,<3.0.0" },
     { name = "python-dotenv", specifier = ">=1.2.1,<2.0.0" },
@@ -315,6 +305,10 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+api = [
+    { name = "fastapi", extras = ["standard"], specifier = ">=0.129.0" },
+    { name = "pandera", extras = ["pandas"], specifier = ">=0.30.1,<1.0.0" },
+]
 docs = [
     { name = "mkdocs", specifier = ">=1.6.0,<2.0.0" },
     { name = "mkdocs-material", specifier = ">=9.5.0,<10.0.0" },
@@ -333,20 +327,7 @@ lint = [
     { name = "pyright", specifier = ">=1.1.411" },
     { name = "ruff", specifier = ">=0.14.5,<1.0.0" },
 ]
-mcp = [
-    { name = "fastmcp", specifier = ">=4.2.3,<5.0.0" },
-    { name = "httpx2" },
-    { name = "langchain" },
-    { name = "langchain-openai" },
-    { name = "langgraph" },
-    { name = "opentelemetry-exporter-otlp-proto-http" },
-    { name = "opentelemetry-instrumentation-logging" },
-    { name = "opentelemetry-sdk" },
-    { name = "psycopg", extras = ["binary", "pool"] },
-    { name = "pydantic-settings" },
-    { name = "python-dotenv" },
-    { name = "tenacity" },
-]
+mcp = [{ name = "fastmcp", specifier = ">=4.2.3,<5.0.0" }]
 notebook = [{ name = "ipykernel", specifier = ">=7.1.0,<8.0.0" }]
 ui = [{ name = "streamlit", extras = ["auth"], specifier = ">=1.48.0" }]
 

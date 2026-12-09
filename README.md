@@ -157,7 +157,7 @@ in a `.env` file at the project root. The load scripts, the API, and the UI all 
 and each fails without it.
 
 ```bash
-uv sync --group ui
+uv sync --group api --group ui
 
 # Load the relational data, then the vector table (run in this order)
 python -m blue_horizon.load_data.booking_pgsql

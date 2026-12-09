@@ -7,21 +7,23 @@
 - Dependencies installed via [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv sync --group ui
+uv sync --group api --group ui
 ```
 
 The project's dependency groups, from `pyproject.toml`:
 
 | Group | Needed for |
 |---|---|
+| `api` | The FastAPI app and the data loaders. Required to run the app |
 | `ui` | The Streamlit UI. Required to run the app |
 | `eval` | The evaluation harness, stress test, and the test suite |
-| `mcp` | The MCP server |
+| `mcp` | The MCP server. Installed by default |
 | `notebook` | The exploration notebooks |
 | `lint` | `ruff` and `pyright` |
 | `docs` | Building this site |
 
-Pass `--group` once per group, or `--all-groups` to install all of them.
+Pass `--group` once per group, or `--all-groups` to install all of them. `mcp` is a
+default group, so every `uv sync` installs it unless given `--no-default-groups`.
 
 By default `uv sync` creates a `.venv/` in the repository root. To use an environment
 kept elsewhere, point `UV_PROJECT_ENVIRONMENT` at it first, or `uv sync` will create a
@@ -29,7 +31,7 @@ stray `.venv/` next to the code instead:
 
 ```bash
 export UV_PROJECT_ENVIRONMENT=/path/to/env
-uv sync --group ui
+uv sync --group api --group ui
 ```
 
 If `VIRTUAL_ENV` is set to a different environment, `uv` prints a mismatch warning. It is
@@ -200,10 +202,10 @@ The UI connects to `http://localhost:8000` by default. Override with the
 ## Running the MCP server
 
 The [MCP server](../architecture/booking-agent.md#mcp-server) is independent of the API
-and the UI, and needs only steps 2 and 3 above, plus the `mcp` dependency group:
+and the UI, and needs only steps 2 and 3 above, plus the `mcp` dependency group, which `uv sync` installs by default:
 
 ```bash
-uv sync --group mcp
+uv sync
 python mcp_server/mcp_booking.py
 ```
 

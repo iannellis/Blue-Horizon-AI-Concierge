@@ -44,7 +44,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install uv
-          uv export --no-emit-project --frozen --no-hashes --group ui --group eval --group mcp -o ci-requirements.txt
+          uv export --no-emit-project --frozen --no-hashes --group api --group ui --group eval --group mcp -o ci-requirements.txt
           pip install -r ci-requirements.txt
 
       - name: Run stress test

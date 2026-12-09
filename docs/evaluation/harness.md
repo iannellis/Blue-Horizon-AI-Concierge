@@ -98,7 +98,7 @@ CI exports the pinned list from `uv.lock` with `uv export` and installs it with 
 Locally, use uv:
 
 ```bash
-uv sync --group ui --group eval
+uv sync --group api --group ui --group eval
 ```
 
 The `_EVAL`-suffixed database URLs are copied onto their plain-named counterparts early

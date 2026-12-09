@@ -1854,3 +1854,19 @@ traces every target run. CI ran without the flag, so turning uploads off in the 
 not stop traces, which was the reason for turning them off. The flag is gone. With
 `upload_results = false` the harness skips `aevaluate` and runs every case locally; with
 `true` it goes through `aevaluate` and uploads.
+
+### Base dependencies are the MCP server's, so no requirements file is needed
+
+**Status:** adopted, pending its first Horizon build.
+
+Two pinned files used to be exported from `uv.lock` by a script: one for the Docker image
+and one for Prefect Horizon. Horizon had to be pointed at its file because its default
+build runs `uv sync`, which installed every base dependency, including FastAPI and pandas
+the server never imports. Horizon offers no setting for choosing dependency groups.
+
+The fix moves the API-only packages into an `api` group and makes `mcp` (just `fastmcp`) a
+default group, so Horizon's plain `uv sync` installs the server's set and nothing more.
+The image installs with `uv sync --frozen --no-default-groups --group api --group ui`.
+Both requirements files and the export script are gone, and `uv.lock` is the only pinned
+list. The cost is that `uv sync` now needs `--group api` to run the app.
+

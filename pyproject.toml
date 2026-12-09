@@ -15,9 +15,7 @@ dependencies = [
     "openai (>=3.3.0,<4.0.0)",
     "langgraph (>=1.0.4,<2.0.0)",
     "pydantic-settings (>=2.12.0,<3.0.0)",
-    "fastapi[standard] (>=0.129.0)",
     "tenacity (>=8.2.0,<10.0.0)",
-    "pandera[pandas] (>=0.30.1,<1.0.0)",
     "httpx2 (>=2.0.0,<3.0.0)",
     "opentelemetry-sdk>=1.30.0,<2.0.0",
     "opentelemetry-exporter-otlp-proto-http>=1.30.0,<2.0.0",
@@ -25,21 +23,14 @@ dependencies = [
 ]
 
 [dependency-groups]
-# Exported alone to mcp_server/requirements.txt, which Prefect Horizon installs, so it
-# also names the project dependencies the server imports.
+# Base dependencies are what the MCP server needs; the API's extras live here, so a
+# plain `uv sync` (Prefect Horizon's build) skips them.
+api = [
+    "fastapi[standard] (>=0.129.0)",
+    "pandera[pandas] (>=0.30.1,<1.0.0)",
+]
 mcp = [
     "fastmcp (>=4.2.3,<5.0.0)",
-    "httpx2",
-    "langchain",
-    "langchain-openai",
-    "langgraph",
-    "opentelemetry-exporter-otlp-proto-http",
-    "opentelemetry-instrumentation-logging",
-    "opentelemetry-sdk",
-    "psycopg[binary, pool]",
-    "pydantic-settings",
-    "python-dotenv",
-    "tenacity",
 ]
 ui = [
     "streamlit[auth] (>=1.48.0)",  # st.dialog(dismissible=...)
@@ -70,6 +61,10 @@ docs = [
     "mkdocstrings[python] (>=1.0.0,<2.0.0)",
     "pymdown-extensions (>=10.0,<14.0)",
 ]
+
+[tool.uv]
+# Horizon runs a plain `uv sync`; the Dockerfile opts out with --no-default-groups.
+default-groups = ["mcp"]
 
 [build-system]
 # needed for notebooks

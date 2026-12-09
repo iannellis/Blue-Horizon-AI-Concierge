@@ -11,20 +11,21 @@ RUN useradd -m -u 1000 user
 
 # supervisord.conf goes to /etc — must be copied as root before USER switch
 COPY deploy/supervisord.conf /etc/supervisor/supervisord.conf
+COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /usr/local/bin/uv
 
 USER user
 
 ENV HOME=/home/user \
-    PATH=/home/user/.local/bin:$PATH
+    PATH=/home/user/app/.venv/bin:/home/user/.local/bin:$PATH
 
 WORKDIR $HOME/app
 
 # ── Python dependencies ────────────────────────────────────────────────────────
-# Copy requirements first so Docker can cache this layer independently of
-# application code changes.
-COPY --chown=user deploy/requirements.txt ./
-RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir -r requirements.txt
+# Copy the lockfile first so Docker can cache this layer independently of
+# application code changes. --no-default-groups skips the MCP server's fastmcp.
+COPY --chown=user pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-cache --no-install-project --no-default-groups \
+    --group api --group ui
 
 # ── Application code ───────────────────────────────────────────────────────────
 COPY --chown=user blue_horizon/ ./blue_horizon/

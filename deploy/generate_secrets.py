@@ -25,9 +25,8 @@ Environment variables read:
         local development.
 """
 
-from __future__ import annotations
-
 import hashlib
+import json
 import os
 import pathlib
 import textwrap
@@ -98,10 +97,7 @@ def _derive_cookie_secret(client_secret: str) -> str:
 
 
 def main() -> None:
-    """Write secrets.toml to the locations Streamlit checks for auth config.
-
-    Writes to ``~/.streamlit/`` (global) and ``ui/.streamlit/`` (script-
-    relative), covering both lookup paths Streamlit uses.
+    """Write ``~/.streamlit/secrets.toml``, the global file Streamlit reads auth from.
 
     A provider is written only when both its client ID and secret are set.
     Exits without writing if none is, so local development without
@@ -116,28 +112,25 @@ def main() -> None:
     if not configured:
         return
 
+    # json.dumps yields a quoted, escaped string that is also a valid TOML string.
     content = textwrap.dedent(f"""\
         [auth]
-        redirect_uri = "{_build_redirect_uri()}"
-        cookie_secret = "{_derive_cookie_secret(configured[0][2])}"
+        redirect_uri = {json.dumps(_build_redirect_uri())}
+        cookie_secret = {json.dumps(_derive_cookie_secret(configured[0][2]))}
     """)
     for name, client_id, client_secret, metadata_url in configured:
         content += textwrap.dedent(f"""
             [auth.{name}]
-            client_id = "{client_id}"
-            client_secret = "{client_secret}"
-            server_metadata_url = "{metadata_url}"
+            client_id = {json.dumps(client_id)}
+            client_secret = {json.dumps(client_secret)}
+            server_metadata_url = {json.dumps(metadata_url)}
         """)
         if client_kwargs := _PROVIDER_CLIENT_KWARGS.get(name):
             content += f"client_kwargs = {{ {client_kwargs} }}\n"
 
-    app_root = pathlib.Path(__file__).resolve().parent.parent
-    for secrets_dir in (
-        pathlib.Path.home() / ".streamlit",
-        app_root / "ui" / ".streamlit",
-    ):
-        secrets_dir.mkdir(parents=True, exist_ok=True)
-        (secrets_dir / "secrets.toml").write_text(content)
+    secrets_dir = pathlib.Path.home() / ".streamlit"
+    secrets_dir.mkdir(parents=True, exist_ok=True)
+    (secrets_dir / "secrets.toml").write_text(content)
 
 
 if __name__ == "__main__":

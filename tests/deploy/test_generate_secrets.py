@@ -10,10 +10,8 @@ so no real ~/.streamlit/secrets.toml is written during the test run.
 import hashlib
 import pathlib
 import tomllib
+from typing import TYPE_CHECKING
 
-import pytest
-
-from deploy import generate_secrets
 from deploy.generate_secrets import (
     _GOOGLE_METADATA_URL,
     _HF_METADATA_URL,
@@ -21,6 +19,9 @@ from deploy.generate_secrets import (
     _derive_cookie_secret,
     main,
 )
+
+if TYPE_CHECKING:
+    import pytest
 
 _SPACE_VARS = ("SPACE_HOST", "SPACE_AUTHOR_NAME", "SPACE_REPO_NAME")
 _AUTH_VARS = (
@@ -152,9 +153,6 @@ class TestMain:
 
         monkeypatch.setenv("COOKIE_SECRET", "fixed-cookie-secret")
         monkeypatch.setattr(pathlib.Path, "home", lambda: tmp_path)
-        # main() also writes beside the repo's ui/; keep that inside tmp_path too.
-        fake_script = tmp_path / "deploy" / "generate_secrets.py"
-        monkeypatch.setattr(generate_secrets, "__file__", str(fake_script))
 
         main()
         return tmp_path / ".streamlit" / "secrets.toml"
@@ -244,3 +242,12 @@ class TestMain:
             "scope": "openid profile",
         }
         assert "client_kwargs" not in secrets["auth"]["google"]
+
+    def test_quotes_and_backslashes_in_a_secret_stay_valid_toml(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path,
+    ) -> None:
+        """A secret with TOML string metacharacters round-trips unchanged."""
+        tricky = 'a"b\\c'
+        secrets_path = self._run_main(monkeypatch, tmp_path, client_secret=tricky)
+        secrets = tomllib.loads(secrets_path.read_text())
+        assert secrets["auth"]["google"]["client_secret"] == tricky

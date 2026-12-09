@@ -1835,3 +1835,22 @@ The loader now sets every loaded booking's `total_amount` to the sum of its nigh
 `room_availability.price`, the rule the app already uses for bookings it makes, and fails
 the load if any kept night has no price. The fix reaches a branch only after the Parent
 branch is reloaded and the branch reset from it.
+
+### A failed judge call leaves a gap, not a 0.0
+
+The rubric judge used to score all three judge metrics 0.0 when its Gemini call failed,
+with the error as the comment. Ragas had already stopped doing this, because a 0.0 from
+a failed call passes for a real, very low score: it lowered the run's mean with no sign in
+the summary, and one Gemini 503 could push the smoke run below its CI baseline. The judge
+call now retries transient Gemini errors with the Ragas retry policy, and a call that
+still fails raises. The harness logs it and omits that case's judge metrics, so the
+failure shows as a smaller `n` instead of a lower score.
+
+### One switch decides whether a run reaches LangSmith
+
+`run_experiment` had two switches: `[experiment].upload_results` and a `--no-upload`
+flag. Only the flag kept traces local, because `aevaluate(upload_results=False)` still
+traces every target run. CI ran without the flag, so turning uploads off in the config did
+not stop traces, which was the reason for turning them off. The flag is gone. With
+`upload_results = false` the harness skips `aevaluate` and runs every case locally; with
+`true` it goes through `aevaluate` and uploads.

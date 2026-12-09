@@ -73,19 +73,14 @@ def _run_op(
     )
     _update_booking_state(state, build, outcome=outcome)
     return _build_op_entry(
-        op_type=build.op_type,
+        build,
         user_idx=0,
         op_idx=0,
         thread_id=_THREAD_ID,
-        prompt=build.prompt,
         latency_ms=1.0,
         outcome=outcome,
         assistant_text="",
         err_text=None,
-        target_used=build.target_used,
-        old_room=build.old_room,
-        old_check_in=build.old_check_in,
-        old_check_out=build.old_check_out,
         search_calls=[],
     )
 

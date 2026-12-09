@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from blue_horizon.config import load_app_config
-from eval.langsmith_target._callback import EvalCaptureCallback
+from eval.langsmith_target._callback import _ROUTE_KEY, EvalCaptureCallback
 from eval.models import CONFIRM_TOOL
 from eval.orchestration import (
     auto_confirm_pending_proposal,
@@ -29,8 +29,6 @@ logger = logging.getLogger(__name__)
 
 _ORCHESTRATION_LOCK = asyncio.Lock()
 _ORCHESTRATION: OrchestrationManager | None = None
-
-_ROUTE_KEY = "route"  # key from orchestration.py
 
 # Case tag that opts a case out of post-turn auto-confirmation, so a
 # `propose_*` call is left pending rather than always committed -- the only

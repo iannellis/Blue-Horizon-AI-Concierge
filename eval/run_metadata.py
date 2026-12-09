@@ -25,8 +25,6 @@ def build_metadata(
     cfg: EvalConfig,
     app_cfg: AppConfig,
     eval_config_path: str,
-    *,
-    upload_results: bool,
 ) -> dict[str, object]:
     """Build the metadata dictionary attached to the LangSmith experiment.
 
@@ -40,10 +38,6 @@ def build_metadata(
         cfg: Loaded evaluation configuration.
         app_cfg: Loaded application configuration.
         eval_config_path: The ``--config`` path passed on the command line.
-        upload_results: The effective upload-results setting for this run
-            (``cfg.experiment.upload_results`` unless overridden by
-            ``--no-upload``), recorded here so the local summary reflects
-            what actually happened rather than only what was configured.
 
     Returns:
         Metadata payload for LangSmith experiment tracking and the local
@@ -52,7 +46,7 @@ def build_metadata(
     """
     metadata: dict[str, object] = {
         **_git_metadata(),
-        **_experiment_metadata(cfg, upload_results=upload_results),
+        **_experiment_metadata(cfg),
         **_model_metadata(app_cfg, cfg),
         **_config_fingerprint_metadata(app_cfg, eval_config_path),
     }
@@ -81,16 +75,11 @@ def _git_metadata() -> dict[str, object]:
     }
 
 
-def _experiment_metadata(
-    cfg: EvalConfig,
-    *,
-    upload_results: bool,
-) -> dict[str, object]:
+def _experiment_metadata(cfg: EvalConfig) -> dict[str, object]:
     """Capture dataset identity and run-shape settings for the experiment.
 
     Args:
         cfg: Loaded evaluation configuration.
-        upload_results: The effective upload-results setting for this run.
 
     Returns:
         Mapping describing which dataset ran, at what concurrency, and
@@ -101,7 +90,7 @@ def _experiment_metadata(
         "dataset_name": cfg.experiment.dataset_name,
         "dataset_limit": cfg.experiment.limit,
         "max_concurrency": cfg.experiment.max_concurrency,
-        "upload_results": upload_results,
+        "upload_results": cfg.experiment.upload_results,
     }
 
 

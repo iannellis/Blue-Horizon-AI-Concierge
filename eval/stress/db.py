@@ -1,7 +1,7 @@
 """Database utilities for the stress test harness.
 
-Provides helpers for branch reset, target discovery, invariant checking,
-and DB retry logic.
+Provides helpers for target discovery, invariant checking, and DB retry
+logic.
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ async def find_targets(
         msg = "No bookable targets found"
         raise RuntimeError(msg)
 
-    hot_targets = targets[: max(0, min(cfg.targets.hot_target_count, len(targets)))]
+    hot_targets = targets[: cfg.targets.hot_target_count]
     logger.info(
         "%d targets available (%d hot).",
         len(targets),

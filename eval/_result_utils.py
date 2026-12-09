@@ -21,6 +21,7 @@ from eval._utils import coerce_float, json_safe
 ALL_ROUTES_LATENCY_KEY = "all"
 
 if TYPE_CHECKING:
+    from datetime import datetime
     from pathlib import Path
 
 _CASE_SUMMARY_SCORE_KEY_MAP: dict[str, str] = {
@@ -88,6 +89,33 @@ class TurnMetricAggregation:
     weighted_score_totals: dict[str, float]
     weight_totals: dict[str, float]
     per_turn_scores: dict[str, list[float]]
+
+
+@dataclass(frozen=True)
+class SummaryContext:
+    """Stores experiment metadata for summary generation.
+
+    Attributes:
+        dataset_name: Name of the evaluated dataset.
+        experiment_name: Name of the experiment run.
+        max_concurrency: Max concurrency used during evaluation.
+        started_at: Experiment start timestamp.
+        finished_at: Experiment completion timestamp.
+        upload_results: Whether LangSmith uploads were enabled.
+        metadata: The same metadata attached to the LangSmith experiment
+            (git commit, models, config fingerprints), mirrored into
+            ``summary.json`` so it is available locally even when
+            ``upload_results`` is ``False``.
+
+    """
+
+    dataset_name: str
+    experiment_name: str
+    max_concurrency: int
+    started_at: datetime
+    finished_at: datetime
+    upload_results: bool
+    metadata: Mapping[str, object]
 
 
 # ---------------------------------------------------------------------------
@@ -302,7 +330,7 @@ def iter_result_rows(results_path: Path) -> Iterator[dict[str, Any]]:
                 yield json.loads(raw_line)
 
 
-def _load_feedback_value_records(raw_value: object) -> list[dict[str, object]]:
+def load_feedback_value_records(raw_value: object) -> list[dict[str, object]]:
     """Load a feedback ``value`` payload into a list of record dicts.
 
     Args:
@@ -348,7 +376,7 @@ def compute_latency_summary(results_path: Path) -> dict[str, object]:
     records: list[dict[str, object]] = []
     for row in iter_result_rows(results_path):
         latency_payload = row.get("evaluators", {}).get("latency_per_turn", {})
-        records.extend(_load_feedback_value_records(latency_payload.get("value")))
+        records.extend(load_feedback_value_records(latency_payload.get("value")))
 
     if not records:
         return {}
@@ -420,13 +448,13 @@ def format_latency_table(latency: dict[str, object]) -> str:
 
 def summarize_results(
     result_rows: Iterable[Mapping[str, object]],
-    context: Any,  # noqa: ANN401
+    context: SummaryContext,
 ) -> dict[str, object]:
     """Aggregate summary statistics from evaluation rows.
 
     Args:
         result_rows: Iterable of evaluation result rows.
-        context: ``SummaryContext`` metadata for the summary output.
+        context: Experiment metadata for the summary output.
 
     Returns:
         Summary dictionary with aggregate metrics.
@@ -599,7 +627,7 @@ def _extend_turn_scores_from_payload(
         score_field: Record field containing the per-turn numeric score.
 
     """
-    for record in _load_feedback_value_records(payload.get("value")):
+    for record in load_feedback_value_records(payload.get("value")):
         score = coerce_float(record.get(score_field))
         if score is not None:
             scores.append(score)
@@ -616,7 +644,7 @@ def _extend_rag_turn_scores(
         payload: Normalized ``rag_per_turn`` feedback payload.
 
     """
-    for record in _load_feedback_value_records(payload.get("value")):
+    for record in load_feedback_value_records(payload.get("value")):
         for record_key, summary_key in _RAG_PER_TURN_SCORE_KEY_MAP.items():
             score = coerce_float(record.get(record_key))
             if score is not None:
@@ -647,11 +675,11 @@ def _build_turn_based_summary(
     return summary
 
 
-def _build_summary_base(context: Any) -> dict[str, object]:  # noqa: ANN401
+def _build_summary_base(context: SummaryContext) -> dict[str, object]:
     """Build the experiment metadata shared by success and error summaries.
 
     Args:
-        context: ``SummaryContext`` carrying experiment metadata.
+        context: Experiment metadata for the summary.
 
     Returns:
         Summary payload with base metadata.
@@ -687,13 +715,13 @@ def _mean_metrics(metric_values: Mapping[str, list[float]]) -> dict[str, object]
 
 
 def build_error_summary(
-    context: Any,  # noqa: ANN401
+    context: SummaryContext,
     error: Exception,
 ) -> dict[str, object]:
     """Build a minimal summary when the experiment fails.
 
     Args:
-        context: ``SummaryContext`` carrying experiment metadata.
+        context: Experiment metadata for the summary.
         error: Exception that caused the failure.
 
     Returns:

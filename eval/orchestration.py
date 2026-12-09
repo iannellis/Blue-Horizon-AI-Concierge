@@ -211,37 +211,5 @@ def _extract_assistant_text(messages: Sequence[object]) -> str:
     """
     for message in reversed(messages):
         if isinstance(message, AIMessage):
-            return _stringify_message_content(message.content)
-        role = getattr(message, "type", None) or getattr(message, "role", None)
-        if role in {"ai", "assistant"}:
-            return _stringify_message_content(getattr(message, "content", ""))
+            return message.text.strip()
     return ""
-
-
-def _stringify_message_content(content: object) -> str:
-    """Normalize assistant message content into plain text.
-
-    Args:
-        content: Message content, which may be a string or a list of blocks.
-
-    Returns:
-        Text content with non-text blocks omitted.
-
-    """
-    if isinstance(content, str):
-        return content.strip()
-
-    if not isinstance(content, list):
-        return str(content).strip()
-
-    parts: list[str] = []
-    for item in content:
-        if isinstance(item, str):
-            parts.append(item)
-            continue
-        if isinstance(item, dict):
-            text = item.get("text")
-            if isinstance(text, str):
-                parts.append(text)
-
-    return " ".join(parts).strip()

@@ -11,22 +11,10 @@ from typing import Literal
 
 from dotenv import load_dotenv
 from langsmith import Client
+from langsmith.utils import LangSmithNotFoundError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 load_dotenv()
-
-
-def _raise(message: str) -> None:
-    """Raise a ValueError with a provided message.
-
-    Args:
-        message: Error message to include in the exception.
-
-    Raises:
-        ValueError: Always raised with the provided message.
-
-    """
-    raise ValueError(message)
 
 
 class TurnInputModel(BaseModel):
@@ -96,7 +84,8 @@ def load_cases(path: Path) -> list[CaseInputModel]:
 
     """
     if not path.exists():
-        _raise(f"Cases file not found: {path}")
+        msg = f"Cases file not found: {path}"
+        raise ValueError(msg)
 
     cases: list[CaseInputModel] = []
     seen_ids: set[str] = set()
@@ -108,24 +97,26 @@ def load_cases(path: Path) -> list[CaseInputModel]:
                 case = json.loads(raw)
             except json.JSONDecodeError as exc:
                 snippet = raw.strip().replace("\t", " ")[:120]
-                _raise(
-                    f"Line {line_no}: invalid JSON: {exc.msg}. Snippet: {snippet}",
-                )
+                msg = f"Line {line_no}: invalid JSON: {exc.msg}. Snippet: {snippet}"
+                raise ValueError(msg) from exc
             else:
                 try:
                     validated = CaseInputModel.model_validate(case)
                 except ValidationError as exc:
-                    _raise(f"Line {line_no}: {_format_validation_error(exc)}")
+                    msg = f"Line {line_no}: {_format_validation_error(exc)}"
+                    raise ValueError(msg) from exc
                 else:
                     if validated.case_id in seen_ids:
-                        _raise(
-                            f"Line {line_no}: duplicate case_id '{validated.case_id}'.",
+                        msg = (
+                            f"Line {line_no}: duplicate case_id '{validated.case_id}'."
                         )
+                        raise ValueError(msg)
                     seen_ids.add(validated.case_id)
                     cases.append(validated)
 
     if not cases:
-        _raise("Cases file contained no examples.")
+        msg = "Cases file contained no examples."
+        raise ValueError(msg)
     return cases
 
 
@@ -140,10 +131,11 @@ def _find_dataset_id(client: Client, dataset_name: str) -> str | None:
         The dataset ID string if found; otherwise ``None``.
 
     """
-    for dataset in client.list_datasets():
-        if dataset.name == dataset_name:
-            return str(dataset.id)
-    return None
+    try:
+        dataset = client.read_dataset(dataset_name=dataset_name)
+    except LangSmithNotFoundError:
+        return None
+    return str(dataset.id)
 
 
 def _positive_int(text: str) -> int:
@@ -206,10 +198,11 @@ def main() -> None:
         )
         dataset_id = str(dataset.id)
     elif not args.append:
-        _raise(
+        msg = (
             f"Dataset '{args.dataset_name}' already exists. "
-            "Use --append or choose a new dataset name.",
+            "Use --append or choose a new dataset name."
         )
+        raise ValueError(msg)
 
     examples = [
         {
@@ -232,14 +225,7 @@ def main() -> None:
 
     print(f"cases_loaded={len(cases)}")  # noqa: T201
     print(f"examples_uploaded={examples_uploaded}")  # noqa: T201
-    print(  # noqa: T201
-        "routes_seen="
-        f"info:{route_counts['info']} "
-        f"booking:{route_counts['booking']} "
-        f"refuse:{route_counts['refuse']} "
-        f"booking+info:{route_counts['booking+info']} "
-        f"info+booking:{route_counts['info+booking']}",
-    )
+    print(f"routes_seen={dict(route_counts)}")  # noqa: T201
 
 
 if __name__ == "__main__":

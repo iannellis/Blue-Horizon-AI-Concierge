@@ -48,8 +48,8 @@ python -m eval.run_experiment --dataset smoke
 # Full eval
 python -m eval.run_experiment --dataset full
 
-# Fast local routing check, no LangSmith traces
-python -m eval.run_experiment --dataset full --router-only --no-upload
+# Fast routing check (no LangSmith traces while [experiment].upload_results is false)
+python -m eval.run_experiment --dataset full --router-only
 
 # Compare a completed run against its baseline
 python -m eval.ci_check eval/outputs/<experiment_name>/results.jsonl

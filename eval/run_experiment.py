@@ -19,6 +19,7 @@ from langsmith.evaluation import aevaluate
 
 from blue_horizon.config import load_app_config
 from eval._result_utils import (
+    SummaryContext,
     build_error_summary,
     build_results_row,
     compute_latency_summary,
@@ -71,33 +72,6 @@ class RunArtifacts:
     output_dir: Path
     results_path: Path
     summary_path: Path
-
-
-@dataclass(frozen=True)
-class SummaryContext:
-    """Stores experiment metadata for summary generation.
-
-    Attributes:
-        dataset_name: Name of the evaluated dataset.
-        experiment_name: Name of the experiment run.
-        max_concurrency: Max concurrency used during evaluation.
-        started_at: Experiment start timestamp.
-        finished_at: Experiment completion timestamp.
-        upload_results: Whether LangSmith uploads were enabled.
-        metadata: The same metadata attached to the LangSmith experiment
-            (git commit, models, config fingerprints), mirrored into
-            ``summary.json`` so it is available locally even when
-            ``upload_results`` is ``False``.
-
-    """
-
-    dataset_name: str
-    experiment_name: str
-    max_concurrency: int
-    started_at: datetime
-    finished_at: datetime
-    upload_results: bool
-    metadata: Mapping[str, object]
 
 
 def _build_experiment_name(
@@ -331,21 +305,6 @@ def _parse_args() -> argparse.Namespace:
             "evaluator (including the LLM judge and Ragas metrics)."
         ),
     )
-    parser.add_argument(
-        "--no-upload",
-        action="store_true",
-        help=(
-            "Run entirely locally: bypass aevaluate's LangSmith tracing "
-            "altogether, so no run traces (and no results) reach LangSmith. "
-            "aevaluate's own upload_results=False still traces every target "
-            "run due to a hardcoded tracing_context(enabled=True) in the "
-            "installed langsmith SDK, so this flag skips aevaluate for the "
-            "target/evaluator execution rather than relying on that "
-            "parameter. Local results.jsonl/summary.json are written as "
-            "usual; the dataset examples are still read from LangSmith "
-            "(a lightweight read, not a trace)."
-        ),
-    )
     return parser.parse_args()
 
 
@@ -486,8 +445,6 @@ async def _run_and_write_results(  # noqa: PLR0913
     experiment_name: str,
     metadata: dict[str, object],
     started_at: datetime,
-    upload_results: bool,
-    local: bool,
 ) -> None:
     """Execute evaluation, write results JSONL, and write the summary JSON.
 
@@ -503,12 +460,10 @@ async def _run_and_write_results(  # noqa: PLR0913
         experiment_name: Formatted experiment name. ``aevaluate`` takes it as
             ``experiment_prefix``.
         metadata: Metadata for LangSmith experiment tracking and the summary.
-        started_at: Timestamp when the experiment was started.
-        upload_results: The effective upload-results setting for this run
-            (``cfg.experiment.upload_results`` unless overridden by
-            ``--no-upload``).
-        local: When ``True``, bypass ``aevaluate`` entirely via
-            ``_run_locally`` so no LangSmith trace requests are made.
+        started_at: Timestamp when the experiment was started. When
+            ``cfg.experiment.upload_results`` is off, ``aevaluate`` is
+            bypassed entirely via ``_run_locally`` so no LangSmith trace
+            requests are made.
 
     Raises:
         Exception: Re-raises any exception thrown during evaluation or
@@ -518,7 +473,7 @@ async def _run_and_write_results(  # noqa: PLR0913
     result_rows: list[Any] = []
     caught_exc: BaseException | None = None
     try:
-        if local:
+        if not cfg.experiment.upload_results:
             result_rows = await _run_locally(cfg, examples, evaluators)
         else:
             target = partial(run_example, cfg=cfg)
@@ -527,7 +482,6 @@ async def _run_and_write_results(  # noqa: PLR0913
                 examples,
                 evaluators=evaluators,
                 max_concurrency=cfg.experiment.max_concurrency,
-                upload_results=upload_results,
                 metadata=metadata,
                 experiment_prefix=experiment_name,
             )
@@ -545,7 +499,7 @@ async def _run_and_write_results(  # noqa: PLR0913
             max_concurrency=cfg.experiment.max_concurrency,
             started_at=started_at,
             finished_at=datetime.now(UTC),
-            upload_results=upload_results,
+            upload_results=cfg.experiment.upload_results,
             metadata=metadata,
         )
         if caught_exc is not None:
@@ -606,11 +560,7 @@ async def main() -> None:
 
     configure_run_logging(experiment_name, cfg.experiment.log_dir)
 
-    upload_results = cfg.experiment.upload_results and not args.no_upload
-
-    metadata = build_metadata(
-        cfg, app_cfg, args.config, upload_results=upload_results,
-    )
+    metadata = build_metadata(cfg, app_cfg, args.config)
 
     evaluators = _build_evaluators(cfg, router_only=args.router_only)
 
@@ -626,8 +576,6 @@ async def main() -> None:
         experiment_name=experiment_name,
         metadata=metadata,
         started_at=started_at,
-        upload_results=upload_results,
-        local=args.no_upload,
     )
 
 

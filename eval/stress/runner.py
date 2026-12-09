@@ -49,7 +49,7 @@ async def run_stress() -> None:
     db_url, ro_db_url = use_eval_database(stress_cfg)
     ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     run_id = f"stress_{ts}"
-    configure_run_logging(f"stress_{ts}", cfg.output.log_dir)
+    configure_run_logging(run_id, cfg.output.log_dir)
     targets: list[dict[str, object]] = []
     hot_targets: list[dict[str, object]] = []
     op_logs: list[dict[str, object]] = []

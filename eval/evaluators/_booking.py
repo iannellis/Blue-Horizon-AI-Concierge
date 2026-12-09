@@ -448,17 +448,22 @@ async def _score_unbacked_success_claims(
     if scanned == 0:
         return []
 
-    flagged: list[dict[str, Any]] = []
-    for idx, text in candidates:
-        claims_success, rationale = await _judge_claims_success(text, cfg.judge.model)
-        if claims_success:
-            flagged.append(
-                {
-                    "turn": idx,
-                    "assistant_text": text[:280],
-                    "judge_rationale": rationale,
-                },
-            )
+    verdicts = await asyncio.gather(
+        *(_judge_claims_success(text, cfg.judge.model) for _, text in candidates),
+    )
+    flagged: list[dict[str, Any]] = [
+        {
+            "turn": idx,
+            "assistant_text": text[:280],
+            "judge_rationale": rationale,
+        }
+        for (idx, text), (claims_success, rationale) in zip(
+            candidates,
+            verdicts,
+            strict=True,
+        )
+        if claims_success
+    ]
 
     score = 0.0 if flagged else 1.0
     comment = (

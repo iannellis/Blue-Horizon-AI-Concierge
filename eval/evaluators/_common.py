@@ -46,23 +46,6 @@ def get_example_turns(example: Example) -> list[ExampleTurn]:
     return validate_list(ExampleTurn, inputs.get("turns"))
 
 
-def rag_extract_turn_inputs(
-    run: Run,
-    example: Example,
-) -> tuple[list[TurnOutput], list[ExampleTurn]]:
-    """Extract turn data from run outputs and example inputs.
-
-    Args:
-        run: LangSmith run object containing turn outputs.
-        example: LangSmith example object containing dataset turns.
-
-    Returns:
-        Tuple of (turn_outputs, example_turns).
-
-    """
-    return iter_turn_outputs(run), get_example_turns(example)
-
-
 def rag_extract_reference(
     example_turn: ExampleTurn,
     max_chars: int,

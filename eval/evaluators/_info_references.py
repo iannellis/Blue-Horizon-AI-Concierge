@@ -10,8 +10,9 @@ from typing import TYPE_CHECKING, Any
 
 from eval._utils import json_detail_metric, truncate
 from eval.evaluators._common import (
+    get_example_turns,
+    iter_turn_outputs,
     rag_extract_reference,
-    rag_extract_turn_inputs,
     split_reference_snippets,
 )
 
@@ -43,7 +44,8 @@ def eval_info_reference_subset(
     """
     limits = cfg.evaluator_limits
     max_reference_chars = cfg.ragas.reference_chars
-    turn_outputs, example_turns = rag_extract_turn_inputs(run, example)
+    turn_outputs = iter_turn_outputs(run)
+    example_turns = get_example_turns(example)
     total_turns = min(len(turn_outputs), len(example_turns))
     scored_turns = 0
     passed_turns = 0

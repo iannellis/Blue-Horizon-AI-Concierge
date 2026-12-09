@@ -145,7 +145,7 @@ attempts is randomized so that calls refused together do not retry together. Any
 error, such as Gemini answering in text when a function call was required, and a
 transient one that outlasts the attempts, fails the Ragas evaluator for that case only:
 its traceback is logged, the case gets no Ragas scores, and the rest of the run is
-scored as normal. `aevaluate` already handled a failed evaluator this way; `--no-upload`
+scored as normal. `aevaluate` already handled a failed evaluator this way; the local path
 used to let it end all 221 cases. No metric records 0.0 for a failed call: answer
 relevancy used to, and a failed call then passed for a real, very low score and lowered
 the run's mean without any sign in the summary. A skipped case instead lowers the
@@ -185,20 +185,21 @@ Logs are written to `eval/logs/<experiment_name>.log` and mirrored to stdout.
 | `--config PATH` | TOML config to use. Defaults to `eval/eval_config.toml`. |
 | `--case-id CASE_ID` | Restrict the run to one dataset `case_id` (e.g. `case_0117`). May be passed multiple times. |
 | `--router-only` | Run only the `eval_routing_accuracy` evaluator, skipping every other evaluator including the LLM judge and Ragas metrics. Useful for a fast, judge-free routing check. |
-| `--no-upload` | Run entirely locally, bypassing `aevaluate` so zero requests reach LangSmith's trace-ingestion endpoint. |
 
-A quick, fully local routing check over the full dataset:
+A quick routing check over the full dataset:
 
 ```bash
-python -m eval.run_experiment --dataset full --router-only --no-upload
+python -m eval.run_experiment --dataset full --router-only
 ```
 
-!!! note "Why `--no-upload` bypasses `aevaluate` entirely"
+!!! note "Why `upload_results = false` bypasses `aevaluate` entirely"
     `aevaluate(upload_results=False)` still traces every target run, because the
     installed LangSmith SDK's `_aforward` helper hardcodes
-    `tracing_context(enabled=True)` regardless of that parameter. `--no-upload` therefore
-    calls `run_example` directly through a separate `_run_locally` path with no tracing
-    wrapper.
+    `tracing_context(enabled=True)` regardless of that parameter. With
+    `[experiment].upload_results = false` the harness therefore calls `run_example`
+    directly through a separate `_run_locally` path with no tracing wrapper, so no
+    trace reaches LangSmith. With it set to `true`, the run goes through `aevaluate` and
+    uploads.
 
     Dataset examples are still *read* from LangSmith, which is a lightweight read rather
     than a trace. Local `results.jsonl` and `summary.json` are written as normal.
@@ -283,13 +284,14 @@ example, `eval_routing_accuracy` compares `turn_output["route_pred"]` against
 `turn_output["contexts_used"]` and `turn["reference"]` to Ragas. Ragas scores only a turn
 that has both an answer and contexts, so a failed turn (`turn_error` set) or an empty
 retrieval is skipped instead of failing the case's other turns. A metric Ragas returns as
-NaN is left out of that metric's mean rather than counted as 0.0. A judge call that fails
-for any reason scores that case's three judge metrics 0.0 with the error as the comment;
-it never aborts the run.
+NaN is left out of that metric's mean rather than counted as 0.0. A judge call is retried on the
+same transient Gemini errors as Ragas, with the `[ragas]` retry settings. A judge call
+that still fails is logged and the case gets no judge scores, so the metric's `n` drops;
+it is never scored 0.0 and never aborts the run.
 
 Results are written to `results.jsonl`, one row per case, with each row's `evaluators`
 field mapping a metric key to its `score`, `value`, and `comment`. The layout is the same
-with or without `--no-upload`. Uploaded runs written before 2026-12-03 nest the same
+whether or not `upload_results` is on. Uploaded runs written before 2026-12-03 nest the same
 feedback as `evaluators.results.value[]`; `ci_check`, `analyze_results`, and the summary
 code read both layouts. The rows are then aggregated into `summary.json`, which reports:
 

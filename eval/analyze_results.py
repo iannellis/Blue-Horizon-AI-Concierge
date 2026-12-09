@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 from typing import SupportsFloat, cast
 
-from eval._result_utils import iter_result_rows
+from eval._result_utils import iter_result_rows, load_feedback_value_records
 from eval._utils import truncate
 
 JUDGE_QUALITY_THRESHOLD = 4.0
@@ -39,27 +38,6 @@ def fmt(v: object, decimals: int = 4) -> str:
         return str(v)
 
 
-def parse_json_value(raw: object) -> object:
-    """Safely parse a JSON-encoded ``value`` field.
-
-    Args:
-        raw: A string, list, dict, or ``None`` from the ``value`` field.
-
-    Returns:
-        The parsed Python object, the original ``raw`` if it is not a string,
-        or ``None`` when ``raw`` is ``None``.
-
-    """
-    if raw is None:
-        return None
-    if isinstance(raw, str):
-        try:
-            return json.loads(raw)
-        except json.JSONDecodeError:
-            return raw
-    return raw
-
-
 def detect_problems(metrics: dict) -> list[tuple]:
     """Return problem tuples for a single case based on the three criteria.
 
@@ -87,7 +65,7 @@ def detect_problems(metrics: dict) -> list[tuple]:
     info_failures_raw = (
         metrics.get("info_reference_subset_failures") or {}
     ).get("value")
-    info_failures = parse_json_value(info_failures_raw) or []
+    info_failures = load_feedback_value_records(info_failures_raw)
 
     if info_skipped != 1.0 and info_pass_rate is not None and info_pass_rate < 1.0:
         problems.append(
@@ -125,12 +103,12 @@ def build_case_record(case_id: str, metrics: dict, problems: list[tuple]) -> dic
         return (metrics.get(key) or {}).get("comment") or ""
 
     rag_per_turn_raw = (metrics.get("rag_per_turn") or {}).get("value")
-    rag_per_turn = parse_json_value(rag_per_turn_raw) or []
+    rag_per_turn = load_feedback_value_records(rag_per_turn_raw)
 
     info_failures_raw = (
         metrics.get("info_reference_subset_failures") or {}
     ).get("value")
-    info_failures = parse_json_value(info_failures_raw) or []
+    info_failures = load_feedback_value_records(info_failures_raw)
 
     return {
         "case_id": case_id,

@@ -123,19 +123,14 @@ async def run_workload(
                 )
                 _update_booking_state(state, build, outcome=outcome)
                 op_entry = _build_op_entry(
-                    op_type=build.op_type,
+                    build,
                     user_idx=user_idx,
                     op_idx=op_idx,
                     thread_id=thread_id,
-                    prompt=build.prompt,
                     latency_ms=latency_ms,
                     outcome=outcome,
                     assistant_text=assistant_text,
                     err_text=err_text,
-                    target_used=build.target_used,
-                    old_room=build.old_room,
-                    old_check_in=build.old_check_in,
-                    old_check_out=build.old_check_out,
                     search_calls=search_calls,
                 )
 
@@ -626,41 +621,31 @@ def _update_booking_state(
 
 
 def _build_op_entry(  # noqa: PLR0913
+    build: OperationBuildResult,
     *,
-    op_type: str,
     user_idx: int,
     op_idx: int,
     thread_id: str,
-    prompt: str,
     latency_ms: float,
     outcome: str,
     assistant_text: str,
     err_text: str | None,
-    target_used: dict[str, object] | None,
-    old_room: int | None,
-    old_check_in: str | None,
-    old_check_out: str | None,
     search_calls: list[dict[str, object]],
 ) -> dict[str, object]:
     """Create a normalized operation log entry.
 
     Args:
-        op_type: The operation type label.
+        build: The prepared operation. Supplies the op type, the user prompt,
+            the target used (for MODIFY ops, the *attempted* new target, logged
+            as ``room_number`` / ``check_in`` / ``check_out`` regardless of
+            whether the op succeeded or failed), and the prior room and dates.
         user_idx: The user index.
         op_idx: The operation index for the user.
         thread_id: The thread identifier.
-        prompt: The user prompt string.
         latency_ms: The end-to-end latency in milliseconds.
         outcome: The classified outcome label.
         assistant_text: The assistant response text.
         err_text: Any error text encountered during invocation.
-        target_used: The target dict used for the operation, if any.  For
-            MODIFY ops this holds the *attempted* new target, logged as
-            ``room_number`` / ``check_in`` / ``check_out`` regardless of
-            whether the op succeeded or failed.
-        old_room: The prior room number before the operation.
-        old_check_in: The prior check-in date before the operation.
-        old_check_out: The prior check-out date before the operation.
         search_calls: Compact summaries of search_rooms tool calls from the callback.
 
     Returns:
@@ -672,8 +657,8 @@ def _build_op_entry(  # noqa: PLR0913
         "user_idx": user_idx,
         "op_idx": op_idx,
         "thread_id": thread_id,
-        "op_type": op_type,
-        "prompt": prompt,
+        "op_type": build.op_type,
+        "prompt": build.prompt,
         "latency_ms": round(latency_ms, 2),
         "outcome": outcome,
         "agent_response": assistant_text or "",
@@ -681,20 +666,20 @@ def _build_op_entry(  # noqa: PLR0913
     if search_calls:
         op_entry["search_calls"] = search_calls
 
-    if op_type == "MODIFY":
+    if build.op_type == "MODIFY":
         op_entry.update(
             {
-                "old_room_number": old_room,
-                "old_check_in": old_check_in,
-                "old_check_out": old_check_out,
+                "old_room_number": build.old_room,
+                "old_check_in": build.old_check_in,
+                "old_check_out": build.old_check_out,
             },
         )
-    if target_used:
+    if build.target_used:
         op_entry.update(
             {
-                "room_number": target_used.get("room_number"),
-                "check_in": target_used.get("check_in"),
-                "check_out": target_used.get("check_out"),
+                "room_number": build.target_used.get("room_number"),
+                "check_in": build.target_used.get("check_in"),
+                "check_out": build.target_used.get("check_out"),
             },
         )
 

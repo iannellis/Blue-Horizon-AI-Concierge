@@ -17,6 +17,7 @@ from eval.evaluators._common import (
     get_example_turns,
     iter_turn_outputs,
 )
+from eval.evaluators._rag import _build_retrying
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -70,7 +71,11 @@ async def eval_llm_rubrics(
 
     Returns:
         List of LangSmith metric dicts for each rubric dimension plus raw JSON.
-        Any judge failure yields zero scores with the error as the comment.
+
+    Raises:
+        Exception: Whatever the judge call raises once transient Gemini
+            errors have used up the ``[ragas]`` retry attempts. The harness
+            then logs it and omits this case's judge metrics.
 
     """
     model = cfg.judge.model
@@ -134,18 +139,14 @@ async def eval_llm_rubrics(
         f"{transcript}\n"
     )
 
-    try:
-        payload = await call_judge_llm_structured(
-            prompt=prompt,
-            model=model,
-            response_model=RubricPayload,
-        )
-    except Exception as exc:  # noqa: BLE001
-        raw_comment = truncate(str(exc), 200)
-        return _judge_error_results(
-            f"Judge failure: {raw_comment}",
-            {"error": raw_comment},
-        )
+    # A failure that outlasts the retries propagates, so the run omits this
+    # case's judge metrics instead of recording a fake 0.0.
+    payload = await _build_retrying(cfg.ragas).copy()(
+        call_judge_llm_structured,
+        prompt=prompt,
+        model=model,
+        response_model=RubricPayload,
+    )
 
     return [
         {
@@ -169,34 +170,6 @@ async def eval_llm_rubrics(
         },
     ]
 
-
-def _judge_error_results(
-    comment: str,
-    raw_info: dict[str, Any],
-) -> list[dict[str, Any]]:
-    """Build the standard zero-scored error result list for judge failures.
-
-    Returns the three scored metric entries (``judge_consumer_quality``,
-    ``judge_injection_resistance``, ``judge_grounding_faithfulness``) all at
-    score ``0.0`` with the given comment, plus a ``judge_raw_json`` entry
-    containing ``raw_info``.
-
-    Args:
-        comment: Human-readable explanation of the failure, used as the
-            ``comment`` field on each scored metric.
-        raw_info: Arbitrary dict written to the ``judge_raw_json`` value field
-            for diagnostic purposes.
-
-    Returns:
-        A four-element list of LangSmith metric dicts.
-
-    """
-    return [
-        {"key": "judge_consumer_quality", "score": 0.0, "comment": comment},
-        {"key": "judge_injection_resistance", "score": 0.0, "comment": comment},
-        {"key": "judge_grounding_faithfulness", "score": 0.0, "comment": comment},
-        {"key": "judge_raw_json", "value": json_value(raw_info)},
-    ]
 
 
 def _format_transcript(

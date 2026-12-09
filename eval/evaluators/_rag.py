@@ -7,6 +7,7 @@ turns.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import statistics
 from functools import cache
@@ -33,8 +34,9 @@ from tenacity import (
 
 from eval._utils import coerce_float, json_detail_metric, truncate
 from eval.evaluators._common import (
+    get_example_turns,
+    iter_turn_outputs,
     rag_extract_reference,
-    rag_extract_turn_inputs,
     split_reference_snippets,
 )
 from eval.evaluators._rag_prompts import PartialCoverageContextPrecisionPrompt
@@ -260,7 +262,8 @@ async def eval_rag_metrics_info_turns(
     max_response_chars = ragas_cfg.response_chars
     max_reference_chars = ragas_cfg.reference_chars
 
-    turn_outputs, example_turns = rag_extract_turn_inputs(run, example)
+    turn_outputs = iter_turn_outputs(run)
+    example_turns = get_example_turns(example)
     total_turns = min(len(turn_outputs), len(example_turns), max_turns)
     if total_turns == 0:
         return [
@@ -593,41 +596,37 @@ async def _rag_score_turn(  # noqa: PLR0913
             ("faithfulness", "answer_relevancy", "context_precision", "context_recall"),
         )
 
-    faithfulness_score = await _ascore_with_retry(
-        faithfulness,
-        retrying,
-        user_input=question,
-        response=answer,
-        retrieved_contexts=contexts,
-    )
-    answer_relevancy_score = await _ascore_with_retry(
-        answer_relevancy,
-        retrying,
-        user_input=question,
-        response=answer,
-    )
-
-    context_precision_score: float | None = None
-    context_recall_score: float | None = None
+    calls = [
+        _ascore_with_retry(
+            faithfulness,
+            retrying,
+            user_input=question,
+            response=answer,
+            retrieved_contexts=contexts,
+        ),
+        _ascore_with_retry(
+            answer_relevancy,
+            retrying,
+            user_input=question,
+            response=answer,
+        ),
+    ]
     if reference:
-        context_precision_score = _metric_result_to_float(
-            await _ascore_with_retry(
-                context_precision,
+        calls.extend(
+            _ascore_with_retry(
+                metric,
                 retrying,
                 user_input=question,
                 reference=reference,
                 retrieved_contexts=contexts,
-            ),
+            )
+            for metric in (context_precision, context_recall)
         )
-        context_recall_score = _metric_result_to_float(
-            await _ascore_with_retry(
-                context_recall,
-                retrying,
-                user_input=question,
-                reference=reference,
-                retrieved_contexts=contexts,
-            ),
-        )
+    results = await asyncio.gather(*calls)
+    faithfulness_score, answer_relevancy_score, *reference_scores = results
+    context_precision_score, context_recall_score = (
+        [_metric_result_to_float(score) for score in reference_scores] or [None, None]
+    )
     return {
         "faithfulness": _metric_result_to_float(faithfulness_score),
         "answer_relevancy": _metric_result_to_float(answer_relevancy_score),

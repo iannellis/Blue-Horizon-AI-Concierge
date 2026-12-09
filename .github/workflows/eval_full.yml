@@ -1,7 +1,8 @@
 # Full evaluation workflow for Blue Horizon AI Concierge.
 #
 # Triggered manually via the GitHub Actions "Run workflow" button.
-# Results are uploaded to LangSmith and compared against the full-dataset baseline.
+# Results are compared against the full-dataset baseline, and uploaded to LangSmith
+# only when [experiment].upload_results is true in eval/eval_config.toml.
 #
 # Secrets this workflow reads, all scoped to the Testing environment:
 #   LANGSMITH_API_KEY    - LangSmith API key for dataset loading and tracing.

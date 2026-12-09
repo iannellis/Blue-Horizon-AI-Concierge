@@ -113,13 +113,6 @@ SAMPLE_APP_CONFIG: dict[str, object] = {
             "max_output_tokens": 8000,
         },
         "db": {
-            "pool": {
-                "min_size": 0,
-                "max_size": 10,
-                "timeout_s": 10.0,
-                "max_idle_s": 240.0,
-                "reconnect_timeout_s": 30.0,
-            },
             "retry": {
                 "max_transient_retries": 1,
                 "transient_retry_backoff_s": 0.15,
@@ -243,7 +236,7 @@ def test_model_call_cap_must_exceed_search_cap() -> None:
     ("path", "value"),
     [
         (("load_data", "booking_pgsql", "seeded_customer_count"), 0),
-        (("info", "db", "pool", "max_size"), 0),
+        (("booking", "db", "pool", "max_size"), 0),
     ],
 )
 def test_zero_count_fields_are_rejected(path: tuple[str, ...], value: int) -> None:
@@ -280,7 +273,7 @@ def test_load_packaged_app_config() -> None:
     assert cfg.orchestration.orchestration.max_history_turns > 0
     assert cfg.chat.max_message_chars > 0
     assert cfg.chat.max_turns_per_hour > 0
-    assert cfg.info.db.pool.max_size > 0
+    assert cfg.booking.db.pool.max_size > 0
     assert (
         0
         < cfg.booking.agent.default_search_results

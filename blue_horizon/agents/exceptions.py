@@ -34,3 +34,13 @@ class ThreadCustomerMismatchError(RuntimeError):
     reservations -- would otherwise expose their room numbers and dates.
 
     """
+
+
+class ThreadBusyError(Exception):
+    """Raised when a turn arrives on a thread that already has one in flight.
+
+    Two turns on one thread would both start from the same checkpoint, and
+    whichever finished second would rewrite the history without the other,
+    and invalidate the other's proposal. The API maps this to HTTP 409, or
+    an SSE `error` event with code ``"thread_busy"``.
+    """

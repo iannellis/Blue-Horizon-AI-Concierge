@@ -149,7 +149,9 @@ to invent a confirmation number.
 
 Proposals are TTL-bounded (`[booking.proposals].ttl_s`, 30 minutes by default),
 single-use, and superseded by any new proposal or user message on the same thread. A
-proposal reserves no inventory, so the TTL only bounds the store's size.
+proposal reserves no inventory, so expiry releases nothing. Confirmed proposals are exempt
+from the TTL, so a duplicate confirm can replay its result; they stay in memory until the
+process restarts, which the nightly Space restart guarantees.
 
 **A proposal is retired only once the write's outcome is actually known.** Confirming
 calls `write_ops.commit_booking` (or `cancel_`/`modify_booking`) and only then removes

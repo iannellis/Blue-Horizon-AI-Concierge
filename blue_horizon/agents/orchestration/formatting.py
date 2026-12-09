@@ -32,34 +32,10 @@ def format_chat_response(result: dict[str, Any]) -> dict[str, Any]:
         formatted.append(
             {
                 "type": msg_type,
-                "content": _extract_text_content(getattr(msg, "content", "")),
+                "content": msg.text,
             },
         )
     return {"messages": formatted}
-
-
-def _extract_text_content(content: str | list[Any]) -> str:
-    """Normalise a LangChain message content value to a plain string.
-
-    When a model is configured with a reasoning effort parameter, the content
-    field is a list that may contain reasoning blocks alongside text blocks.
-    This function discards non-text blocks and joins the remaining text.
-
-    Args:
-        content: Either a plain string or a list of content block dicts as
-            returned by LangChain/OpenAI messages.
-
-    Returns:
-        Plain text string with text blocks joined by a single space.
-
-    """
-    if isinstance(content, str):
-        return content
-    return " ".join(
-        item["text"]
-        for item in content
-        if isinstance(item, dict) and item.get("type") == "text"
-    )
 
 
 def proposal_event(proposal: Proposal) -> dict[str, Any]:

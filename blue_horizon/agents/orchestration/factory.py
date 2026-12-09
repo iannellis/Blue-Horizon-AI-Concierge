@@ -892,11 +892,11 @@ def _fan_out(state: ConversationState) -> list[Send] | Literal["refuse", "error"
         of sends would end the graph before ``finalize``.
 
     """
-    match state.get("route"):
-        case "refuse" | "error" as route:
-            return route
-        case _:
-            pass
+    route = state.get("route")
+    if route == "refuse":
+        return "refuse"
+    if route == "error":
+        return "error"
     messages = state["messages"]
     parts = state.get("parts", [])
     if not parts:

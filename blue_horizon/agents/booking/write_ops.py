@@ -604,7 +604,7 @@ async def commit_booking(
 
                 booking_id = await _insert_booking(cur, customer_id=customer_id)
                 for stay in priced:
-                    await _lock_and_book_nights(cur, stay)
+                    await _book_nights(cur, stay)
                     with _refuse_on_overlap(stay.room_number):
                         await cur.execute(
                             """
@@ -807,7 +807,7 @@ async def modify_booking(  # noqa: PLR0913
                     check_out=change.new_check_out,
                 )
                 stay = await _price_one_room(cur, request, lock=True)
-                await _lock_and_book_nights(cur, stay)
+                await _book_nights(cur, stay)
                 with _refuse_on_overlap(stay.room_number):
                     await cur.execute(
                         """
@@ -1028,7 +1028,7 @@ def _refuse_on_overlap(room_number: int) -> Iterator[None]:
         raise BookingWriteError(msg) from exc
 
 
-async def _lock_and_book_nights(
+async def _book_nights(
     cur: psycopg.AsyncCursor[dict[str, Any]],
     stay: PricedRoomStay,
 ) -> None:

@@ -8,8 +8,8 @@ never LLM text -- and only `ProposalStore.confirm()`, triggered by the user's
 Confirm button, calls into `write_ops` to actually mutate the database.
 
 A proposal reserves nothing: `room_availability` is untouched until commit.
-The TTL below exists only to bound the store's size, not to release held
-inventory, since none is held.
+The TTL below only purges unconfirmed proposals; it releases no inventory,
+since none is held.
 """
 
 from __future__ import annotations
@@ -107,7 +107,7 @@ class ConfirmOutcome:
 
 
 class ProposalStore:
-    """In-process, TTL-bounded store of pending and recently-confirmed proposals.
+    """In-process store of pending and confirmed proposals.
 
     Not a reservation system: `create()` never touches the database. Backed
     by a plain dict, matching the `MemorySaver` checkpointer's process-lifetime
@@ -502,6 +502,8 @@ class ProposalStore:
         Confirmed proposals (present in `_results`) are exempt so a delayed
         duplicate confirm can still replay its cached result.
         """
+        # shortcut: confirmed entries grow by one per write until the process
+        # restarts (nightly), purge them on a longer TTL if restarts stop.
         cutoff = datetime.now(UTC) - timedelta(seconds=self._ttl_s)
         expired = [
             proposal_id

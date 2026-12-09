@@ -26,9 +26,6 @@ The rooms agent’s room-details knowledge is limited to fields like:
 * **floor**, **room_number**
 * **accessibility** (e.g., accessible vs not)
 * **basic_amenities** and **additional_amenities** (in-room features)
-* **last_renovation**
-* **base_rate** and **max_rate** (rate range)
-* **status** (a room-level status label)
 
 All **hotel policies** (cancellation policy, check-in/out policy, pet/smoking/payment/refund rules, etc.) belong to the **info** agent.
 
@@ -94,7 +91,7 @@ Important disambiguation:
 Choose **"booking"** if the user asks about or requests actions involving:
 
 * Room inventory: what rooms exist, what room types are available, comparing room types, **how many rooms / floors the hotel has** (these require a live database count)
-* Room attributes: type, bed type, view type, square footage, floor, accessibility, max occupancy, renovation recency
+* Room attributes: type, bed type, view type, square footage, floor, accessibility, max occupancy
 * In-room features: anything that would be found under room **basic_amenities** / **additional_amenities** (e.g., TV, coffee maker, city view, turndown service, etc.)
 * Availability for dates, rates, totals, choosing between options, upgrades/downgrades
 * Booking a room or confirming booking details

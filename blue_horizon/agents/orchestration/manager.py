@@ -26,11 +26,11 @@ from blue_horizon.agents._lifecycle import require
 from blue_horizon.agents.exceptions import (
     ConfigurationError,
     OperationalError,
+    ThreadBusyError,
     ThreadCustomerMismatchError,
 )
 from blue_horizon.agents.orchestration.factory import build_orchestration_agent
 from blue_horizon.agents.orchestration.formatting import (
-    format_chat_response,
     proposal_event,
     turn_error_message,
 )
@@ -62,16 +62,6 @@ _NODE_TO_STAGE: dict[str, tuple[str, str]] = {
 }
 
 logger = logging.getLogger(__name__)
-
-
-class ThreadBusyError(Exception):
-    """Raised when a turn arrives on a thread that already has one in flight.
-
-    Two turns on one thread would both start from the same checkpoint, and
-    whichever finished second would rewrite the history without the other,
-    and invalidate the other's proposal. The API maps this to HTTP 409, or
-    an SSE `error` event with code ``"thread_busy"``.
-    """
 
 
 class Readiness(enum.Enum):
@@ -523,15 +513,13 @@ class OrchestrationManager:
                 }
                 return
 
-            response_dict = format_chat_response(finalize_output or {})
-
             proposal = booking_resources.proposals.get_pending_for_thread(thread_id)
             if proposal is not None:
                 yield {"type": "proposal", **proposal_event(proposal)}
 
-            ai_messages = [m for m in response_dict["messages"] if m["type"] == "ai"]
-            response_text = (
-                ai_messages[-1]["content"] if ai_messages else "No response received."
+            response_text = next(
+                (m.text for m in reversed(final.get("messages", [])) if m.type == "ai"),
+                "No response received.",
             )
             yield {"type": "done", "response": response_text}
 

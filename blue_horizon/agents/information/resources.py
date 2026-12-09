@@ -1,8 +1,8 @@
 """Shared async resources for the information RAG agent.
 
-Owns the read-only PostgreSQL pool and the embedding client used to search
-the pgvector `info_docs` table. Intended to be created once per process and
-reused across requests.
+Holds the embedding client used to search the pgvector `info_docs` table,
+and borrows the booking agent's read-only pool to run those searches.
+Intended to be created once per process and reused across requests.
 """
 
 from __future__ import annotations
@@ -15,12 +15,7 @@ from langchain_openai import OpenAIEmbeddings
 from psycopg import sql
 
 from blue_horizon.agents._lifecycle import require
-from blue_horizon.agents.booking.db_utils import (
-    RO_LABEL,
-    check_credentials,
-    make_pool,
-    transient_retrying,
-)
+from blue_horizon.agents.booking.db_utils import transient_retrying
 from blue_horizon.agents.exceptions import ConfigurationError, OperationalError
 from blue_horizon.agents.information.models import RetrievalItem, Source
 from blue_horizon.agents.information.prompts import build_system_prompt
@@ -57,32 +52,32 @@ class InfoRagResources:
     """Shared, async-first resources used by the information agent's retrievers.
 
     This class owns:
-        - an async connection pool authenticating as `bh_agent_ro`
+        - a borrowed async connection pool authenticating as `bh_agent_ro`
         - the OpenAI embedding client used to embed queries
 
     It is intended to be created once per process and reused across requests.
 
     Attributes:
         top_k: Rows retrieved per query.
-        pool: The read-only pool, or None until `startup_check` opens it.
+        pool: The booking agent's read-only pool, or None until
+            `startup_check` receives it. Owned and closed by the booking
+            agent's resources.
         system_prompt: Rendered system prompt, or None until startup.
         parser_prompt: Parser system prompt, or None until startup.
 
     """
 
-    def __init__(self, *, pgsql_ro_db_url: str, config: InfoRagConfig) -> None:
+    def __init__(self, *, config: InfoRagConfig) -> None:
         """Store configuration and build the embedding client.
 
-        Opens no connections. Call ``await startup_check()`` during startup to
-        open the pool and validate the `info_docs` table.
+        Opens no connections. Call ``await startup_check(pool)`` during
+        startup to attach the pool and validate the `info_docs` table.
 
         Args:
-            pgsql_ro_db_url: Database URL authenticating as `bh_agent_ro`.
             config: Parsed TOML configuration.
 
         """
         self._config = config
-        self._pgsql_ro_db_url = pgsql_ro_db_url
         self.top_k = config.retrieval.top_k
         self._embeddings = OpenAIEmbeddings(
             model=config.embeddings.model,
@@ -100,24 +95,23 @@ class InfoRagResources:
         self.system_prompt: str | None = None
         self.parser_prompt: str | None = None
 
-    async def startup_check(self) -> None:
-        """Open the pool, validate `info_docs`, and render the prompts.
+    async def startup_check(self, pool: AsyncConnectionPool[Any]) -> None:
+        """Attach the pool, validate `info_docs`, and render the prompts.
+
+        Args:
+            pool: The booking agent's open read-only pool (`bh_agent_ro`),
+                whose credentials and read-only role it has already checked.
 
         Raises:
-            ConfigurationError: If the database rejects the read-only URL's
-                password. A wrong password does not fix itself by retrying.
+            ConfigurationError: If a prompt cannot be loaded. Retrying will
+                not make the file appear.
             OperationalError: If the database is unreachable, `info_docs` is
-                missing, its vector dimensions differ from configuration, a
-                source has no rows, or a prompt cannot be loaded.
+                missing, its vector dimensions differ from configuration, or a
+                source has no rows.
 
         """
+        self.pool = pool
         try:
-            await check_credentials(
-                self._pgsql_ro_db_url,
-                RO_LABEL,
-                timeout_s=self._config.db.pool.timeout_s,
-            )
-            await self._open_pool()
             await self._validate_table()
             catalog_categories = await self._fetch_catalog_categories()
             # Small packaged files, cached after the first read: no thread needed.
@@ -132,20 +126,6 @@ class InfoRagResources:
         except Exception as exc:
             msg = "Information agent resources failed during startup"
             raise OperationalError(msg) from exc
-
-    async def _open_pool(self) -> None:
-        """Open the read-only pool if it is not open yet.
-
-        Built by `make_pool`, like the booking agent's pools, so a connection
-        Neon dropped on compute suspension never reaches a query.
-
-        """
-        if self.pool is not None:
-            return
-
-        pool = make_pool(self._pgsql_ro_db_url, self._config.db.pool)
-        await pool.open()
-        self.pool = pool
 
     async def _validate_table(self) -> None:
         """Check `info_docs` exists, matches the vector dims, and has every source.
@@ -186,12 +166,6 @@ class InfoRagResources:
         async with pool.connection() as conn:
             rows = await (await conn.execute(_CATALOG_CATEGORIES_SQL)).fetchall()
         return sorted(r[0] for r in rows if r[0])
-
-    async def aclose(self) -> None:
-        """Close the pool. Safe to call more than once."""
-        if self.pool is not None:
-            await self.pool.close()
-            self.pool = None
 
     def get_system_prompt(self) -> str:
         """Return the system prompt rendered by ``startup_check()``.
@@ -288,7 +262,7 @@ class InfoRagResources:
         async for attempt in transient_retrying(self._config.db.retry, logger):
             with attempt:
                 async with (
-                    pool.connection(timeout=self._config.db.pool.timeout_s) as conn,
+                    pool.connection() as conn,
                     conn.transaction(),
                 ):
                     await conn.execute("SET TRANSACTION READ ONLY")

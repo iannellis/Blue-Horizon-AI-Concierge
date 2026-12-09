@@ -13,6 +13,7 @@ import logging
 from typing import TYPE_CHECKING, cast
 
 import pandas as pd
+import pandera.pandas as pa
 
 from blue_horizon.load_data.common import read_pickle_dataframe
 
@@ -57,6 +58,58 @@ CUSTOMERS_COLUMNS: Sequence[str] = [
 ]
 
 
+# Only the columns the loader reads. Nullable where the `schema.sql` column is;
+# `price` may be null in the source, and `_sum_nightly_prices` rejects any
+# booked night that has none.
+_ROOMS_SCHEMA = pa.DataFrameSchema(
+    columns={
+        "room_id": pa.Column(str),
+        "room_number": pa.Column(int),
+        "floor": pa.Column(int),
+        "type": pa.Column(str),
+        "square_feet": pa.Column(float, nullable=True),
+        "basic_amenities": pa.Column(nullable=True),
+        "additional_amenities": pa.Column(nullable=True),
+        "max_occupancy": pa.Column(float, nullable=True),
+        "bed_type": pa.Column(str),
+        "view_type": pa.Column(nullable=True),
+        "accessibility": pa.Column(bool, nullable=True),
+        "status": pa.Column(str),
+        "last_renovation": pa.Column(str, nullable=True),
+        "base_rate": pa.Column(float, nullable=True),
+        "max_rate": pa.Column(float, nullable=True),
+    },
+    coerce=True,
+)
+_AVAILABILITY_SCHEMA = pa.DataFrameSchema(
+    columns={
+        "room_id": pa.Column(str),
+        "room_number": pa.Column(int),
+        "date": pa.Column("datetime64[ns]"),
+        "status": pa.Column(str),
+        "price": pa.Column(float, nullable=True),
+        "max_occupancy": pa.Column(float, nullable=True),
+    },
+    coerce=True,
+)
+_BOOKINGS_SCHEMA = pa.DataFrameSchema(
+    columns={
+        "customer_id": pa.Column(int),
+        "room_number": pa.Column(int),
+        "check_in": pa.Column("datetime64[ns]"),
+        "check_out": pa.Column("datetime64[ns]"),
+    },
+    index=pa.Index(str, unique=True),
+    coerce=True,
+)
+# The unique index is the source id `customers.pkl` is joined on.
+_CUSTOMERS_SCHEMA = pa.DataFrameSchema(
+    columns={"first_name": pa.Column(str), "last_name": pa.Column(str)},
+    index=pa.Index(int, unique=True),
+    coerce=True,
+)
+
+
 def prepare_rooms_dataframe(
     data_path: Path,
 ) -> tuple[pd.DataFrame, list[str], list[str], list[str]]:
@@ -71,7 +124,7 @@ def prepare_rooms_dataframe(
 
     """
     rooms_path = data_path / "rooms.pkl"
-    df = read_pickle_dataframe(rooms_path)
+    df = _read_validated(rooms_path, _ROOMS_SCHEMA)
     # pandas-stubs' DataFrame.__getitem__(str) overloads also allow a
     # DataFrame back, to cover duplicate-labelled columns -- not a case that
     # applies to this fixed, flat column layout.
@@ -99,7 +152,7 @@ def prepare_room_availability_dataframe(
 
     """
     availability_path = data_path / "room_availability.pkl"
-    df = read_pickle_dataframe(availability_path)
+    df = _read_validated(availability_path, _AVAILABILITY_SCHEMA)
     # pandas-stubs' DataFrame.__getitem__(str) overloads also allow a
     # DataFrame back, to cover duplicate-labelled columns -- not a case that
     # applies to this fixed, flat column layout.
@@ -109,6 +162,26 @@ def prepare_room_availability_dataframe(
     df = df.loc[:, ROOM_AVAIL_COLUMNS]
 
     return df, availability_statuses
+
+
+def _read_validated(path: Path, schema: pa.DataFrameSchema) -> pd.DataFrame:
+    """Read a source pickle and validate it against its schema.
+
+    Args:
+        path: Pickle file to load.
+        schema: Pandera schema the frame must satisfy; it also coerces dtypes.
+
+    Returns:
+        pd.DataFrame: The validated, coerced DataFrame.
+
+    Raises:
+        FileNotFoundError: If the file is missing.
+        TypeError: If the pickle does not hold a DataFrame.
+        pandera.errors.SchemaErrors: If a column is missing, null where it
+            may not be, or not coercible to its type.
+
+    """
+    return schema.validate(read_pickle_dataframe(path), lazy=True)
 
 
 def _normalize_room_id_series(room_ids: pd.Series) -> pd.Series:
@@ -161,7 +234,7 @@ def prepare_accepted_bookings(
 
     """
     bookings_path = data_path / "room_bookings.pkl"
-    df_bookings = read_pickle_dataframe(bookings_path)
+    df_bookings = _read_validated(bookings_path, _BOOKINGS_SCHEMA)
     # The pickle's index holds source ids like "BK000001". Keep it under its
     # own name -- the DB-generated `bookings.booking_id` is a different value.
     df_bookings = df_bookings.reset_index(names="source_booking_id")
@@ -436,7 +509,7 @@ def prepare_customers_dataframe(
     )
 
     customers_path = data_path / "customers.pkl"
-    df = read_pickle_dataframe(customers_path)
+    df = _read_validated(customers_path, _CUSTOMERS_SCHEMA)
 
     richest_set = set(richest_ids)
     remaining_ids = sorted(
@@ -497,13 +570,10 @@ def remap_bookings_to_new_customer_ids(
 ) -> pd.DataFrame:
     """Replace each booking's source `customer_id` with its loaded, remapped id.
 
-    `prepare_customers_dataframe` now loads every customer, so every source
-    `customer_id` here is expected to have an entry in
-    `new_customer_id_by_source_id`. Rows with no entry are still dropped, as
-    a defensive backstop against that assumption ever silently breaking
-    (e.g. `customers.pkl` and `room_bookings.pkl` regenerated out of sync
-    with each other), rather than letting an unmapped row reach the
-    `bookings.customer_id` foreign key check and fail the whole reload.
+    `prepare_customers_dataframe` loads every customer, so every source
+    `customer_id` must have an entry in `new_customer_id_by_source_id`. A
+    dropped booking would make `reconcile_room_availability_status` flip its
+    nights back to `Available`, so a gap fails the load instead.
 
     Args:
         df_accepted_bookings: Accepted bookings (see
@@ -515,21 +585,28 @@ def remap_bookings_to_new_customer_ids(
 
     Returns:
         pd.DataFrame: `df_accepted_bookings` with `customer_id` replaced by
-        the new id, minus any row whose customer had no match.
+        the new id.
+
+    Raises:
+        ValueError: If any booking's customer has no entry in the remap
+            (e.g. `customers.pkl` and `room_bookings.pkl` out of sync).
 
     """
-    in_scope = df_accepted_bookings["customer_id"].isin(new_customer_id_by_source_id)
-    # Series[bool].sum() resolves to a scalar at runtime; cast past the same
-    # pandas-stubs overload imprecision noted elsewhere in this module.
-    unmapped = int(cast("int", (~in_scope).sum()))
-    if unmapped:
-        logger.warning(
-            "%s accepted pre-existing bookings reference a customer_id with "
-            "no entry in customers.pkl; dropping them.",
-            unmapped,
+    unmapped = df_accepted_bookings.loc[
+        ~df_accepted_bookings["customer_id"].isin(new_customer_id_by_source_id),
+        "customer_id",
+    ]
+    if not unmapped.empty:
+        msg = (
+            f"{len(unmapped)} accepted pre-existing bookings reference a "
+            "customer_id with no entry in customers.pkl, e.g. "
+            f"{sorted(unmapped.unique().tolist())[:5]}."
         )
-    df_bookings = df_accepted_bookings.loc[in_scope].copy()
+        raise ValueError(msg)
+    df_bookings = df_accepted_bookings.copy()
     df_bookings["customer_id"] = (
-        df_bookings["customer_id"].map(new_customer_id_by_source_id).astype(int)
+        cast("pd.Series", df_bookings["customer_id"])
+        .map(new_customer_id_by_source_id)
+        .astype(int)
     )
     return df_bookings.reset_index(drop=True)

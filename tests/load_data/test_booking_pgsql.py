@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self, cast
 
 import pandas as pd
+import pandera.pandas as pa
 import psycopg.sql
 import pytest
 
@@ -72,6 +73,14 @@ class TestPrepareRoomsDataFrame:
         assert bed_types == ["Murphy Bed", "Queen"]
         assert room_statuses == ["Out of Service", "Available"]
         assert list(df.columns) == list(ROOMS_COLUMNS)
+
+
+    def test_rooms_missing_column_fails_validation(self, tmp_path: Path) -> None:
+        """A rooms pickle without a required column is rejected on read."""
+        pd.DataFrame({"room_id": ["RM101"]}).to_pickle(tmp_path / "rooms.pkl")
+
+        with pytest.raises(pa.errors.SchemaErrors):
+            prepare_rooms_dataframe(tmp_path)
 
 
 class TestPrepareRoomAvailabilityDataFrame:
@@ -285,16 +294,20 @@ class TestPrepareCustomersDataframe:
 class TestRemapBookingsToNewCustomerIds:
     """remap_bookings_to_new_customer_ids applies the loaded customer id remap."""
 
-    def test_remaps_mapped_rows_and_drops_unmapped_ones(self) -> None:
-        """Every mapped row gets its new id; a row with no entry is dropped."""
-        df_accepted_bookings = pd.DataFrame({"customer_id": [1, 2, 3, 4]})
-        new_customer_id_by_source_id = {1: 10, 2: 11, 3: 12}
-
+    def test_remaps_every_row(self) -> None:
+        """Every row gets its new id."""
         result = remap_bookings_to_new_customer_ids(
-            df_accepted_bookings, new_customer_id_by_source_id,
+            pd.DataFrame({"customer_id": [1, 2, 3]}), {1: 10, 2: 11, 3: 12},
         )
 
         assert result["customer_id"].tolist() == [10, 11, 12]
+
+    def test_raises_on_unmapped_customer(self) -> None:
+        """A booking whose customer has no entry fails instead of being dropped."""
+        with pytest.raises(ValueError, match=r"1 accepted .*\[4\]"):
+            remap_bookings_to_new_customer_ids(
+                pd.DataFrame({"customer_id": [1, 4]}), {1: 10},
+            )
 
 
 class _FakeBookingsCursor:

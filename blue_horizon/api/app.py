@@ -128,10 +128,11 @@ router = APIRouter(prefix="/v1")
 # Anything else falls back to ("internal", generic message) in `_error_event`.
 # A turn that failed inside the graph never reaches this map: the orchestrator
 # yields its own `error` event carrying the turn's `TurnErrorCode` (`"timeout"`,
-# `"internal"`, or `"unavailable"` when the booking agent could not reach its
-# database), which the pump forwards unchanged. A readiness `"failed"` is not
-# reachable mid-stream at all, since an unready agent is stopped by the
-# readiness gate before _event_stream ever starts.
+# `"internal"`, `"unavailable"` when the booking agent could not reach its
+# database, or `"quota"` when the model provider's quota is exhausted), which
+# the pump forwards unchanged. A readiness `"failed"` is not reachable
+# mid-stream at all, since an unready agent is stopped by the readiness gate
+# before _event_stream ever starts.
 _MID_TURN_ERROR_BY_EXCEPTION: dict[type[Exception], tuple[str, str]] = {
     ThreadCustomerMismatchError: (
         "thread_mismatch",

@@ -15,6 +15,7 @@ from __future__ import annotations
 # `dt.date` fields are resolved at runtime when `@tool` in `factory` builds
 # each tool's schema from them.
 import datetime as dt  # noqa: TC003
+import itertools
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Required, TypedDict
 
@@ -67,7 +68,6 @@ class ModifyRoomRequest(TypedDict):
     new_check_out: dt.date
 
 
-
 def require_bookable_dates(
     resources: BookingSqlResources, stays: list[tuple[dt.date, dt.date]],
 ) -> None:
@@ -91,6 +91,26 @@ def require_bookable_dates(
         if problem is not None:
             raise write_ops.BookingWriteError(problem)
 
+
+def require_no_same_room_overlap(stays: list[tuple[int, dt.date, dt.date]]) -> None:
+    """Refuse a request that books one room twice over overlapping dates.
+
+    Pricing reads without locks, so both stays would price and the dialog
+    would show a doubled total that the commit then refuses on the overlap
+    constraint.
+
+    Args:
+        stays: `(room_number, check_in, check_out)` for every requested stay.
+
+    Raises:
+        write_ops.BookingWriteError: If two stays of one room overlap.
+
+    """
+    # Sorted by room then check-in, any overlap shows up between neighbours.
+    for (room_a, _, out_a), (room_b, in_b, _) in itertools.pairwise(sorted(stays)):
+        if room_a == room_b and in_b < out_a:
+            msg = f"Room {room_a} is requested twice for overlapping dates."
+            raise write_ops.BookingWriteError(msg)
 
 
 async def find_owned_booking(

@@ -70,15 +70,16 @@ edited by hand if those FAQ answers change.
 Retrieval connects through `PGSQL_RO_DB_URL` as `bh_agent_ro`, the same read-only role
 the booking agent's `search_rooms` uses. That role holds `SELECT` on `rooms`,
 `room_availability`, and `info_docs` and nothing else, and `info_docs` carries no guest
-data. The agent has its own `psycopg` `AsyncConnectionPool` (sized by
-`[info.db.pool]`, with `check_connection` and `max_idle_s` so a connection Neon has
-suspended is not handed out), and each search runs under `SET TRANSACTION READ ONLY`.
+data. The agent has no pool of its own: it borrows the booking agent's read-only
+`psycopg` `AsyncConnectionPool` (sized by `[booking.db.pool]`, with `check_connection`
+and `max_idle_s` so a connection Neon has suspended is not handed out), and each search
+runs under `SET TRANSACTION READ ONLY`.
 Transient connection errors are retried with `tenacity` per `[info.db.retry]`. Eval
 overrides of the read-only URL apply to retrieval as well. See
 [Configuration](../guides/configuration.md).
 
-At startup the agent checks the credentials on the read-only URL, opens the pool, and
-validates that `info_docs` exists, that its `embedding` column has `[info.retrieval]
+At startup, after the booking agent has checked the read-only credentials, opened the
+pool, and proven it read-only, the information agent receives that pool and validates that `info_docs` exists, that its `embedding` column has `[info.retrieval]
 vector_dims` dimensions, and that every source has rows. It refuses to become ready
 otherwise.
 

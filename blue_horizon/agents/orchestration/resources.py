@@ -131,10 +131,7 @@ class OrchestrationResources:
         self._injection_check_prompt = None
 
         self._info_config = app_config.info
-        self.info_resources = InfoRagResources(
-            pgsql_ro_db_url=pgsql_ro_db_url or app_config.pgsql_ro_db_url,
-            config=self._info_config,
-        )
+        self.info_resources = InfoRagResources(config=self._info_config)
         self._info_agent = None
 
         self._booking_config = app_config.booking
@@ -189,16 +186,19 @@ class OrchestrationResources:
                 self._injection_check_prompt_resource,
             )
 
-            await self.info_resources.startup_check()
-            self._info_agent = build_info_agent(
-                resources=self.info_resources,
-                config=self._info_config,
-            )
-
+            # Booking first: it opens and vets the read-only pool info borrows.
             await self.booking_resources.startup_check()
             self._booking_agent = build_booking_agent(
                 config=self._booking_config,
                 resources=self.booking_resources,
+            )
+
+            await self.info_resources.startup_check(
+                self.booking_resources.get_read_pool(),
+            )
+            self._info_agent = build_info_agent(
+                resources=self.info_resources,
+                config=self._info_config,
             )
 
         except (ConfigurationError, OperationalError):
@@ -214,7 +214,6 @@ class OrchestrationResources:
 
         """
         await self.booking_resources.aclose()
-        await self.info_resources.aclose()
         await self.moderator.aclose()
 
     def reset_runtime_state(self) -> None:

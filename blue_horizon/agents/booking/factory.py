@@ -194,14 +194,18 @@ def build_booking_agent(
 
         Returns:
             Dict with `proposal_id` on success, or `status: "error"` and
-            `error` if any requested night is unavailable or the booking
-            would take the guest past the room-night limit.
+            `error` if any requested night is unavailable, a room is
+            requested twice for overlapping dates, or the booking would take
+            the guest past the room-night limit.
 
         """
         customer_id, thread_id = _identity_from_config(config)
         try:
             proposal_pricing.require_bookable_dates(
                 resources, [(r["check_in"], r["check_out"]) for r in rooms],
+            )
+            proposal_pricing.require_no_same_room_overlap(
+                [(r["room_number"], r["check_in"], r["check_out"]) for r in rooms],
             )
             requests = [
                 write_ops.RoomRequest(

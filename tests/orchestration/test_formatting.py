@@ -1,6 +1,6 @@
 """Tests for orchestration response formatting helpers.
 
-format_chat_response and _extract_text_content are pure functions.
+format_chat_response is a pure function.
 LangChain message objects are instantiated directly; no LLM calls are made.
 """
 
@@ -8,62 +8,7 @@ LangChain message objects are instantiated directly; no LLM calls are made.
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from blue_horizon.agents.orchestration.formatting import (
-    _extract_text_content,
-    format_chat_response,
-)
-
-# ---------------------------------------------------------------------------
-# _extract_text_content
-# ---------------------------------------------------------------------------
-
-
-class TestExtractTextContent:
-    """_extract_text_content normalises message content to a plain string."""
-
-    def test_plain_string_returned_as_is(self) -> None:
-        """A bare string passes through unchanged."""
-        assert _extract_text_content("Hello world") == "Hello world"
-
-    def test_empty_string_returned_as_is(self) -> None:
-        """An empty string is returned as an empty string."""
-        assert _extract_text_content("") == ""
-
-    def test_list_single_text_block(self) -> None:
-        """A list containing one text block returns the text."""
-        content = [{"type": "text", "text": "Hi there"}]
-        assert _extract_text_content(content) == "Hi there"
-
-    def test_list_reasoning_block_excluded(self) -> None:
-        """Non-text block types (reasoning) are dropped."""
-        content = [
-            {"type": "thinking", "thinking": "Let me reason…"},
-            {"type": "text", "text": "The answer is 42."},
-        ]
-        assert _extract_text_content(content) == "The answer is 42."
-
-    def test_list_multiple_text_blocks_joined_with_space(self) -> None:
-        """Multiple text blocks are joined by a single space."""
-        content = [
-            {"type": "text", "text": "Part one."},
-            {"type": "text", "text": "Part two."},
-        ]
-        assert _extract_text_content(content) == "Part one. Part two."
-
-    def test_list_no_text_blocks_returns_empty_string(self) -> None:
-        """A list with no text blocks yields an empty string."""
-        content = [{"type": "thinking", "thinking": "silent reasoning"}]
-        assert _extract_text_content(content) == ""
-
-    def test_empty_list_returns_empty_string(self) -> None:
-        """An empty list yields an empty string."""
-        assert _extract_text_content([]) == ""
-
-    def test_list_items_without_type_key_skipped(self) -> None:
-        """Dict items missing the 'type' key are skipped."""
-        content = [{"text": "orphaned"}, {"type": "text", "text": "kept"}]
-        assert _extract_text_content(content) == "kept"
-
+from blue_horizon.agents.orchestration.formatting import format_chat_response
 
 # ---------------------------------------------------------------------------
 # format_chat_response

@@ -278,7 +278,8 @@ def insert_bookings_data(
         _set_confirmation_numbers(cur)
 
         # Selecting a list of column labels always yields a DataFrame; cast
-        # past the same __getitem__ stub imprecision noted above.
+        # past the same __getitem__ stub imprecision noted in
+        # `booking_prepare.prepare_rooms_dataframe`.
         df_booking_rooms = cast(
             "pd.DataFrame",
             df_bookings[

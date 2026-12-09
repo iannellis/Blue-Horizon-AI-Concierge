@@ -172,6 +172,20 @@ class DbConfig(FrozenModel):
     retry: DbRetryConfig
 
 
+class InfoDbConfig(FrozenModel):
+    """Database settings for the information agent's searches.
+
+    The agent has no pool of its own: it borrows the booking agent's
+    read-only pool, sized by `[booking.db.pool]`.
+
+    Attributes:
+        retry: Transient retry policy for `info_docs` searches.
+
+    """
+
+    retry: DbRetryConfig
+
+
 class InfoRagConfig(FrozenModel):
     """Top-level configuration for the information RAG agent.
 
@@ -179,7 +193,7 @@ class InfoRagConfig(FrozenModel):
         retrieval: Retrieval configuration section.
         embeddings: Embedding generation settings.
         llm: Chat completion configuration.
-        db: Read-only pool and retry settings for `info_docs` searches.
+        db: Retry settings for `info_docs` searches.
         prompts: Prompt template metadata.
 
     """
@@ -187,7 +201,7 @@ class InfoRagConfig(FrozenModel):
     retrieval: InfoRetrievalConfig
     embeddings: InfoEmbeddingsConfig
     llm: LlmConfig
-    db: DbConfig
+    db: InfoDbConfig
     prompts: InfoPromptsConfig
 
 
@@ -258,8 +272,8 @@ class BookingProposalsConfig(FrozenModel):
 
     Attributes:
         ttl_s: Seconds after which an unconfirmed proposal is purged from the
-            in-process store. A proposal reserves no inventory, so this
-            bounds the store's size rather than releasing held rooms.
+            in-process store. A proposal reserves no inventory, so expiry
+            releases no rooms. Confirmed proposals are kept until restart.
 
     """
 

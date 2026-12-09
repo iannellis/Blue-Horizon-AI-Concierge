@@ -149,10 +149,9 @@ what is no longer available.
 Preconditions: the user must give one or more specific room numbers, and there must be no
 ambiguity about check-in/check-out dates.
 
-Call `propose_booking` with the room number(s) and date range(s). By default, treat a
-multi-room request as all-or-nothing: if the guest explicitly says "book whatever is
-available," it is still one call; note that a partial result is possible and let the tool's
-response tell you what happened.
+Call `propose_booking` with the room number(s) and date range(s). A multi-room booking is
+all-or-nothing. If the guest says "book whatever is available," propose only the rooms your
+search showed as available.
 
 ## Cancellation
 

@@ -13,7 +13,7 @@ fields and is typed by the one `LlmConfig` model.
 |---------|----------|
 | `[orchestration]` | Router and injection check LLMs, moderation model, timeouts, retry backoff, concurrency limit, history length |
 | `[chat]` | The longest message a guest may send, and how many messages one visitor may send per hour |
-| `[info]` | Information agent LLM, embeddings model, database pool and retry, retrieval `top_k` |
+| `[info]` | Information agent LLM, embeddings model, database retry, retrieval `top_k` |
 | `[booking]` | Booking agent LLM, search bounds, DB pool settings |
 | `[booking.proposals]` | `ttl_s`, how long an unconfirmed proposal stays in the in-process store before it is purged |
 | `[booking.limits]` | How many room-nights one guest may book in a rolling window |
@@ -152,8 +152,8 @@ transient connection error such as a connection closed unexpectedly. Every retry
 because that pool connects as the read-only `bh_agent_ro` role, so there is no write on
 it that a retry could duplicate.
 
-**`[booking.proposals].ttl_s`** (default 1800) bounds the proposal store's size only. A
-proposal reserves no inventory, so expiry costs a guest nothing beyond having to ask
+**`[booking.proposals].ttl_s`** (default 1800) purges unconfirmed proposals only;
+confirmed ones stay in memory until the process restarts. A proposal reserves no inventory, so expiry costs a guest nothing beyond having to ask
 again. Thirty minutes is long enough for a guest to step away before confirming.
 
 **`[booking.limits].max_room_nights_per_guest`** (default 60) is the most room-nights
@@ -183,11 +183,9 @@ column's type and refuses to become ready on a mismatch.
 query (at serve time). Change it only together with a reload of `info_docs` and
 `vector_dims`, since vectors from two models are not comparable.
 
-**`[info.db.pool]`** and **`[info.db.retry]`** have the same shape and meaning as their
-`[booking.db.*]` counterparts, with defaults of `max_size = 10`, `max_idle_s = 240`, and
-`reconnect_timeout_s = 30`. The information agent's retrieval opens its own pool through
-`PGSQL_RO_DB_URL`, as `bh_agent_ro`, so it shares the booking agent's database and
-credentials but not its connections. `[info.db.retry]` bounds the retries of a search
+**`[info.db.retry]`** has the same shape and meaning as `[booking.db.retry]`. The
+information agent has no pool of its own: its retrieval borrows the booking agent's
+read-only pool, so `[booking.db.pool]` sizes both agents' reads. `[info.db.retry]` bounds the retries of a search
 that hit a transient connection error (`max_transient_retries`, default 3, with
 `transient_retry_backoff_s` between them). Each search is an exact cosine scan of at
 most 80 rows, so a connection is held for one short read-only transaction.

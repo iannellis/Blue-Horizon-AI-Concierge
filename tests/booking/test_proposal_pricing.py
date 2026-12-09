@@ -90,3 +90,29 @@ def test_price_cancellation_stores_trim_without_echoed_edge(
             booking_room_id=5, new_check_out=dt.date(2026, 3, 3),
         ),
     ]
+
+
+@pytest.mark.parametrize(
+    ("stays", "refused"),
+    [
+        # Same room, overlapping nights: refused even when listed out of order.
+        ([(101, 5, 8), (102, 1, 9), (101, 1, 6)], True),
+        # Same room, back to back: checkout day is the next check-in, allowed.
+        ([(101, 1, 4), (101, 4, 6)], False),
+        # Different rooms on the same nights: allowed.
+        ([(101, 1, 4), (102, 1, 4)], False),
+    ],
+)
+def test_require_no_same_room_overlap(
+    stays: list[tuple[int, int, int]], *, refused: bool,
+) -> None:
+    """Only overlapping stays of one room are refused."""
+    dated = [
+        (room, dt.date(2026, 3, d_in), dt.date(2026, 3, d_out))
+        for room, d_in, d_out in stays
+    ]
+    if refused:
+        with pytest.raises(write_ops.BookingWriteError, match="Room 101"):
+            proposal_pricing.require_no_same_room_overlap(dated)
+    else:
+        proposal_pricing.require_no_same_room_overlap(dated)

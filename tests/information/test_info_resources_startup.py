@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from psycopg import sql
 
-from blue_horizon.agents.exceptions import ConfigurationError, OperationalError
+from blue_horizon.agents.exceptions import OperationalError
 from blue_horizon.agents.information.models import Source
 from blue_horizon.agents.information.resources import InfoRagResources, _finite
 
@@ -47,9 +47,7 @@ def _make_resources(
     resources = InfoRagResources.__new__(InfoRagResources)
     config = MagicMock()
     config.retrieval.vector_dims = _DIMS
-    config.db.pool.timeout_s = 1.0
     resources._config = config
-    resources._pgsql_ro_db_url = "postgresql://unused"
     resources.top_k = 3
 
     async def execute(query: str) -> MagicMock:
@@ -90,22 +88,6 @@ def _make_resources(
     pool.connection = connection
     resources.pool = pool
     return resources
-
-
-class TestStartupCheck:
-    """startup_check classifies configuration problems."""
-
-    def test_credential_error_passes_through(self) -> None:
-        """A rejected password stays a ConfigurationError."""
-        resources = _make_resources(dims_row=(_DIMS,), sources=[])
-        with (
-            patch(
-                "blue_horizon.agents.information.resources.check_credentials",
-                AsyncMock(side_effect=ConfigurationError("bad password")),
-            ),
-            pytest.raises(ConfigurationError),
-        ):
-            asyncio.run(resources.startup_check())
 
 
 class TestValidateTable:

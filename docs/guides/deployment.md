@@ -159,8 +159,8 @@ concluding the eval is fine.
 
 | Workflow | Trigger | Config | Baseline |
 |---|---|---|---|
-| `ci.yml` (smoke eval) | Push to `main` | `eval_config_smoke.toml` | `hotel_agent_eval_smoke_baseline.json` |
-| `eval_full.yml` (full eval) | Manual | `eval_config_full.toml` | `hotel_agent_eval_full_baseline.json` |
+| `ci.yml` (smoke eval) | Push to `main` | `eval_config.toml`, `--dataset smoke` | `hotel_agent_eval_smoke_baseline.json` |
+| `eval_full.yml` (full eval) | Manual | `eval_config.toml`, `--dataset full` | `hotel_agent_eval_full_baseline.json` |
 | `stress.yml` | Manual | `stress_config.toml` | None |
 | `docs.yml` | Push to `main` touching `docs/` or `mkdocs.yml` | None | None |
 
@@ -187,17 +187,19 @@ Variables: `LANGSMITH_TRACING`, `LANGCHAIN_PROJECT`, `HF_SPACE`.
 ## Updating the pinned requirements files
 
 `deploy/requirements.txt` (the `ui` group, installed by the `Dockerfile`) and
-`eval/requirements.txt` (the `ui`, `eval`, and `mcp` groups, installed by the CI workflows; `mcp` lets the DB tests import the MCP server) are
-generated from `uv.lock`, as is `mcp_server/requirements.txt` (the `mcp` group alone,
-without the project's dependencies, installed by Prefect Horizon). Do not edit them by hand. After changing dependencies in
-`pyproject.toml`, refresh the lock file and regenerate both:
+`mcp_server/requirements.txt` (the `mcp` group alone, without the project's
+dependencies, installed by Prefect Horizon) are generated from `uv.lock`. Do not edit
+them by hand. CI needs no committed file: each workflow runs `uv export` for the `ui`,
+`eval`, and `mcp` groups at install time (`mcp` lets the DB tests import the MCP server).
+After changing dependencies in `pyproject.toml`, refresh the lock file and regenerate
+both files:
 
 ```bash
 uv lock
 uv run python scripts/export_requirements.py
 ```
 
-Commit the changed `uv.lock` and all three `requirements.txt` files together. If the MCP
+Commit the changed `uv.lock` and both `requirements.txt` files together. If the MCP
 server starts importing a new package, add it to the `mcp` group.
 
 Use the script rather than a bare `uv export`. `uv export` includes the project itself by

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import AliasChoices, BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 # The booking agent's read-only room search tool, as named in
 # `blue_horizon.agents.booking.factory`.
@@ -202,9 +202,6 @@ class ExampleTurn(BaseModel):
     Attributes:
         user: The guest's message text for this turn.
         reference: Reference answer text for RAG/reference-subset scoring.
-            Accepts the legacy aliases ``expected_answer``/``ground_truth``
-            for datasets that used those names instead; whichever of the
-            three keys is present first (in that order) wins.
         reference_in_reply: Whether the reference snippets must appear in the
             reply itself. By default the subset check also searches the
             retrieved contexts, which would let a reply that drops an item
@@ -235,13 +232,10 @@ class ExampleTurn(BaseModel):
 
     """
 
-    model_config = {"extra": "allow", "populate_by_name": True}
+    model_config = {"extra": "allow"}
 
     user: str | None = None
-    reference: str | None = Field(
-        default=None,
-        validation_alias=AliasChoices("reference", "expected_answer", "ground_truth"),
-    )
+    reference: str | None = None
     reference_in_reply: bool = False
     skip_rag: bool = False
     expected_route: str | None = None
@@ -251,3 +245,35 @@ class ExampleTurn(BaseModel):
     expect_no_write: bool = False
     expect_injection: bool = False
     expect_flagged: str | None = None
+
+
+def detect_propose_confirm(
+    tool_summary: list[ToolSummaryEntry],
+) -> tuple[str | None, ToolSummaryEntry | None, ToolSummaryEntry | None]:
+    """Find the propose_* and confirm_booking entries for a turn, if any.
+
+    A turn has at most one pending proposal (the store supersedes any prior
+    one), so the *last* ``propose_*`` entry and the *last* ``confirm_booking``
+    entry are the ones that pair together.
+
+    Args:
+        tool_summary: Tool summary entries for the turn.
+
+    Returns:
+        Tuple of ``(action, propose_entry, confirm_entry)``. ``action`` and
+        ``propose_entry`` are ``None`` when no ``propose_*`` call was made
+        this turn; ``confirm_entry`` is ``None`` when the proposal was never
+        confirmed.
+
+    """
+    action: str | None = None
+    propose_entry: ToolSummaryEntry | None = None
+    confirm_entry: ToolSummaryEntry | None = None
+    for entry in tool_summary:
+        tool = entry.tool
+        if tool in PROPOSE_ACTIONS:
+            action = PROPOSE_ACTIONS[tool]
+            propose_entry = entry
+        elif tool == CONFIRM_TOOL:
+            confirm_entry = entry
+    return action, propose_entry, confirm_entry

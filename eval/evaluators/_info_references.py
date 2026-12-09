@@ -9,7 +9,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from eval._utils import json_detail_metric, truncate
-from eval.evaluators._common import rag_extract_reference, rag_extract_turn_inputs
+from eval.evaluators._common import (
+    rag_extract_reference,
+    rag_extract_turn_inputs,
+    split_reference_snippets,
+)
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
@@ -39,10 +43,7 @@ def eval_info_reference_subset(
     """
     limits = cfg.evaluator_limits
     max_reference_chars = cfg.ragas.reference_chars
-    turn_outputs, example_turns, reference_answers = rag_extract_turn_inputs(
-        run,
-        example,
-    )
+    turn_outputs, example_turns = rag_extract_turn_inputs(run, example)
     total_turns = min(len(turn_outputs), len(example_turns))
     scored_turns = 0
     passed_turns = 0
@@ -50,15 +51,10 @@ def eval_info_reference_subset(
 
     for idx in range(total_turns):
         example_turn = example_turns[idx]
-        reference = rag_extract_reference(
-            example_turn,
-            reference_answers,
-            idx,
-            max_reference_chars,
-        )
+        reference = rag_extract_reference(example_turn, max_reference_chars)
         if reference is None:
             continue
-        expected_snippets = _split_expected_reference(reference)
+        expected_snippets = split_reference_snippets(reference)
         if not expected_snippets:
             continue
         turn_output = turn_outputs[idx]
@@ -94,7 +90,7 @@ def eval_info_reference_subset(
             },
         ]
 
-    pass_rate = passed_turns / scored_turns if scored_turns else 0.0
+    pass_rate = passed_turns / scored_turns
     failures_entry = json_detail_metric(
         key="info_reference_subset_failures",
         data=failures,
@@ -112,21 +108,6 @@ def eval_info_reference_subset(
         },
         failures_entry,
     ]
-
-
-def _split_expected_reference(reference: str) -> list[str]:
-    """Split a reference string into expected snippet parts.
-
-    Args:
-        reference: Reference string containing one or more snippets.
-
-    Returns:
-        List of non-empty snippet strings.
-
-    """
-    if not reference:
-        return []
-    return [snippet.strip() for snippet in reference.split(" | ") if snippet.strip()]
 
 
 def _build_reference_candidate_text(turn_output: TurnOutput) -> str:

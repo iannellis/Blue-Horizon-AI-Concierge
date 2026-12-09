@@ -14,7 +14,6 @@ from pydantic import BaseModel
 
 from eval._utils import (
     coerce_float,
-    coerce_int,
     json_safe,
     json_value,
     truncate,
@@ -79,55 +78,6 @@ class TestTruncate:
         result = truncate(123456789, 5)
         assert result == "12..."
         assert len(result) == 5  # noqa: PLR2004
-
-
-# ---------------------------------------------------------------------------
-# coerce_int
-# ---------------------------------------------------------------------------
-
-
-class TestCoerceInt:
-    """coerce_int() converts values to int where unambiguously possible."""
-
-    def test_int_returned_directly(self) -> None:
-        """An int is returned unchanged."""
-        assert coerce_int(7) == 7  # noqa: PLR2004
-
-    def test_float_truncated_to_int(self) -> None:
-        """A float is truncated (not rounded) to int."""
-        assert coerce_int(3.9) == 3  # noqa: PLR2004
-
-    def test_string_integer(self) -> None:
-        """A string containing an integer is parsed."""
-        assert coerce_int("42") == 42  # noqa: PLR2004
-
-    def test_string_float_truncated(self) -> None:
-        """A string like '3.7' is parsed as float then truncated to int."""
-        assert coerce_int("3.7") == 3  # noqa: PLR2004
-
-    def test_string_with_whitespace(self) -> None:
-        """Leading/trailing whitespace in string is stripped before parsing."""
-        assert coerce_int("  5  ") == 5  # noqa: PLR2004
-
-    def test_non_numeric_string_returns_none(self) -> None:
-        """A non-numeric string returns None."""
-        assert coerce_int("abc") is None
-
-    def test_none_returns_none(self) -> None:
-        """None returns None."""
-        assert coerce_int(None) is None
-
-    def test_bool_true_returns_none(self) -> None:
-        """True (a bool subclass of int) returns None, not 1."""
-        assert coerce_int(True) is None
-
-    def test_bool_false_returns_none(self) -> None:
-        """False (a bool subclass of int) returns None, not 0."""
-        assert coerce_int(False) is None
-
-    def test_list_returns_none(self) -> None:
-        """An unsupported type returns None."""
-        assert coerce_int([1, 2]) is None
 
 
 # ---------------------------------------------------------------------------

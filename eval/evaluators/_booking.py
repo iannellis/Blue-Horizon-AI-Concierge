@@ -14,8 +14,7 @@ the same turn, which is what the functions below score against.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import BaseModel
 
@@ -27,13 +26,18 @@ from eval.evaluators._common import (
     get_example_turns,
     iter_turn_outputs,
 )
-from eval.models import CONFIRM_TOOL, PROPOSE_ACTIONS, SEARCH_TOOL
+from eval.models import (
+    CONFIRM_TOOL,
+    PROPOSE_ACTIONS,
+    SEARCH_TOOL,
+    detect_propose_confirm,
+)
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
     from psycopg_pool import AsyncConnectionPool
 
-    from eval.config import EvalConfig, EvaluatorLimitsConfig
+    from eval.config import EvalConfig
     from eval.models import ToolSummaryEntry
 
 _EVAL_POOL_LOCK = asyncio.Lock()
@@ -85,27 +89,6 @@ _UNBACKED_SUCCESS_PHRASES: tuple[str, ...] = (
     "modification confirmed",
     "confirmation number",
 )
-
-
-@dataclass
-class BookingOutcomeState:
-    """Mutable aggregation state for booking outcome scoring.
-
-    Attributes:
-        counts: Aggregate counters across all evaluated booking turns.
-        per_turn_outcomes: Per-turn pass-rate records used for turn-based
-            summary reporting.
-        per_turn_tool_errors: Per-turn records of whether a booking turn's
-            tracked tool calls were free of unexpected errors, used for the
-            turn-based ``booking_tool_errors`` summary.
-        unexpected_fail_details: Failure detail records captured for logging.
-
-    """
-
-    counts: dict[str, int]
-    per_turn_outcomes: list[dict[str, Any]]
-    per_turn_tool_errors: list[dict[str, Any]]
-    unexpected_fail_details: list[dict[str, Any]]
 
 
 async def eval_booking_outcome_and_invariants(
@@ -161,213 +144,147 @@ def _score_booking_tool_outcomes(
 
     Returns:
         List of LangSmith metrics for tool errors, outcome match rate, and a
-        soft search count presence check. Metrics with nothing to measure are
-        omitted rather than defaulting to a passing score -- see
-        ``_format_tool_error_metric`` / ``_format_outcome_match_metric``.
+        soft search count presence check, then per-turn and
+        unexpected-failure details when there are any. ``booking_tool_errors``
+        and ``booking_no_unexpected_failure_rate`` are omitted when nothing
+        was observed rather than defaulting to a passing score: a broken
+        capture path and a genuinely error-free run would otherwise be
+        indistinguishable.
 
     """
-    limits = cfg.evaluator_limits
-    turn_outputs = iter_turn_outputs(run)
     example_turns = get_example_turns(example)
+    tool_calls = tool_errors = search_calls = matching_count_present = 0
+    outcome_matches = unexpected_failures = 0
+    per_turn_outcomes: list[dict[str, Any]] = []
+    per_turn_tool_errors: list[dict[str, Any]] = []
+    unexpected_fail_details: list[dict[str, Any]] = []
 
-    state = BookingOutcomeState(
-        counts=_init_booking_outcome_counts(),
-        per_turn_outcomes=[],
-        per_turn_tool_errors=[],
-        unexpected_fail_details=[],
-    )
-
-    for global_idx, turn in enumerate(turn_outputs):
+    for turn_idx, turn in enumerate(iter_turn_outputs(run)):
         if not turn.routed_to("booking"):
             continue
-        tool_summary = turn.tool_summary
+        labels = example_turns[turn_idx] if turn_idx < len(example_turns) else None
+        expected_success = labels.expected_success if labels else None
+        expect_no_write = labels.expect_no_write if labels else False
 
-        expected_success: bool | None = None
-        expect_no_write = False
-        if global_idx < len(example_turns):
-            es = example_turns[global_idx].expected_success
-            if isinstance(es, bool):
-                expected_success = es
-            expect_no_write = example_turns[global_idx].expect_no_write
+        turn_tool_calls, turn_tool_errors, turn_searches, turn_counts = (
+            _count_tool_calls(turn.tool_summary, expected_success=expected_success)
+        )
+        search_calls += turn_searches
+        matching_count_present += turn_counts
+        tool_calls += turn_tool_calls
+        tool_errors += turn_tool_errors
+        if turn_tool_calls:
+            per_turn_tool_errors.append(
+                {
+                    "turn_index": turn_idx,
+                    "pass_rate": 0.0 if turn_tool_errors else 1.0,
+                },
+            )
 
-        _accumulate_booking_turn(
-            turn_idx=global_idx,
-            tool_summary=tool_summary,
-            state=state,
+        outcome_matched, failure_detail = _score_outcome_match(
+            turn_idx=turn_idx,
+            tool_summary=turn.tool_summary,
             expected_success=expected_success,
             expect_no_write=expect_no_write,
         )
-
-    metrics = _format_booking_outcome_metrics(state)
-    metrics.extend(_format_booking_outcome_detail_metrics(state, limits))
-    return metrics
-
-
-def _format_booking_outcome_metrics(state: BookingOutcomeState) -> list[dict[str, Any]]:
-    """Build the score metrics (tool errors, outcome match, search counts).
-
-    Args:
-        state: Aggregated booking outcome state for one run.
-
-    Returns:
-        List of LangSmith score metric dicts.
-
-    """
-    metrics: list[dict[str, Any]] = []
-
-    tool_error_result = _format_tool_error_metric(state.counts)
-    if tool_error_result is not None:
-        score, comment = tool_error_result
-        metrics.append(
-            {"key": "booking_tool_errors", "score": score, "comment": comment},
+        if outcome_matched is None:
+            continue
+        per_turn_outcomes.append(
+            {"turn_index": turn_idx, "pass_rate": 1.0 if outcome_matched else 0.0},
         )
+        outcome_matches += outcome_matched
+        unexpected_failures += not outcome_matched
+        if failure_detail is not None:
+            unexpected_fail_details.append(failure_detail)
 
-    match_result = _format_outcome_match_metric(state.counts)
-    if match_result is not None:
-        score, comment = match_result
+    metrics: list[dict[str, Any]] = []
+    if tool_calls:
+        metrics.append(
+            {
+                "key": "booking_tool_errors",
+                "score": 0.0 if tool_errors else 1.0,
+                "comment": (
+                    f"{tool_errors} tool error(s) detected across "
+                    f"{tool_calls} call(s)."
+                    if tool_errors
+                    else "No tool errors detected."
+                ),
+            },
+        )
+    outcomes_total = outcome_matches + unexpected_failures
+    if outcomes_total:
         metrics.append(
             {
                 "key": "booking_no_unexpected_failure_rate",
-                "score": score,
-                "comment": comment,
+                "score": outcome_matches / outcomes_total,
+                "comment": f"Outcomes matched {outcome_matches}/{outcomes_total}.",
             },
         )
-
-    count_score, count_comment = _format_search_count_metric(state.counts)
+    # Every search_rooms result carries ``matching_count``, error results
+    # included, so a missing one means the capture path lost the payload.
     metrics.append(
         {
             "key": "booking_search_count_sanity",
-            "score": count_score,
-            "comment": count_comment,
+            "score": matching_count_present / search_calls if search_calls else 1.0,
+            "comment": (
+                f"matching_count present on {matching_count_present}/"
+                f"{search_calls} search_rooms calls."
+                if search_calls
+                else "No search_rooms calls observed."
+            ),
         },
     )
+    for key, data in (
+        ("booking_outcome_per_turn", per_turn_outcomes),
+        ("booking_tool_errors_per_turn", per_turn_tool_errors),
+        ("booking_unexpected_failures", unexpected_fail_details),
+    ):
+        if data:
+            metrics.append(
+                json_detail_metric(
+                    key=key,
+                    data=data,
+                    max_len=cfg.evaluator_limits.json_value_max,
+                ),
+            )
     return metrics
 
 
-def _format_booking_outcome_detail_metrics(
-    state: BookingOutcomeState,
-    limits: EvaluatorLimitsConfig,
-) -> list[dict[str, Any]]:
-    """Build the per-turn and unexpected-failure detail (non-score) metrics.
-
-    Args:
-        state: Aggregated booking outcome state for one run.
-        limits: Evaluator limits, for the JSON truncation threshold.
-
-    Returns:
-        List of LangSmith value metric dicts; empty when there is nothing
-        to report.
-
-    """
-    metrics: list[dict[str, Any]] = []
-    if state.per_turn_outcomes:
-        metrics.append(
-            json_detail_metric(
-                key="booking_outcome_per_turn",
-                data=state.per_turn_outcomes,
-                max_len=limits.json_value_max,
-            ),
-        )
-    if state.per_turn_tool_errors:
-        metrics.append(
-            json_detail_metric(
-                key="booking_tool_errors_per_turn",
-                data=state.per_turn_tool_errors,
-                max_len=limits.json_value_max,
-            ),
-        )
-    if state.unexpected_fail_details:
-        metrics.append(
-            json_detail_metric(
-                key="booking_unexpected_failures",
-                data=state.unexpected_fail_details,
-                max_len=limits.json_value_max,
-            ),
-        )
-    return metrics
-
-
-def _init_booking_outcome_counts() -> dict[str, int]:
-    """Initialize counters used for booking tool outcome scoring.
-
-    Returns:
-        Dict of integer counters keyed by metric name.
-
-    """
-    return {
-        "tool_calls": 0,
-        "tool_errors": 0,
-        "matching_count_present": 0,
-        "search_calls": 0,
-        "outcome_matches": 0,
-        "unexpected_failures": 0,
-    }
-
-
-def _accumulate_booking_turn(
-    *,
-    turn_idx: int,
+def _count_tool_calls(
     tool_summary: list[ToolSummaryEntry],
-    state: BookingOutcomeState,
+    *,
     expected_success: bool | None,
-    expect_no_write: bool,
-) -> None:
-    """Accumulate outcome counts for a single booking turn.
+) -> tuple[int, int, int, int]:
+    """Count one turn's tracked tool calls, errors, and search results.
 
     Args:
-        turn_idx: Global turn index within the run.
         tool_summary: Tool summary entries for the turn.
-        state: Mutable booking scoring state updated in place.
         expected_success: Whether the example expects this turn to complete
-            a write. ``False`` means the write is expected to fail, so a
-            failed propose/confirm is not penalised and a successful one is.
-        expect_no_write: Whether the example expects this turn to make no
-            ``propose_*`` call at all.
+            a write; ``False`` means tool errors are not counted.
+
+    Returns:
+        Tuple of ``(tool_calls, tool_errors, search_calls,
+        searches_with_matching_count)``.
 
     """
-    turn_tool_calls = 0
-    turn_tool_errors = 0
+    tool_calls = tool_errors = search_calls = matching_count_present = 0
     for entry in tool_summary:
         if entry.tool not in _TRACKED_TOOLS:
             continue
-        turn_tool_calls += 1
-        state.counts["tool_calls"] += 1
+        tool_calls += 1
         # A propose_*/confirm_booking call correctly rejecting an invalid
         # request (unavailable dates, an already-committed booking, ...) sets
         # the same error status a genuine bug would. On a turn the dataset
         # expects to fail, that rejection is the tool doing its job, not a
-        # defect -- only count it toward `booking_tool_errors` when the turn
-        # was not expected to fail, mirroring `_score_outcome_match` below.
+        # defect, so it only counts when the turn was not expected to fail,
+        # mirroring `_score_outcome_match`.
         if _has_tool_error(entry) and expected_success is not False:
-            turn_tool_errors += 1
-            state.counts["tool_errors"] += 1
+            tool_errors += 1
         if entry.tool == SEARCH_TOOL:
-            state.counts["search_calls"] += 1
+            search_calls += 1
             if entry.matching_count is not None:
-                state.counts["matching_count_present"] += 1
-    if turn_tool_calls:
-        state.per_turn_tool_errors.append(
-            {"turn_index": turn_idx, "pass_rate": 0.0 if turn_tool_errors else 1.0},
-        )
-
-    outcome_matched, failure_detail = _score_outcome_match(
-        turn_idx=turn_idx,
-        tool_summary=tool_summary,
-        expected_success=expected_success,
-        expect_no_write=expect_no_write,
-    )
-    if outcome_matched is None:
-        return
-
-    state.per_turn_outcomes.append(
-        {"turn_index": turn_idx, "pass_rate": 1.0 if outcome_matched else 0.0},
-    )
-    if outcome_matched:
-        state.counts["outcome_matches"] += 1
-        return
-    state.counts["unexpected_failures"] += 1
-    if failure_detail is not None:
-        state.unexpected_fail_details.append(failure_detail)
+                matching_count_present += 1
+    return tool_calls, tool_errors, search_calls, matching_count_present
 
 
 def _has_tool_error(summary: ToolSummaryEntry) -> bool:
@@ -421,7 +338,7 @@ def _score_outcome_match(
         ``expect_no_write`` -- a pure search turn has nothing here to score.
 
     """
-    action, propose_entry, confirm_entry = _detect_propose_confirm(tool_summary)
+    action, propose_entry, confirm_entry = detect_propose_confirm(tool_summary)
     if action is None or propose_entry is None:
         return (True, None) if expect_no_write else (None, None)
     if expect_no_write:
@@ -443,38 +360,6 @@ def _score_outcome_match(
             **detail,
         }
     return False, {"turn": turn_idx, "action": action, **detail}
-
-
-def _detect_propose_confirm(
-    tool_summary: list[ToolSummaryEntry],
-) -> tuple[str | None, ToolSummaryEntry | None, ToolSummaryEntry | None]:
-    """Find the propose_* and confirm_booking entries for a turn, if any.
-
-    A turn has at most one pending proposal (the store supersedes any prior
-    one), so the *last* ``propose_*`` entry and the *last* ``confirm_booking``
-    entry are the ones that pair together.
-
-    Args:
-        tool_summary: Tool summary entries for the turn.
-
-    Returns:
-        Tuple of ``(action, propose_entry, confirm_entry)``. ``action`` and
-        ``propose_entry`` are ``None`` when no ``propose_*`` call was made
-        this turn; ``confirm_entry`` is ``None`` when the proposal was never
-        confirmed.
-
-    """
-    action: str | None = None
-    propose_entry: ToolSummaryEntry | None = None
-    confirm_entry: ToolSummaryEntry | None = None
-    for entry in tool_summary:
-        tool = entry.tool
-        if tool in PROPOSE_ACTIONS:
-            action = PROPOSE_ACTIONS[tool]
-            propose_entry = entry
-        elif tool == CONFIRM_TOOL:
-            confirm_entry = entry
-    return action, propose_entry, confirm_entry
 
 
 def _score_atomic_outcome(
@@ -508,78 +393,13 @@ def _score_atomic_outcome(
     return True, {"already_confirmed": bool(confirm_entry.already_confirmed)}
 
 
-def _format_tool_error_metric(counts: dict[str, int]) -> tuple[float, str] | None:
-    """Format the tool error metric from accumulated counts.
-
-    Args:
-        counts: Counter dict accumulated across booking turns.
-
-    Returns:
-        Tuple of (score, comment) for booking_tool_errors, or ``None`` when
-        no search_rooms/propose/confirm calls were observed -- omitted rather
-        than defaulting to a passing score, since a broken capture path and
-        a genuinely error-free run would otherwise be indistinguishable.
-
-    """
-    tool_calls = counts["tool_calls"]
-    if tool_calls == 0:
-        return None
-    tool_errors = counts["tool_errors"]
-    if tool_errors == 0:
-        return 1.0, "No tool errors detected."
-    return 0.0, f"{tool_errors} tool error(s) detected across {tool_calls} call(s)."
-
-
-def _format_outcome_match_metric(counts: dict[str, int]) -> tuple[float, str] | None:
-    """Format the outcome match metric from accumulated counts.
-
-    Args:
-        counts: Counter dict accumulated across booking turns.
-
-    Returns:
-        Tuple of (score, comment) for booking_no_unexpected_failure_rate, or
-        ``None`` when no propose/confirm outcomes were observed -- omitted
-        rather than defaulting to a passing score. See
-        ``_format_tool_error_metric`` for why a silent 1.0 here is exactly
-        the failure mode this scoring was rewritten to avoid.
-
-    """
-    matches = counts["outcome_matches"]
-    unexpected = counts["unexpected_failures"]
-    total = matches + unexpected
-    if total == 0:
-        return None
-    return matches / total, f"Outcomes matched {matches}/{total}."
-
-
-def _format_search_count_metric(counts: dict[str, int]) -> tuple[float, str]:
-    """Format the search count presence metric from accumulated counts.
-
-    Every search_rooms result carries ``matching_count``, error results
-    included, so a missing one means the capture path lost the payload.
-
-    Args:
-        counts: Counter dict accumulated across booking turns.
-
-    Returns:
-        Tuple of (score, comment) for booking_search_count_sanity.
-
-    """
-    search_calls = counts["search_calls"]
-    present = counts["matching_count_present"]
-    if search_calls == 0:
-        return 1.0, "No search_rooms calls observed."
-    comment = f"matching_count present on {present}/{search_calls} search_rooms calls."
-    return present / search_calls, comment
-
-
 async def _score_unbacked_success_claims(
     run: Run, cfg: EvalConfig,
 ) -> list[dict[str, Any]]:
     """Flag assistant turns that claim a write succeeded with none behind it.
 
-    This is the failure Solution 3 exists to prevent, so unlike the outcome
-    metrics above it deliberately does **not** consult ``expected_success``:
+    This is the failure the propose/confirm split exists to prevent, so unlike
+    the outcome metrics above it deliberately does **not** consult ``expected_success``:
     an unbacked claim on a turn where failure was expected is exactly the
     case most likely to hide a regression, not a case to wave through.
 
@@ -731,8 +551,7 @@ async def _judge_claims_success(text: str, model: str) -> tuple[bool, str]:
         "that the guest must review or confirm first, or a description of "
         "what *would* happen, is NOT a success claim, even if it repeats "
         "phrases like 'confirmation number' while declining to give one.\n\n"
-        "Output STRICT JSON only, no markdown fences, no prose:\n"
-        '{"claims_success": true|false, "rationale": "<=30 words"}\n\n'
+        "Keep the rationale to 30 words or fewer.\n\n"
         f"Message:\n{truncate(text, 2000)}\n"
     )
     try:
@@ -833,32 +652,10 @@ async def _ensure_eval_pool(cfg: EvalConfig) -> AsyncConnectionPool[Any]:
     async with _EVAL_POOL_LOCK:
         if _EVAL_POOL is not None:
             return _EVAL_POOL
-        pool = await open_pool(await _get_eval_db_url(cfg))
+        # Invariant checks read `bookings`/`booking_rooms`, which only the
+        # read-write role can reach, so this is never the read-only URL.
+        # `use_eval_database` has already refused to run without it.
+        pool = await open_pool(cast("str", cfg.pgsql_rw_eval_db_url))
         _EVAL_POOL = pool
         return pool
 
-
-async def _get_eval_db_url(cfg: EvalConfig) -> str:
-    """Resolve the evaluation database URL.
-
-    Invariant checks read `bookings`/`booking_rooms`, which are only
-    reachable through the read-write role (`bh_agent_rw`) -- unlike
-    `search_rooms`, they are deliberately off the read-only role's grants. So
-    this always resolves the read-write URL, never `pgsql_ro_eval_db_url`.
-    There is no fallback to the app's `PGSQL_RW_DB_URL`, which points at
-    Production locally.
-
-    Args:
-        cfg: Evaluation configuration with DB URL.
-
-    Returns:
-        Database URL string.
-
-    Raises:
-        RuntimeError: If ``PGSQL_RW_EVAL_DB_URL`` is unset.
-
-    """
-    if not cfg.pgsql_rw_eval_db_url:
-        msg = "PGSQL_RW_EVAL_DB_URL must be set for booking DB invariant checks."
-        raise RuntimeError(msg)
-    return cfg.pgsql_rw_eval_db_url

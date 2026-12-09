@@ -9,18 +9,26 @@ here touches a database or a model.
 
 # ruff: noqa: S101
 
+import asyncio
 from datetime import date, timedelta
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
+from eval.stress import reconciliation
 from eval.stress.models import UserState
 from eval.stress.reconciliation import (
     _build_thread_final_states,
     _find_suspicious_conflicts,
+    reconcile_with_db,
 )
 from eval.stress.workload import (
     _build_op_entry,
     _build_operation_request,
     _update_booking_state,
 )
+
+if TYPE_CHECKING:
+    import pytest
 
 _THREAD_ID = "thread-1"
 _TARGET_A: dict[str, object] = {
@@ -126,7 +134,7 @@ def test_book_modify_cancel_happy_path() -> None:
     modify = _run_op(state, "MODIFY", "success", [_TARGET_A, _TARGET_B])
     assert modify["op_type"] == "MODIFY"
     assert modify["old_room_number"] == _TARGET_A["room_number"]
-    assert modify["new_room_number"] == _TARGET_B["room_number"]
+    assert modify["room_number"] == _TARGET_B["room_number"]
     assert state.last_room_number == _TARGET_B["room_number"]
     assert _build_thread_final_states([book, modify]) == {
         _THREAD_ID: _booking(_TARGET_B),
@@ -196,3 +204,28 @@ def test_failed_cancel_keeps_booking() -> None:
     assert _build_thread_final_states([book, cancel]) == {
         _THREAD_ID: _booking(_TARGET_A),
     }
+
+
+def test_final_booking_without_dates_is_reported_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A final booking lacking dates counts as expected and is reported missing."""
+    async def _no_booked_dates(*_args: object) -> frozenset[tuple[int, date]]:
+        return frozenset()
+
+    monkeypatch.setattr(reconciliation, "fetch_booked_dates", _no_booked_dates)
+    op: dict[str, object] = {
+        "thread_id": _THREAD_ID,
+        "op_type": "BOOK",
+        "outcome": "success",
+    }
+    result = asyncio.run(
+        reconcile_with_db(
+            None,  # type: ignore[arg-type]
+            [op],
+            SimpleNamespace(db=SimpleNamespace(reconcile_max_detail=5)),  # type: ignore[arg-type]
+        ),
+    )
+    assert result["expected_bookings"] == 1
+    assert result["missing_from_db"] == 1
+    assert result["passed"] is False

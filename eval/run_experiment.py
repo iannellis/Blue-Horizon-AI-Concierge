@@ -8,7 +8,6 @@ import inspect
 import json
 import logging
 import re
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -46,7 +45,7 @@ from eval.neon import reset_branch
 from eval.run_metadata import build_metadata
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, MutableMapping
+    from collections.abc import Iterable, Mapping
     from pathlib import Path
 
     from langsmith.schemas import Example, Run
@@ -117,26 +116,12 @@ def _build_experiment_name(
         The formatted experiment name.
 
     """
-    timestamp = _format_timestamp(started_at)
-    name = f"{prefix}_{timestamp}"
+    name = f"{prefix}_{started_at:%Y%m%d_%H%M%S}"
     if run_notes:
         notes_token = _sanitize_notes(run_notes)
         if notes_token:
             name = f"{name}_{notes_token}"
     return name
-
-
-def _format_timestamp(timestamp: datetime) -> str:
-    """Format a timestamp for experiment naming.
-
-    Args:
-        timestamp: Timestamp to format.
-
-    Returns:
-        Timestamp string formatted as YYYYMMDD_HHMMSS.
-
-    """
-    return timestamp.strftime("%Y%m%d_%H%M%S")
 
 
 def _sanitize_notes(notes: str) -> str:
@@ -219,13 +204,7 @@ def _load_dataset_examples(
 
     """
     client = Client()
-    examples = client.list_examples(dataset_name=dataset_name)
-    loaded: list[Example] = []
-    for example in examples:
-        loaded.append(example)
-        if limit is not None and len(loaded) >= limit:
-            break
-    return loaded
+    return list(client.list_examples(dataset_name=dataset_name, limit=limit))
 
 
 def _filter_examples_by_case_id(
@@ -259,45 +238,13 @@ def _filter_examples_by_case_id(
     return matched
 
 
-_BOOKING_TAGS: frozenset[str] = frozenset({"booking", "mixed"})
-
-
-def _has_booking_cases(examples: Iterable[Example]) -> bool:
-    """Return ``True`` if any example carries a booking-path tag.
-
-    Args:
-        examples: Loaded LangSmith examples.
-
-    Returns:
-        Whether at least one example has a ``"booking"`` or ``"mixed"`` tag.
-
-    """
-    for ex in examples:
-        inputs = getattr(ex, "inputs", None) or {}
-        tags = inputs.get("tags") or []
-        if _BOOKING_TAGS.intersection(tags):
-            return True
-        turns = inputs.get("turns") or []
-        if not isinstance(turns, list):
-            continue
-        for turn in turns:
-            if not isinstance(turn, Mapping):
-                continue
-            route = turn.get("expected_route")
-            if isinstance(route, str) and "booking" in route.split("+"):
-                return True
-    return False
-
-
 async def _reset_eval_database(cfg: EvalConfig) -> None:
     """Reset the eval database's Neon branch to its parent baseline.
 
     The ``PGSQL_RW_EVAL_DB_URL``/``PGSQL_RO_EVAL_DB_URL`` override
-    (``eval.eval_db.use_eval_database``) is applied separately,
-    unconditionally, near the top of ``main()``: every
-    ``load_app_config()`` call needs it, not just booking-case runs, so it
-    cannot wait until here (this function only runs when
-    ``_has_booking_cases()`` is true).
+    (``eval.eval_db.use_eval_database``) is applied separately near the top
+    of ``main()``, because every ``load_app_config()`` call needs it before
+    this reset runs.
 
     Args:
         cfg: The loaded evaluation configuration.
@@ -356,11 +303,14 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--config",
         metavar="PATH",
-        required=True,
-        help=(
-            "Path to a TOML configuration file, e.g. "
-            "eval/eval_config_smoke.toml or eval/eval_config_full.toml."
-        ),
+        default="eval/eval_config.toml",
+        help="Path to a TOML configuration file (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--dataset",
+        choices=("smoke", "full"),
+        default="smoke",
+        help="Dataset to evaluate (default: %(default)s).",
     )
     parser.add_argument(
         "--case-id",
@@ -397,59 +347,6 @@ def _parse_args() -> argparse.Namespace:
         ),
     )
     return parser.parse_args()
-
-
-def _log_latency_table(latency: dict[str, object]) -> None:
-    """Log per-route p50/p95/p99 latency quantiles as an INFO table.
-
-    Args:
-        latency: Dict returned by ``compute_latency_summary``, containing
-            a ``"latency_quantiles_ms"`` key with per-route quantile data.
-
-    """
-    table = format_latency_table(latency)
-    if table:
-        logger.info(table)
-
-
-def _build_aevaluate_kwargs(
-    cfg: EvalConfig,
-    experiment_name: str,
-    metadata: dict[str, object],
-    evaluators: list[Any],
-    *,
-    upload_results: bool,
-) -> MutableMapping[str, Any]:
-    """Build the keyword-argument dict for ``aevaluate``.
-
-    ``langsmith`` 0.10.18's ``aevaluate`` takes ``experiment_prefix``, not
-    ``experiment_name`` (confirmed via ``inspect.signature`` against the
-    installed package -- there is no ``experiment_name`` parameter at all).
-    If a future ``langsmith`` upgrade renames or adds a parameter, this is
-    the one place to update; that's a smaller failure mode than silently
-    swallowing the resulting ``TypeError`` behind a signature check that
-    always took the same branch.
-
-    Args:
-        cfg: Loaded evaluation configuration.
-        experiment_name: Formatted experiment name string.
-        metadata: Metadata dict for LangSmith experiment tracking.
-        evaluators: List of evaluator callables.
-        upload_results: The effective upload-results setting for this run
-            (``cfg.experiment.upload_results`` unless overridden by
-            ``--no-upload``).
-
-    Returns:
-        A mapping of keyword arguments ready to unpack into ``aevaluate``.
-
-    """
-    return {
-        "evaluators": evaluators,
-        "max_concurrency": cfg.experiment.max_concurrency,
-        "upload_results": upload_results,
-        "metadata": metadata,
-        "experiment_prefix": experiment_name,
-    }
 
 
 @dataclass(frozen=True)
@@ -584,26 +481,32 @@ async def _run_and_write_results(  # noqa: PLR0913
     cfg: EvalConfig,
     artifacts: RunArtifacts,
     examples: list[Example],
-    aevaluate_kwargs: MutableMapping[str, Any],
-    started_at: datetime,
     *,
+    evaluators: list[Any],
+    experiment_name: str,
+    metadata: dict[str, object],
+    started_at: datetime,
+    upload_results: bool,
     local: bool,
 ) -> None:
     """Execute evaluation, write results JSONL, and write the summary JSON.
 
     Constructs ``SummaryContext`` with the actual ``finished_at`` timestamp in
     a ``finally`` block so the timestamp is always accurate regardless of
-    whether the run succeeded or failed. The experiment name is read back
-    from ``aevaluate_kwargs["experiment_prefix"]``.
+    whether the run succeeded or failed.
 
     Args:
         cfg: Loaded evaluation configuration (passed to ``run_example``).
         artifacts: Filesystem paths for the output files.
         examples: Dataset examples to evaluate.
-        aevaluate_kwargs: Keyword arguments forwarded to ``aevaluate`` (also
-            supplies ``evaluators``/``experiment_prefix``/``metadata`` for
-            the local path, so the summary looks the same either way).
+        evaluators: Evaluator callables to run.
+        experiment_name: Formatted experiment name. ``aevaluate`` takes it as
+            ``experiment_prefix``.
+        metadata: Metadata for LangSmith experiment tracking and the summary.
         started_at: Timestamp when the experiment was started.
+        upload_results: The effective upload-results setting for this run
+            (``cfg.experiment.upload_results`` unless overridden by
+            ``--no-upload``).
         local: When ``True``, bypass ``aevaluate`` entirely via
             ``_run_locally`` so no LangSmith trace requests are made.
 
@@ -616,11 +519,18 @@ async def _run_and_write_results(  # noqa: PLR0913
     caught_exc: BaseException | None = None
     try:
         if local:
-            evaluators = cast("list[Any]", aevaluate_kwargs["evaluators"])
             result_rows = await _run_locally(cfg, examples, evaluators)
         else:
             target = partial(run_example, cfg=cfg)
-            results = await aevaluate(target, examples, **aevaluate_kwargs)
+            results = await aevaluate(
+                target,
+                examples,
+                evaluators=evaluators,
+                max_concurrency=cfg.experiment.max_concurrency,
+                upload_results=upload_results,
+                metadata=metadata,
+                experiment_prefix=experiment_name,
+            )
             if results is not None:
                 result_rows.extend([item async for item in results])
             result_rows = [build_results_row(result) for result in result_rows]
@@ -629,16 +539,14 @@ async def _run_and_write_results(  # noqa: PLR0913
         caught_exc = exc
         raise
     finally:
-        exp_name = str(aevaluate_kwargs.get("experiment_prefix") or "")
-        run_metadata = aevaluate_kwargs.get("metadata") or {}
         context = SummaryContext(
             dataset_name=cfg.experiment.dataset_name,
-            experiment_name=exp_name,
+            experiment_name=experiment_name,
             max_concurrency=cfg.experiment.max_concurrency,
             started_at=started_at,
             finished_at=datetime.now(UTC),
-            upload_results=bool(aevaluate_kwargs.get("upload_results")),
-            metadata=run_metadata,
+            upload_results=upload_results,
+            metadata=metadata,
         )
         if caught_exc is not None:
             summary: Mapping[str, object] = build_error_summary(context, caught_exc)
@@ -647,7 +555,7 @@ async def _run_and_write_results(  # noqa: PLR0913
             latency = compute_latency_summary(artifacts.results_path)
             if latency:
                 summary = {**summary, **latency}
-                _log_latency_table(latency)
+                logger.info(format_latency_table(latency))
         _write_summary(artifacts.summary_path, summary)
 
 
@@ -684,7 +592,7 @@ def _build_evaluators(cfg: EvalConfig, *, router_only: bool) -> list[Any]:
 async def main() -> None:
     """Run the LangSmith experiment and persist local artifacts."""
     args = _parse_args()
-    cfg = load_eval_config(path=args.config)
+    cfg = load_eval_config(path=args.config, dataset=args.dataset)
     use_eval_database(cfg)
     app_cfg = load_app_config()
     started_at = datetime.now(UTC)
@@ -700,23 +608,26 @@ async def main() -> None:
 
     upload_results = cfg.experiment.upload_results and not args.no_upload
 
-    # Setting LANGSMITH_TEST_CACHE enables caching of example runs to reduce cost/time.
     metadata = build_metadata(
         cfg, app_cfg, args.config, upload_results=upload_results,
     )
 
     evaluators = _build_evaluators(cfg, router_only=args.router_only)
-    aevaluate_kwargs = _build_aevaluate_kwargs(
-        cfg, experiment_name, metadata, evaluators, upload_results=upload_results,
-    )
 
     examples = _load_dataset_examples(dataset_name, cfg.experiment.limit)
     examples = _filter_examples_by_case_id(examples, args.case_id)
-    if _has_booking_cases(examples):
-        await _reset_eval_database(cfg)
+    await _reset_eval_database(cfg)
 
     await _run_and_write_results(
-        cfg, artifacts, examples, aevaluate_kwargs, started_at, local=args.no_upload,
+        cfg,
+        artifacts,
+        examples,
+        evaluators=evaluators,
+        experiment_name=experiment_name,
+        metadata=metadata,
+        started_at=started_at,
+        upload_results=upload_results,
+        local=args.no_upload,
     )
 
 

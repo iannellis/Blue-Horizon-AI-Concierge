@@ -1,4 +1,4 @@
-"""Tests for eval/_result_utils.py normalization and summary helpers."""
+"""Tests for eval/_result_utils.py row building, reading and summary helpers."""
 
 # ruff: noqa: S101
 
@@ -13,7 +13,7 @@ from eval._result_utils import (
     build_results_row,
     compute_latency_summary,
     format_latency_table,
-    normalize_feedback,
+    iter_result_rows,
     summarize_results,
 )
 
@@ -61,7 +61,14 @@ def _persisted_evaluators(
         flat map from metric key to its ``score``/``value``/``comment``.
 
     """
-    return normalize_feedback(list(feedback_items))
+    return {
+        str(item["key"]): {
+            field: value
+            for field, value in item.items()
+            if field != "key" and value is not None
+        }
+        for item in feedback_items
+    }
 
 
 def _as_dict(value: object) -> dict[str, object]:
@@ -88,30 +95,20 @@ def _as_dict(value: object) -> dict[str, object]:
     return value
 
 
-class TestNormalizeFeedback:
-    """normalize_feedback() flattens persisted evaluator payloads."""
+class TestIterResultRows:
+    """iter_result_rows() reads every row of a results.jsonl file."""
 
-    def test_legacy_nested_results_payload_becomes_flat_metric_map(self) -> None:
-        """The pre-unification uploaded-run layout still reads as a flat map."""
-        feedback = {
-            "results": {
-                "value": [
-                    _feedback_item("route_accuracy", score=1.0, comment="all good"),
-                    _feedback_item(
-                        "latency_per_turn",
-                        value='[{"route": "booking", "latency_ms": 12.5}]',
-                    ),
-                ],
-            },
-        }
-
-        normalized = normalize_feedback(feedback)
-
-        assert normalized["route_accuracy"]["score"] == 1.0
-        assert normalized["route_accuracy"]["comment"] == "all good"
-        assert normalized["latency_per_turn"]["value"] == (
-            '[{"route": "booking", "latency_ms": 12.5}]'
+    def test_blank_lines_are_skipped(self, tmp_path: Path) -> None:
+        """Blank lines, including a trailing one, yield no row."""
+        results_path = tmp_path / "results.jsonl"
+        results_path.write_text(
+            '{"case_id": "a"}\n\n{"case_id": "b"}\n\n',
+            encoding="utf-8",
         )
+
+        rows = iter_result_rows(results_path)
+
+        assert [row["case_id"] for row in rows] == ["a", "b"]
 
 
 class TestBuildResultsRow:

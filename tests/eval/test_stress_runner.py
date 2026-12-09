@@ -3,13 +3,15 @@
 # ruff: noqa: S101
 
 import asyncio
-from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from eval.stress import runner
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class _FakeOrchestration:
@@ -97,7 +99,7 @@ def test_run_stress_refuses_to_run_without_eval_urls(
         asyncio.run(runner.run_stress())
 
 
-def test_run_stress_writes_failure_artifacts_and_closes_resources(
+def test_run_stress_writes_failure_artifacts_and_closes_resources(  # noqa: PLR0915
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -112,6 +114,7 @@ def test_run_stress_writes_failure_artifacts_and_closes_resources(
     fake_orchestration = _FakeOrchestration()
     fake_pool = _FakePool()
     captured: dict[str, Any] = {}
+    events: list[str] = []
 
     def _fake_configure_logging(*_args: object, **_kwargs: object) -> None:
         """Replace runner logging setup during the test."""
@@ -152,6 +155,7 @@ def test_run_stress_writes_failure_artifacts_and_closes_resources(
 
         """
         _ = rw_db_url, ro_db_url, ready_timeout_s, poll_interval_s
+        events.append("start_orchestration")
         return fake_orchestration
 
     async def _fake_open_pool(
@@ -170,28 +174,24 @@ def test_run_stress_writes_failure_artifacts_and_closes_resources(
 
         """
         _ = db_url, max_size
+        events.append("open_pool")
         return fake_pool
 
-    async def _fake_init_branch_and_targets(
+    async def _fake_find_targets(
         pool: _FakePool,
         cfg_obj: SimpleNamespace,
-        neon_cfg: SimpleNamespace,
-        *,
-        api_key: str | None,
     ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
         """Return deterministic targets for the failure-path test.
 
         Args:
             pool: Fake pool instance.
             cfg_obj: Stress config namespace.
-            neon_cfg: Neon config namespace.
-            api_key: Fake API key.
 
         Returns:
             Single target and no hot targets.
 
         """
-        _ = pool, cfg_obj, neon_cfg, api_key
+        _ = pool, cfg_obj
         targets = [
             {
                 "room_number": 101,
@@ -200,6 +200,10 @@ def test_run_stress_writes_failure_artifacts_and_closes_resources(
             },
         ]
         return targets, []
+
+    async def _fake_reset_branch(*_args: object, **_kwargs: object) -> None:
+        """Record the reset so the test can check it precedes any connection."""
+        events.append("reset")
 
     async def _fake_run_workload(
         orchestration: _FakeOrchestration,
@@ -261,11 +265,8 @@ def test_run_stress_writes_failure_artifacts_and_closes_resources(
 
     monkeypatch.setattr(runner, "start_orchestration", _fake_start_orchestration)
     monkeypatch.setattr(runner, "open_pool", _fake_open_pool)
-    monkeypatch.setattr(
-        runner,
-        "init_branch_and_targets",
-        _fake_init_branch_and_targets,
-    )
+    monkeypatch.setattr(runner, "find_targets", _fake_find_targets)
+    monkeypatch.setattr(runner, "reset_branch", _fake_reset_branch)
     monkeypatch.setattr(runner, "run_workload", _fake_run_workload)
     monkeypatch.setattr(runner, "build_summary", _fake_build_summary)
     monkeypatch.setattr(runner, "write_artifacts", _fake_write_artifacts)
@@ -273,6 +274,7 @@ def test_run_stress_writes_failure_artifacts_and_closes_resources(
     with pytest.raises(RuntimeError, match="boom"):
         asyncio.run(runner.run_stress())
 
+    assert events == ["reset", "start_orchestration", "open_pool"]
     assert fake_orchestration.stop_called is True
     assert fake_pool.close_called is True
     assert captured["summary"]["status"] == "FAIL"

@@ -12,10 +12,9 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from eval.config import load_eval_config
 from eval.eval_db import use_eval_database
-from eval.evaluators._booking import _get_eval_db_url
 from eval.run_experiment import (
-    _has_booking_cases,
     _parse_args,
     _score_example_locally,
 )
@@ -82,69 +81,46 @@ class TestEvalDbUrlsRequired:
         assert os.environ["PGSQL_RW_DB_URL"] == "postgresql://rw"
         assert os.environ["PGSQL_RO_DB_URL"] == "postgresql://ro"
 
-    def test_invariant_checks_have_no_app_url_fallback(self) -> None:
-        """The booking evaluator's DB URL raises instead of using the app URL."""
-        with pytest.raises(RuntimeError, match="PGSQL_RW_EVAL_DB_URL"):
-            asyncio.run(_get_eval_db_url(_db_cfg(None, "postgresql://ro")))
 
-
-def test_config_argument_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Omitting --config exits with a usage error; there is no default file.
+def test_defaults_run_smoke_dataset_with_packaged_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no flags the CLI evaluates the smoke dataset using eval_config.toml.
 
     Args:
         monkeypatch: Pytest fixture replacing ``sys.argv``.
 
     """
     monkeypatch.setattr(sys, "argv", ["run_experiment"])
+    args = _parse_args()
+    assert args.dataset == "smoke"
+    assert args.config == "eval/eval_config.toml"
+
+
+def test_unknown_dataset_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """--dataset accepts only ``smoke`` or ``full``.
+
+    Args:
+        monkeypatch: Pytest fixture replacing ``sys.argv``.
+
+    """
+    monkeypatch.setattr(sys, "argv", ["run_experiment", "--dataset", "tiny"])
     with pytest.raises(SystemExit):
         _parse_args()
 
 
-class TestHasBookingCases:
-    """_has_booking_cases() detects booking traffic from tags or expected routes."""
+@pytest.mark.parametrize("dataset", ["smoke", "full"])
+def test_dataset_role_sets_experiment_names(dataset: str) -> None:
+    """The dataset role fills in the dataset name, prefix and notes.
 
-    def test_booking_route_without_booking_tag_is_detected(self) -> None:
-        """A booking turn triggers DB preparation even when tags are absent."""
-        examples = cast(
-            "list[Example]",
-            [
-                SimpleNamespace(
-                    inputs={
-                        "tags": [],
-                        "turns": [
-                            {"user": "Book a room", "expected_route": "booking"},
-                        ],
-                    },
-                ),
-            ],
-        )
+    Args:
+        dataset: Dataset role passed to ``load_eval_config``.
 
-        result = _has_booking_cases(examples)
-
-        assert result is True
-
-    def test_info_only_examples_return_false(self) -> None:
-        """Examples with no booking tag or booking route do not trigger resets."""
-        examples = cast(
-            "list[Example]",
-            [
-                SimpleNamespace(
-                    inputs={
-                        "tags": ["info"],
-                        "turns": [
-                            {
-                                "user": "What time is breakfast?",
-                                "expected_route": "info",
-                            },
-                        ],
-                    },
-                ),
-            ],
-        )
-
-        result = _has_booking_cases(examples)
-
-        assert result is False
+    """
+    cfg = load_eval_config("eval/eval_config.toml", dataset)
+    assert cfg.experiment.dataset_name == f"BlueHorizonEval_{dataset}"
+    assert cfg.experiment.experiment_prefix == f"hotel-agent-eval-{dataset}"
+    assert cfg.experiment.run_notes == f"{dataset.capitalize()} dataset"
 
 
 class TestScoreExampleLocally:

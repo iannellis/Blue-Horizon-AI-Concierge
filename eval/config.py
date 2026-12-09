@@ -1,6 +1,8 @@
 """Evaluation configuration parsing for Blue Horizon.
 
-By default, loads eval_config.toml from the eval package directory.
+``eval_config.toml`` holds one ``[datasets.<role>]`` table per dataset role
+(``smoke``, ``full``); the role chosen at load time supplies the experiment's
+dataset name, prefix and notes.
 """
 
 from __future__ import annotations
@@ -27,12 +29,11 @@ _STRESS_CONFIG_RESOURCE = "stress_config.toml"
 _BASE_DIR = Path(__file__).resolve().parents[1]
 
 
-def _resolve_output_paths(value: object) -> Path:
+def _resolve_path(value: object) -> Path:
     """Resolve a configured output/log path relative to the repository root.
 
     Shared `field_validator` body for `ExperimentConfig` and
-    `StressOutputConfig`, both of which resolve `output_dir`/`log_dir`
-    the same way.
+    `StressOutputConfig`.
 
     Args:
         value: Raw config value representing a path.
@@ -44,7 +45,19 @@ def _resolve_output_paths(value: object) -> Path:
         TypeError: If the value cannot be interpreted as a path.
 
     """
-    return _resolve_path(value, base_dir=_BASE_DIR)
+    if isinstance(value, Path):
+        path = value.expanduser()
+    elif isinstance(value, str):
+        if not value.strip():
+            msg = "Path values cannot be empty."
+            raise TypeError(msg)
+        path = Path(value).expanduser()
+    else:
+        msg = f"Invalid path value: {value!r}"
+        raise TypeError(msg)
+    if not path.is_absolute():
+        path = _BASE_DIR / path
+    return path.resolve()
 
 
 class EvalDbSettings(BaseSettings):
@@ -69,10 +82,9 @@ class EvalDbSettings(BaseSettings):
             split.
 
             Both reject an empty or all-whitespace value instead of
-            treating it as unset. Callers combine an override with
-            ``override or app_default``, so a blank override would otherwise
-            fall back to the application URL, which in a local ``.env`` is
-            Production.
+            treating it as unset. ``use_eval_database`` refuses to run unless
+            both are set, so a blank override can never fall back to the
+            application URL, which in a local ``.env`` is Production.
         neon_api_key: API key for authenticating with the Neon management
             API, required when resetting a Neon branch before a run.
 
@@ -133,7 +145,7 @@ class ExperimentConfig(FrozenModel):
 
     _normalize_output_paths = field_validator(
         "output_dir", "log_dir", mode="before",
-    )(_resolve_output_paths)
+    )(_resolve_path)
 
 
 class EvaluatorLimitsConfig(FrozenModel):
@@ -311,7 +323,7 @@ class StressOutputConfig(FrozenModel):
 
     _normalize_output_paths = field_validator(
         "output_dir", "log_dir", mode="before",
-    )(_resolve_output_paths)
+    )(_resolve_path)
 
 
 class StressConfig(FrozenModel):
@@ -343,7 +355,7 @@ class NeonConfig(FrozenModel):
         project_id: Neon project ID (visible in the console URL).
         branch_name: Name of the branch to reset to its parent baseline.
         lock_retry_attempts: Retry attempts when the branch is locked (HTTP 423).
-            Clamped to a minimum of 1.
+            Must be at least 1.
         lock_retry_delay_s: Seconds to wait between lock retry attempts.
         operation_poll_interval_s: Seconds to wait between polls of a restore
             operation's status. The restore API call returns as soon as Neon
@@ -410,37 +422,16 @@ class StressEvalConfig(EvalDbSettings):
     stress: StressConfig
 
 
-def _load_toml(path: Path | str | None, resource_name: str) -> dict[str, object]:
-    """Load a TOML file from a path or from the packaged eval resources.
-
-    Args:
-        path: Explicit path to a TOML file, or ``None`` to load the named
-            packaged resource from the ``eval`` package.
-        resource_name: Filename of the packaged resource to use when
-            ``path`` is ``None``.
-
-    Returns:
-        Parsed TOML data as a plain dict.
-
-    Raises:
-        RuntimeError: If ``path`` points to a missing or non-file path.
-
-    """
-    return tomllib.loads(
-        read_packaged_toml(path, package=BASE_PACKAGE, resource=resource_name),
-    )
-
-
 def eval_config_source_text(path: Path | str) -> str:
     """Read the raw TOML source text backing the evaluation configuration.
 
     Exposed separately from ``load_eval_config`` so callers that need to
     fingerprint the exact configuration in effect (e.g. attaching a content
     hash to eval-run metadata) can do so without re-parsing it. There is no
-    default file: the smoke and full configs differ, so a caller must choose.
+    default file: the caller must name the config.
 
     Args:
-        path: Path to the TOML file, e.g. ``eval/eval_config_smoke.toml``.
+        path: Path to the TOML file, e.g. ``eval/eval_config.toml``.
 
     Returns:
         The raw, unparsed TOML text.
@@ -457,11 +448,14 @@ def eval_config_source_text(path: Path | str) -> str:
 
 
 @lru_cache(maxsize=1)
-def load_eval_config(path: Path | str) -> EvalConfig:
+def load_eval_config(path: Path | str, dataset: str) -> EvalConfig:
     """Load evaluation configuration from a TOML file.
 
     Args:
-        path: Path to the TOML file, e.g. ``eval/eval_config_smoke.toml``.
+        path: Path to the TOML file, e.g. ``eval/eval_config.toml``.
+        dataset: Dataset role, a key of the TOML's ``[datasets]`` table. Its
+            table supplies the LangSmith dataset name, experiment prefix and
+            run notes.
 
     Returns:
         Parsed EvalConfig instance.
@@ -470,7 +464,9 @@ def load_eval_config(path: Path | str) -> EvalConfig:
         RuntimeError: If ``path`` does not point to an existing file.
 
     """
-    return EvalConfig.model_validate(tomllib.loads(eval_config_source_text(path)))
+    data = tomllib.loads(eval_config_source_text(path))
+    data["experiment"].update(data.pop("datasets")[dataset])
+    return EvalConfig.model_validate(data)
 
 
 @lru_cache(maxsize=1)
@@ -488,33 +484,7 @@ def load_stress_config(path: Path | str | None = None) -> StressEvalConfig:
         RuntimeError: If the provided path is invalid or TOML cannot be parsed.
 
     """
-    return StressEvalConfig.model_validate(_load_toml(path, _STRESS_CONFIG_RESOURCE))
-
-
-def _resolve_path(value: object, *, base_dir: Path) -> Path:
-    """Resolve a configuration path value to an absolute Path.
-
-    Args:
-        value: Raw config value representing a path.
-        base_dir: Base directory for relative paths.
-
-    Returns:
-        Resolved Path instance.
-
-    Raises:
-        TypeError: If the value cannot be interpreted as a path.
-
-    """
-    if isinstance(value, Path):
-        path = value.expanduser()
-    elif isinstance(value, str):
-        if not value.strip():
-            msg = "Path values cannot be empty."
-            raise TypeError(msg)
-        path = Path(value).expanduser()
-    else:
-        msg = f"Invalid path value: {value!r}"
-        raise TypeError(msg)
-    if not path.is_absolute():
-        path = base_dir / path
-    return path.resolve()
+    text = read_packaged_toml(
+        path, package=BASE_PACKAGE, resource=_STRESS_CONFIG_RESOURCE,
+    )
+    return StressEvalConfig.model_validate(tomllib.loads(text))

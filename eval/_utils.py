@@ -37,30 +37,6 @@ def truncate(text: object, limit: int) -> str:
     return f"{text_str[: limit - 3]}..."
 
 
-def coerce_int(value: object) -> int | None:
-    """Coerce a value to int when possible.
-
-    Args:
-        value: Raw value to coerce.
-
-    Returns:
-        Integer value when coercible, otherwise None.
-
-    """
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        try:
-            return int(float(value.strip()))
-        except ValueError:
-            return None
-    return None
-
-
 def coerce_float(value: object) -> float | None:
     """Coerce a value to a finite float when possible.
 

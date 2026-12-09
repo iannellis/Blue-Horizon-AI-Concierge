@@ -53,10 +53,8 @@ eval/
 │   ├── hotel_agent_eval_smoke_baseline.json  # CI smoke eval thresholds
 │   └── hotel_agent_eval_full_baseline.json   # Full eval thresholds
 │
-├── eval_config_smoke.toml      # Config for the smoke eval
-├── eval_config_full.toml       # Config for the full eval
-├── stress_config.toml          # Config for the stress test
-└── requirements.txt            # Pinned dependencies for CI
+├── eval_config.toml            # Config for the smoke and full evals
+└── stress_config.toml          # Config for the stress test
 ```
 
 ## Prerequisites
@@ -96,18 +94,12 @@ It used to carry on without them, falling back to `PGSQL_RW_DB_URL`/`PGSQL_RO_DB
 which a local `.env` points at Production.
 | `NEON_API_KEY` | Yes | Neon management API key (branch reset) |
 
-CI installs the pinned list with pip. Locally, use uv instead:
+CI exports the pinned list from `uv.lock` with `uv export` and installs it with pip.
+Locally, use uv:
 
 ```bash
-# CI
-pip install -r eval/requirements.txt
-
-# Local
 uv sync --group ui --group eval
 ```
-
-`eval/requirements.txt` is generated from `uv.lock`; see
-[Updating the pinned requirements files](../guides/deployment.md#updating-the-pinned-requirements-files).
 
 The `_EVAL`-suffixed database URLs are copied onto their plain-named counterparts early
 in `main()`, before the first `load_app_config()` call. That ordering matters: CI only
@@ -116,14 +108,16 @@ nothing to validate against and fails with a pydantic `ValidationError`.
 
 ## Configuration
 
-`eval_config_smoke.toml` and `eval_config_full.toml` differ only in the `[experiment]`
-dataset and naming keys. Most keys are self-explanatory caps on what is stored or passed
-to the judge. The ones with non-obvious consequences:
+`eval_config.toml` serves both datasets. The `--dataset smoke|full` flag picks a
+`[datasets.<role>]` table, which supplies the LangSmith dataset name, the experiment
+prefix, and the run notes. Keys that equal their model default are omitted from the TOML
+and `stress_config.toml`; the defaults live in `eval/config.py`. Most keys are
+self-explanatory caps on what is stored or passed to the judge. The ones with non-obvious consequences:
 
 **`[neon].http_timeout_s`** (default 30) is the timeout for each request to the Neon
 management API. It is well above httpx's 5 second default because a restore request on
-an archived branch takes longer to be acknowledged. The same key appears in
-`stress_config.toml`.
+an archived branch takes longer to be acknowledged. It is set in `NeonConfig`, which
+both the eval and stress configs use.
 
 **`[judge].info_cards_max`** (default 4) tells the judge the most amenity or service
 cards the information agent presents, so it does not penalise the agent for leaving out
@@ -164,7 +158,7 @@ metric's `n`.
 Used as a CI gate on every push to `main`:
 
 ```bash
-python -m eval.run_experiment --config eval/eval_config_smoke.toml
+python -m eval.run_experiment --dataset smoke
 ```
 
 ### Full eval
@@ -172,7 +166,7 @@ python -m eval.run_experiment --config eval/eval_config_smoke.toml
 Run manually for comprehensive quality checks:
 
 ```bash
-python -m eval.run_experiment --config eval/eval_config_full.toml
+python -m eval.run_experiment --dataset full
 ```
 
 Both commands write results to `eval/outputs/<experiment_name>/`:
@@ -187,7 +181,8 @@ Logs are written to `eval/logs/<experiment_name>.log` and mirrored to stdout.
 
 | Flag | Description |
 |---|---|
-| `--config PATH` | Required. TOML config to use: `eval/eval_config_smoke.toml` or `eval/eval_config_full.toml`. There is no default. |
+| `--dataset {smoke,full}` | Dataset to evaluate. Defaults to `smoke`, the CI gate. |
+| `--config PATH` | TOML config to use. Defaults to `eval/eval_config.toml`. |
 | `--case-id CASE_ID` | Restrict the run to one dataset `case_id` (e.g. `case_0117`). May be passed multiple times. |
 | `--router-only` | Run only the `eval_routing_accuracy` evaluator, skipping every other evaluator including the LLM judge and Ragas metrics. Useful for a fast, judge-free routing check. |
 | `--no-upload` | Run entirely locally, bypassing `aevaluate` so zero requests reach LangSmith's trace-ingestion endpoint. |
@@ -195,7 +190,7 @@ Logs are written to `eval/logs/<experiment_name>.log` and mirrored to stdout.
 A quick, fully local routing check over the full dataset:
 
 ```bash
-python -m eval.run_experiment --config eval/eval_config_full.toml --router-only --no-upload
+python -m eval.run_experiment --dataset full --router-only --no-upload
 ```
 
 !!! note "Why `--no-upload` bypasses `aevaluate` entirely"

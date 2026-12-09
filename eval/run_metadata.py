@@ -181,47 +181,36 @@ def _prompt_fingerprint_metadata(app_cfg: AppConfig) -> dict[str, object]:
     orchestration_prompts = app_cfg.orchestration.prompts
     info_prompts = app_cfg.info.prompts
     booking_prompts = app_cfg.booking.prompts
+    prompt_files = (
+        (
+            "router_prompt_sha256",
+            orchestration_prompts.folder,
+            orchestration_prompts.orchestration_prompt_filename,
+        ),
+        (
+            "injection_check_prompt_sha256",
+            orchestration_prompts.folder,
+            orchestration_prompts.injection_check_prompt_filename,
+        ),
+        (
+            "info_system_prompt_sha256",
+            info_prompts.folder,
+            info_prompts.system_prompt_filename,
+        ),
+        (
+            "info_parser_prompt_sha256",
+            info_prompts.folder,
+            info_prompts.parser_prompt_filename,
+        ),
+        (
+            "booking_prompt_sha256",
+            booking_prompts.folder,
+            booking_prompts.system_prompt_filename,
+        ),
+    )
     return {
-        "router_prompt_sha256": _hash_text(
-            load_packaged_text(
-                prompt_resource_path(
-                    orchestration_prompts.folder,
-                    orchestration_prompts.orchestration_prompt_filename,
-                ),
-            ),
-        ),
-        "injection_check_prompt_sha256": _hash_text(
-            load_packaged_text(
-                prompt_resource_path(
-                    orchestration_prompts.folder,
-                    orchestration_prompts.injection_check_prompt_filename,
-                ),
-            ),
-        ),
-        "info_system_prompt_sha256": _hash_text(
-            load_packaged_text(
-                prompt_resource_path(
-                    info_prompts.folder,
-                    info_prompts.system_prompt_filename,
-                ),
-            ),
-        ),
-        "info_parser_prompt_sha256": _hash_text(
-            load_packaged_text(
-                prompt_resource_path(
-                    info_prompts.folder,
-                    info_prompts.parser_prompt_filename,
-                ),
-            ),
-        ),
-        "booking_prompt_sha256": _hash_text(
-            load_packaged_text(
-                prompt_resource_path(
-                    booking_prompts.folder,
-                    booking_prompts.system_prompt_filename,
-                ),
-            ),
-        ),
+        key: _hash_text(load_packaged_text(prompt_resource_path(folder, filename)))
+        for key, folder, filename in prompt_files
     }
 
 

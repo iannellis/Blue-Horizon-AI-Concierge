@@ -122,9 +122,4 @@ def get_tool_name(metadata: dict[str, Any]) -> str | None:
     name = metadata.get("name") or metadata.get("tool_name")
     if isinstance(name, str):
         return name
-    serialized = metadata.get("serialized")
-    if isinstance(serialized, dict):
-        serialized_name = serialized.get("name")
-        if isinstance(serialized_name, str):
-            return serialized_name
     return None

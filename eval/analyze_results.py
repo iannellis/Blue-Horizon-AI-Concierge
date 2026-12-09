@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import SupportsFloat, cast
 
-from eval._result_utils import normalize_feedback
+from eval._result_utils import iter_result_rows
 from eval._utils import truncate
 
 JUDGE_QUALITY_THRESHOLD = 4.0
@@ -69,7 +69,7 @@ def detect_problems(metrics: dict) -> list[tuple]:
     - ``judge_grounding_faithfulness`` == 0.0.
 
     Args:
-        metrics: Flat metric map from ``normalize_feedback``.
+        metrics: Flat metric map from a row's ``evaluators`` field.
 
     Returns:
         A list of ``(metric_name, score, turns, failures)`` tuples for each
@@ -110,7 +110,7 @@ def build_case_record(case_id: str, metrics: dict, problems: list[tuple]) -> dic
 
     Args:
         case_id: The case identifier string (e.g. ``'case_0055'``).
-        metrics: Flat metric map from ``normalize_feedback``.
+        metrics: Flat metric map from a row's ``evaluators`` field.
         problems: Problem tuples from :func:`detect_problems`.
 
     Returns:
@@ -306,16 +306,12 @@ def main() -> None:
     all_problems: list[dict] = []
     total = 0
 
-    with results_path.open(encoding="utf-8") as f:
-        for line in f:
-            d = json.loads(line)
-            total += 1
-            case_id = d["case_id"]
-            metrics = normalize_feedback(d.get("evaluators") or {})
-            problems = detect_problems(metrics)
-            if problems:
-                record = build_case_record(case_id, metrics, problems)
-                all_problems.append(record)
+    for row in iter_result_rows(results_path):
+        total += 1
+        metrics = row.get("evaluators") or {}
+        problems = detect_problems(metrics)
+        if problems:
+            all_problems.append(build_case_record(row["case_id"], metrics, problems))
 
     all_problems.sort(key=lambda x: x["case_id"])
 

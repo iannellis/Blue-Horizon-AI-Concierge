@@ -199,5 +199,5 @@ Gotchas that have each cost real debugging time:
 - **Editing `eval/datasets/*.jsonl` does not update the hosted LangSmith dataset** that
   `run_experiment.py` actually reads. Patch the hosted example with
   `client.update_example` too.
-- **An occasional "SSL connection closed" warning right after a Neon branch reset in
-  `eval.stress` is self-healing** and already retried by design. Do not fix it.
+- **The stress run resets its Neon branch before opening any connection,** because a
+  reset under open connections drops them.

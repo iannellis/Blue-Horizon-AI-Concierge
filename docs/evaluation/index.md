@@ -24,7 +24,7 @@ one subfolder per run.
 
 Every metric that requires a model judge or scorer - all three conversation-level scores
 plus the four RAG metrics - is graded by Gemini `gemini-3.5-flash-lite`, configured in
-[`eval/eval_config_full.toml`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/eval_config_full.toml)
+[`eval/eval_config.toml`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/eval_config.toml)
 as both `[judge].model` and `[ragas].llm_model`.
 
 **RAG answer relevancy** additionally embeds the question with the Gemini

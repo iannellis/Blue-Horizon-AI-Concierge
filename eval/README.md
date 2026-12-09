@@ -43,13 +43,13 @@ The source for those pages is in [`docs/evaluation/`](../docs/evaluation/).
 
 ```bash
 # Smoke eval -- the CI gate
-python -m eval.run_experiment --config eval/eval_config_smoke.toml
+python -m eval.run_experiment --dataset smoke
 
 # Full eval
-python -m eval.run_experiment --config eval/eval_config_full.toml
+python -m eval.run_experiment --dataset full
 
 # Fast local routing check, no LangSmith traces
-python -m eval.run_experiment --config eval/eval_config_full.toml --router-only --no-upload
+python -m eval.run_experiment --dataset full --router-only --no-upload
 
 # Compare a completed run against its baseline
 python -m eval.ci_check eval/outputs/<experiment_name>/results.jsonl

@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 
     from eval.config import StressConfig
 
+_BOOKING_OPS = frozenset({"BOOK", "MODIFY"})  # ops that log an attempted target
+
 
 async def reconcile_with_db(
     pool: AsyncConnectionPool,
@@ -27,7 +29,8 @@ async def reconcile_with_db(
     Two checks are performed:
 
     1. **Missing bookings**: for each thread whose last successful operation
-       was a BOOK or MODIFY, verify that every night in the booked range is
+       was a BOOK or MODIFY (a final booking lacking a room or dates counts
+       as missing), verify that every night in the booked range is
        ``status='Booked'`` in the database.  A missing booking that was not
        subsequently cancelled by the same thread indicates the agent may have
        reported a false success.
@@ -63,11 +66,12 @@ async def reconcile_with_db(
         room = booking.get("room_number")
         check_in = str(booking.get("check_in", ""))
         check_out = str(booking.get("check_out", ""))
-        if not room or not check_in or not check_out:
-            continue
-        room_num = int(cast("int", room))
-        dates = _generate_date_range(check_in, check_out)
-        if dates and all((room_num, d) in booked for d in dates):
+        dates = (
+            _generate_date_range(check_in, check_out)
+            if room and check_in and check_out
+            else []
+        )
+        if dates and all((int(cast("int", room)), d) in booked for d in dates):
             confirmed_count += 1
         else:
             missing.append({
@@ -114,17 +118,11 @@ def _build_thread_final_states(
         outcome = str(op.get("outcome", ""))
         if outcome != "success":
             continue
-        if op_type == "BOOK":
+        if op_type in _BOOKING_OPS:
             thread_state[thread_id] = {
                 "room_number": op.get("room_number"),
                 "check_in": str(op.get("check_in", "")),
                 "check_out": str(op.get("check_out", "")),
-            }
-        elif op_type == "MODIFY":
-            thread_state[thread_id] = {
-                "room_number": op.get("new_room_number"),
-                "check_in": str(op.get("new_check_in", "")),
-                "check_out": str(op.get("new_check_out", "")),
             }
         elif op_type == "CANCEL":
             thread_state[thread_id] = None
@@ -155,16 +153,11 @@ def _find_suspicious_conflicts(
         if op.get("outcome") != "conflict":
             continue
         op_type = str(op.get("op_type", ""))
-        if op_type == "BOOK":
-            room = op.get("room_number")
-            check_in = str(op.get("check_in", ""))
-            check_out = str(op.get("check_out", ""))
-        elif op_type == "MODIFY":
-            room = op.get("new_room_number")
-            check_in = str(op.get("new_check_in", ""))
-            check_out = str(op.get("new_check_out", ""))
-        else:
+        if op_type not in _BOOKING_OPS:
             continue
+        room = op.get("room_number")
+        check_in = str(op.get("check_in", ""))
+        check_out = str(op.get("check_out", ""))
         if not room or not check_in or not check_out:
             continue
         room_num = int(cast("int", room))

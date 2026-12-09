@@ -32,7 +32,11 @@ from tenacity import (
 )
 
 from eval._utils import coerce_float, json_detail_metric, truncate
-from eval.evaluators._common import rag_extract_reference, rag_extract_turn_inputs
+from eval.evaluators._common import (
+    rag_extract_reference,
+    rag_extract_turn_inputs,
+    split_reference_snippets,
+)
 from eval.evaluators._rag_prompts import PartialCoverageContextPrecisionPrompt
 
 if TYPE_CHECKING:
@@ -46,6 +50,15 @@ logger = logging.getLogger(__name__)
 # Gemini status codes worth another attempt: rate limiting and server-side
 # failures. Anything else (a bad request, a denied key) fails the same way twice.
 _TRANSIENT_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+
+# Ragas metric names in output order, each with the comment used when no turn
+# produced a score for it.
+_RAG_METRIC_EMPTY_COMMENTS: dict[str, str] = {
+    "faithfulness": "No scored turns",
+    "answer_relevancy": "No scored turns",
+    "context_precision": "No references",
+    "context_recall": "No references",
+}
 
 
 @runtime_checkable
@@ -247,10 +260,7 @@ async def eval_rag_metrics_info_turns(
     max_response_chars = ragas_cfg.response_chars
     max_reference_chars = ragas_cfg.reference_chars
 
-    turn_outputs, example_turns, reference_answers = rag_extract_turn_inputs(
-        run,
-        example,
-    )
+    turn_outputs, example_turns = rag_extract_turn_inputs(run, example)
     total_turns = min(len(turn_outputs), len(example_turns), max_turns)
     if total_turns == 0:
         return [
@@ -269,10 +279,7 @@ async def eval_rag_metrics_info_turns(
     retrying = _build_retrying(ragas_cfg)
 
     per_turn: list[dict[str, Any]] = []
-    faithfulness_scores: list[float] = []
-    answer_relevancy_scores: list[float] = []
-    context_precision_scores: list[float] = []
-    context_recall_scores: list[float] = []
+    scores: dict[str, list[float]] = {name: [] for name in _RAG_METRIC_EMPTY_COMMENTS}
 
     for idx in range(total_turns):
         turn_output = turn_outputs[idx]
@@ -291,12 +298,7 @@ async def eval_rag_metrics_info_turns(
             max_contexts,
             max_context_chars,
         )
-        reference = rag_extract_reference(
-            example_turns[idx],
-            reference_answers,
-            idx,
-            max_reference_chars,
-        )
+        reference = rag_extract_reference(example_turns[idx], max_reference_chars)
 
         turn_scores = await _rag_score_turn(
             question=question,
@@ -310,22 +312,14 @@ async def eval_rag_metrics_info_turns(
         per_turn.append(
             {
                 "turn_index": idx,
-                "faithfulness": turn_scores["faithfulness"],
-                "answer_relevancy": turn_scores["answer_relevancy"],
-                "context_precision": turn_scores["context_precision"],
-                "context_recall": turn_scores["context_recall"],
+                **{name: turn_scores[name] for name in scores},
                 "has_reference": reference is not None,
             },
         )
-        for scores, name in (
-            (faithfulness_scores, "faithfulness"),
-            (answer_relevancy_scores, "answer_relevancy"),
-            (context_precision_scores, "context_precision"),
-            (context_recall_scores, "context_recall"),
-        ):
+        for name, values in scores.items():
             score = turn_scores[name]
             if score is not None:
-                scores.append(score)
+                values.append(score)
 
     if not per_turn:
         return [
@@ -336,52 +330,18 @@ async def eval_rag_metrics_info_turns(
             },
         ]
 
-    faithfulness_mean, faithfulness_comment = _rag_mean_or_comment(
-        faithfulness_scores,
-        "No scored turns",
-    )
-    relevancy_mean, relevancy_comment = _rag_mean_or_comment(
-        answer_relevancy_scores,
-        "No scored turns",
-    )
-    precision_mean, precision_comment = _rag_mean_or_comment(
-        context_precision_scores,
-        "No references",
-    )
-    recall_mean, recall_comment = _rag_mean_or_comment(
-        context_recall_scores,
-        "No references",
-    )
-
     per_turn_entry = json_detail_metric(
         key="rag_per_turn",
         data=per_turn,
         max_len=limits.rag_per_turn_json_max,
     )
 
-    return [
-        {
-            "key": "rag_faithfulness_mean",
-            "score": faithfulness_mean,
-            "comment": faithfulness_comment,
-        },
-        {
-            "key": "rag_answer_relevancy_mean",
-            "score": relevancy_mean,
-            "comment": relevancy_comment,
-        },
-        {
-            "key": "rag_context_precision_mean",
-            "score": precision_mean,
-            "comment": precision_comment,
-        },
-        {
-            "key": "rag_context_recall_mean",
-            "score": recall_mean,
-            "comment": recall_comment,
-        },
-        per_turn_entry,
-    ]
+    results: list[dict[str, Any]] = []
+    for name, empty_comment in _RAG_METRIC_EMPTY_COMMENTS.items():
+        mean, comment = _rag_mean_or_comment(scores[name], empty_comment)
+        results.append({"key": f"rag_{name}_mean", "score": mean, "comment": comment})
+    results.append(per_turn_entry)
+    return results
 
 
 @cache
@@ -679,7 +639,7 @@ async def _rag_score_turn(  # noqa: PLR0913
 def _rag_reference_is_no_match(reference: str, no_match_reference: str) -> bool:
     """Report whether a reference is nothing but the "nothing matched" sentinel.
 
-    The reference may bundle several expected answers separated by ``|``. Only
+    The reference may bundle several expected answers separated by ``" | "``. Only
     references whose every segment is the sentinel count as no-match; a
     reference pairing the sentinel with a real answer describes a multi-part
     question where one clause was answerable, and stays eligible for scoring.
@@ -696,9 +656,8 @@ def _rag_reference_is_no_match(reference: str, no_match_reference: str) -> bool:
         return False
     sentinel = no_match_reference.strip().casefold().rstrip(".")
     segments = [
-        segment.strip().casefold().rstrip(".")
-        for segment in reference.split("|")
-        if segment.strip()
+        segment.casefold().rstrip(".")
+        for segment in split_reference_snippets(reference)
     ]
     return bool(segments) and all(segment == sentinel for segment in segments)
 

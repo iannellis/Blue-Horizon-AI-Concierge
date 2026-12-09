@@ -11,14 +11,19 @@ import logging
 import random
 import statistics
 import time
+from collections import Counter
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from blue_horizon.config import load_app_config
-from eval._utils import truncate
 from eval.langsmith_target import EvalCaptureCallback
-from eval.models import CONFIRM_TOOL, PROPOSE_ACTIONS, SEARCH_TOOL
+from eval.models import (
+    SEARCH_TOOL,
+    ToolSummaryEntry,
+    detect_propose_confirm,
+    validate_list,
+)
 from eval.orchestration import (
     auto_confirm_pending_proposal,
     extract_assistant_text_from_result,
@@ -519,45 +524,18 @@ def _classify_propose_confirm_outcome(
         ``propose_*`` call so the caller can fall back to text heuristics.
 
     """
-    propose_entry, confirm_entry = _last_propose_and_confirm(tool_summary)
+    _, propose_entry, confirm_entry = detect_propose_confirm(
+        validate_list(ToolSummaryEntry, tool_summary),
+    )
     if propose_entry is None:
         return None
-    if propose_entry.get("status") == "error":
+    if propose_entry.status == "error":
         return "conflict"
     if confirm_entry is None:
         return None
-    if confirm_entry.get("status") == "error":
+    if confirm_entry.status == "error":
         return "conflict"
     return "success"
-
-
-def _last_propose_and_confirm(
-    tool_summary: list[dict[str, object]],
-) -> tuple[dict[str, object] | None, dict[str, object] | None]:
-    """Find the last propose_* and confirm_booking entries in a tool summary.
-
-    A turn has at most one pending proposal (the store supersedes any prior
-    one), so the *last* entry of each kind is the pair that belongs together.
-
-    Args:
-        tool_summary: Captured tool summary entries for the turn.
-
-    Returns:
-        Tuple of ``(propose_entry, confirm_entry)``, either or both ``None``
-        when not present.
-
-    """
-    propose_entry: dict[str, object] | None = None
-    confirm_entry: dict[str, object] | None = None
-    for entry in tool_summary:
-        if not isinstance(entry, dict):
-            continue
-        tool = entry.get("tool")
-        if tool in PROPOSE_ACTIONS:
-            propose_entry = entry
-        elif tool == CONFIRM_TOOL:
-            confirm_entry = entry
-    return propose_entry, confirm_entry
 
 
 def _classify_search_outcome(tool_summary: list[dict[str, object]]) -> str | None:
@@ -677,9 +655,9 @@ def _build_op_entry(  # noqa: PLR0913
         assistant_text: The assistant response text.
         err_text: Any error text encountered during invocation.
         target_used: The target dict used for the operation, if any.  For
-            MODIFY ops this holds the *attempted* new target, which is the
-            correct source for ``new_room_number`` / ``new_check_in`` /
-            ``new_check_out`` regardless of whether the op succeeded or failed.
+            MODIFY ops this holds the *attempted* new target, logged as
+            ``room_number`` / ``check_in`` / ``check_out`` regardless of
+            whether the op succeeded or failed.
         old_room: The prior room number before the operation.
         old_check_in: The prior check-in date before the operation.
         old_check_out: The prior check-out date before the operation.
@@ -699,7 +677,6 @@ def _build_op_entry(  # noqa: PLR0913
         "latency_ms": round(latency_ms, 2),
         "outcome": outcome,
         "agent_response": assistant_text or "",
-        "assistant_text_trunc": truncate(assistant_text or "", 300),
     }
     if search_calls:
         op_entry["search_calls"] = search_calls
@@ -710,18 +687,9 @@ def _build_op_entry(  # noqa: PLR0913
                 "old_room_number": old_room,
                 "old_check_in": old_check_in,
                 "old_check_out": old_check_out,
-                "new_room_number": (
-                    target_used.get("room_number") if target_used else None
-                ),
-                "new_check_in": (
-                    target_used.get("check_in") if target_used else None
-                ),
-                "new_check_out": (
-                    target_used.get("check_out") if target_used else None
-                ),
             },
         )
-    elif target_used:
+    if target_used:
         op_entry.update(
             {
                 "room_number": target_used.get("room_number"),
@@ -758,17 +726,15 @@ def _summarize_user_ops(
     latencies = [
         float(cast("float", op["latency_ms"])) for op in local_ops if "latency_ms" in op
     ]
-    successes = sum(1 for op in local_ops if op.get("outcome") == "success")
-    conflicts = sum(1 for op in local_ops if op.get("outcome") == "conflict")
-    errors = sum(1 for op in local_ops if op.get("outcome") == "error")
+    outcomes = Counter(op.get("outcome") for op in local_ops)
 
     return {
         "user_idx": user_idx,
         "thread_id": thread_id,
         "ops": len(local_ops),
-        "successes": successes,
-        "conflicts": conflicts,
-        "errors": errors,
+        "successes": outcomes["success"],
+        "conflicts": outcomes["conflict"],
+        "errors": outcomes["error"],
         "latency_ms_mean": round(statistics.fmean(latencies), 2) if latencies else 0.0,
         "has_booking": state.has_booking,
         "last_room_number": state.last_room_number,

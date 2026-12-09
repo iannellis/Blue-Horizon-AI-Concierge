@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import statistics
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
@@ -193,8 +193,7 @@ def _collect_feedback(result: Mapping[str, object]) -> dict[str, dict[str, objec
     ``aevaluate`` path supplies ``evaluation_results``, an
     ``{"results": [EvaluationResult, ...]}`` mapping; the local path supplies
     ``feedback``, a plain list of feedback dicts. ``json_safe`` turns each
-    ``EvaluationResult`` into a dict first, so ``normalize_feedback`` can
-    read both.
+    ``EvaluationResult`` into a dict first, so both read the same way.
 
     Args:
         result: Evaluation result item from LangSmith, or the local-run
@@ -205,121 +204,24 @@ def _collect_feedback(result: Mapping[str, object]) -> dict[str, dict[str, objec
         ``comment`` when present.
 
     """
-    raw_feedback = result.get("feedback") or result.get("evaluation_results")
-    if not raw_feedback:
+    evaluation_results = result.get("evaluation_results")
+    raw_feedback = result.get("feedback") or (
+        evaluation_results.get("results")
+        if isinstance(evaluation_results, Mapping)
+        else None
+    )
+    feedback = json_safe(raw_feedback)
+    if not isinstance(feedback, list):
         return {}
-    return normalize_feedback(json_safe(raw_feedback))
 
-
-def normalize_feedback(feedback: object) -> dict[str, dict[str, object]]:
-    """Normalize raw or persisted evaluator feedback into a flat metric map.
-
-    ``results.jsonl`` rows are written flat (see ``_collect_feedback``).
-    Uploaded runs written before that change nest the feedback list as
-    ``{"results": {"value": [...]}}``; this still reads them, so older
-    output folders and baselines stay comparable.
-
-    Args:
-        feedback: A flat metric-keyed mapping, a sequence of feedback dicts,
-            or the legacy nested ``{"results": {"value": ...}}`` structure.
-
-    Returns:
-        Mapping of metric key to a payload containing ``score``, ``value``, and
-        ``comment`` fields when present.
-
-    """
-    if isinstance(feedback, Mapping):
-        nested_results = feedback.get("results")
-        if nested_results is not None:
-            return normalize_feedback(nested_results)
-
-        raw_value = feedback.get("value")
-        if (
-            raw_value is not None
-            and isinstance(raw_value, Iterable)
-            and not isinstance(raw_value, (str, bytes, Mapping))
-        ):
-            return _normalize_feedback_from_sequence(raw_value)
-
-        return _normalize_feedback_from_mapping(feedback)
-
-    if isinstance(feedback, Iterable) and not isinstance(feedback, (str, bytes)):
-        return _normalize_feedback_from_sequence(feedback)
-
-    return {}
-
-
-def _normalize_feedback_from_mapping(
-    feedback: Mapping[str, object],
-) -> dict[str, dict[str, object]]:
-    """Normalize a flat metric-keyed feedback mapping.
-
-    Args:
-        feedback: Mapping keyed by metric name.
-
-    Returns:
-        Flat metric map with normalized payloads.
-
-    """
     normalized: dict[str, dict[str, object]] = {}
-
-    for key, payload in feedback.items():
-        if not isinstance(payload, Mapping):
-            continue
-        normalized[str(key)] = _build_feedback_payload(payload)
-
-    return normalized
-
-
-def _build_feedback_payload(payload: Mapping[str, object]) -> dict[str, object]:
-    """Build a normalized feedback payload from a mapping.
-
-    Args:
-        payload: Raw payload mapping.
-
-    Returns:
-        Payload containing only ``score``, ``value``, and ``comment`` when present.
-
-    """
-    normalized = {
-        "score": json_safe(payload.get("score")),
-        "value": json_safe(payload.get("value")),
-        "comment": json_safe(payload.get("comment")),
-    }
-    return {key: value for key, value in normalized.items() if value is not None}
-
-
-def _normalize_feedback_from_sequence(
-    feedback: Iterable[object],
-) -> dict[str, dict[str, object]]:
-    """Normalize a sequence of feedback entries into a flat metric map.
-
-    Every entry reaching here is already a plain mapping: `_collect_feedback`
-    passes its input through ``json_safe`` first (which serializes each
-    ``EvaluationResult`` straight to a dict; see `eval._utils.json_safe`),
-    and legacy ``results.jsonl`` files hold the same dicts. A non-mapping
-    entry is skipped rather than guessed at.
-
-    Args:
-        feedback: Iterable of feedback entries, each a mapping with a
-            ``key`` (or ``name``) field.
-
-    Returns:
-        Flat metric map with normalized payloads.
-
-    """
-    normalized: dict[str, dict[str, object]] = {}
-
     for item in feedback:
-        if not isinstance(item, Mapping):
+        if not isinstance(item, Mapping) or not item.get("key"):
             continue
-
-        key = item.get("key") or item.get("name")
-        if not key:
-            continue
-
-        normalized[str(key)] = _build_feedback_payload(item)
-
+        payload = {field: item.get(field) for field in ("score", "value", "comment")}
+        normalized[str(item["key"])] = {
+            field: value for field, value in payload.items() if value is not None
+        }
     return normalized
 
 
@@ -382,6 +284,24 @@ def _get_attr(mapping_or_obj: object | None, key: str) -> object | None:
 # ---------------------------------------------------------------------------
 
 
+def iter_result_rows(results_path: Path) -> Iterator[dict[str, Any]]:
+    """Yield each row of a ``results.jsonl`` file, skipping blank lines.
+
+    Args:
+        results_path: Path to a ``results.jsonl`` written by
+            ``run_experiment.py``.
+
+    Yields:
+        One parsed row per non-blank line. Its ``evaluators`` value is the
+        flat metric map ``build_results_row`` writes.
+
+    """
+    with results_path.open(encoding="utf-8") as fh:
+        for raw_line in fh:
+            if raw_line.strip():
+                yield json.loads(raw_line)
+
+
 def _load_feedback_value_records(raw_value: object) -> list[dict[str, object]]:
     """Load a feedback ``value`` payload into a list of record dicts.
 
@@ -426,18 +346,9 @@ def compute_latency_summary(results_path: Path) -> dict[str, object]:
 
     """
     records: list[dict[str, object]] = []
-    with results_path.open(encoding="utf-8") as fh:
-        for raw_line in fh:
-            stripped = raw_line.strip()
-            if not stripped:
-                continue
-            case = json.loads(stripped)
-            feedback = normalize_feedback(case.get("evaluators", {}))
-            latency_payload = feedback.get("latency_per_turn", {})
-            if isinstance(latency_payload, Mapping):
-                records.extend(
-                    _load_feedback_value_records(latency_payload.get("value")),
-                )
+    for row in iter_result_rows(results_path):
+        latency_payload = row.get("evaluators", {}).get("latency_per_turn", {})
+        records.extend(_load_feedback_value_records(latency_payload.get("value")))
 
     if not records:
         return {}
@@ -530,11 +441,9 @@ def summarize_results(
         num_examples += 1
         if row.get("error"):
             num_failed_runs += 1
-        feedback = row.get("evaluators", {})
-        if isinstance(feedback, Mapping):
-            normalized_feedback = normalize_feedback(feedback)
-            _update_case_metric_values(case_metric_values, normalized_feedback)
-            _update_turn_metric_values(turn_metric_values, normalized_feedback)
+        feedback = cast("Mapping[str, dict[str, object]]", row.get("evaluators", {}))
+        _update_case_metric_values(case_metric_values, feedback)
+        _update_turn_metric_values(turn_metric_values, feedback)
 
     summary = _build_summary_base(context)
     summary["num_examples"] = num_examples

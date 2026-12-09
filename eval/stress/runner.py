@@ -16,9 +16,10 @@ from dotenv import load_dotenv
 from eval._utils import configure_run_logging
 from eval.config import load_stress_config
 from eval.eval_db import open_pool, use_eval_database
+from eval.neon import reset_branch
 from eval.orchestration import start_orchestration
 from eval.stress.artifacts import build_summary, write_artifacts
-from eval.stress.db import check_invariants, init_branch_and_targets
+from eval.stress.db import check_invariants, find_targets
 from eval.stress.reconciliation import reconcile_with_db
 from eval.stress.workload import run_workload
 
@@ -30,9 +31,11 @@ logger = logging.getLogger(__name__)
 async def run_stress() -> None:
     """Execute a full stress run against the Neon development branch.
 
-    Resets the Neon branch to its parent baseline, initializes the orchestrator
-    and database pool, discovers bookable contention targets, runs concurrent
-    user workloads, asserts database invariants, and writes JSON artifacts.
+    Resets the Neon branch to its parent baseline before opening any connection,
+    because a reset under open connections drops them. Then initializes the
+    orchestrator and database pool, discovers bookable contention targets, runs
+    concurrent user workloads, asserts database invariants, and writes JSON
+    artifacts.
 
     Raises:
         TimeoutError: If the orchestrator does not become ready within the
@@ -57,6 +60,13 @@ async def run_stress() -> None:
 
     start_time = time.perf_counter()
     try:
+        logger.info(
+            "Resetting Neon branch %r in project %r for stress run.",
+            stress_cfg.neon.branch_name,
+            stress_cfg.neon.project_id,
+        )
+        await reset_branch(stress_cfg.neon, api_key=stress_cfg.neon_api_key)
+        start_time = time.perf_counter()  # exclude the Neon restore from elapsed_s
         async with AsyncExitStack() as stack:
             orchestration = await start_orchestration(
                 rw_db_url=db_url,
@@ -69,12 +79,7 @@ async def run_stress() -> None:
             pool = await open_pool(db_url, max_size=cfg.db.pool_max)
             stack.push_async_callback(pool.close)
 
-            targets, hot_targets = await init_branch_and_targets(
-                pool,
-                cfg,
-                stress_cfg.neon,
-                api_key=stress_cfg.neon_api_key,
-            )
+            targets, hot_targets = await find_targets(pool, cfg)
             op_logs, user_logs = await run_workload(
                 orchestration,
                 cfg,

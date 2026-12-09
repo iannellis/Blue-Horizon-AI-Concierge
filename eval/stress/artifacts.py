@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import statistics
+from collections import Counter
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
@@ -57,21 +58,14 @@ def build_summary(  # noqa: PLR0913
         else 0.0
     )
 
-    success_count = sum(1 for op in op_logs if op.get("outcome") == "success")
-    conflict_count = sum(1 for op in op_logs if op.get("outcome") == "conflict")
-    error_count = sum(1 for op in op_logs if op.get("outcome") == "error")
-
-    def _rate(count: int) -> float:
-        """Compute a rate safely when the denominator may be zero.
-
-        Args:
-            count: The numerator count.
-
-        Returns:
-            The rate ``count / total_ops`` or ``0.0`` when ``total_ops`` is 0.
-
-        """
-        return (count / total_ops) if total_ops else 0.0
+    outcome_counts = Counter(op.get("outcome") for op in op_logs)
+    outcomes = {
+        name: {
+            "count": outcome_counts[name],
+            "rate": round(outcome_counts[name] / total_ops, 4) if total_ops else 0.0,
+        }
+        for name in ("success", "conflict", "error")
+    }
 
     summary: dict[str, object] = {
         "users": cfg.workload.users,
@@ -85,14 +79,7 @@ def build_summary(  # noqa: PLR0913
             "median": round(latency_median, 2),
             "p95": round(latency_p95, 2),
         },
-        "outcomes": {
-            "success": {"count": success_count, "rate": round(_rate(success_count), 4)},
-            "conflict": {
-                "count": conflict_count,
-                "rate": round(_rate(conflict_count), 4),
-            },
-            "error": {"count": error_count, "rate": round(_rate(error_count), 4)},
-        },
+        "outcomes": outcomes,
         "invariants": invariants,
         "reconciliation": reconciliation,
         "targets": {
@@ -132,37 +119,30 @@ def write_artifacts(
     run_dir = cfg.output.output_dir / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
 
-    ops_path = run_dir / "stress_ops.jsonl"
-    with ops_path.open("w", encoding="utf-8") as f:
-        for op in op_logs:
-            f.write(json.dumps(op, ensure_ascii=True) + "\n")
-
-    users_path = run_dir / "stress_users.jsonl"
-    with users_path.open("w", encoding="utf-8") as f:
-        for user in user_logs:
-            f.write(json.dumps(user, ensure_ascii=True) + "\n")
-
-    summary_path = run_dir / "stress_summary.json"
-    with summary_path.open("w", encoding="utf-8") as f:
-        json.dump(summary, f, ensure_ascii=True, indent=2)
-
-    failures = [op for op in op_logs if _is_failure_entry(op)]
+    failures = [
+        {
+            "ts": op.get("ts"),
+            "user_idx": op.get("user_idx"),
+            "op_idx": op.get("op_idx"),
+            "op_type": op.get("op_type"),
+            "outcome": op.get("outcome"),
+            "user_query": op.get("prompt"),
+            "agent_response": op.get("agent_response"),
+            "error": op.get("error"),
+            "search_calls": op.get("search_calls"),
+        }
+        for op in op_logs
+        if _is_failure_entry(op)
+    ]
+    jsonl_files = {"stress_ops.jsonl": op_logs, "stress_users.jsonl": user_logs}
     if failures:
-        failures_path = run_dir / "stress_failures.jsonl"
-        with failures_path.open("w", encoding="utf-8") as f:
-            for op in failures:
-                failure_record: dict[str, object] = {
-                    "ts": op.get("ts"),
-                    "user_idx": op.get("user_idx"),
-                    "op_idx": op.get("op_idx"),
-                    "op_type": op.get("op_type"),
-                    "outcome": op.get("outcome"),
-                    "user_query": op.get("prompt"),
-                    "agent_response": op.get("agent_response"),
-                    "error": op.get("error"),
-                    "search_calls": op.get("search_calls"),
-                }
-                f.write(json.dumps(failure_record, ensure_ascii=True) + "\n")
+        jsonl_files["stress_failures.jsonl"] = failures
+    for name, records in jsonl_files.items():
+        with (run_dir / name).open("w", encoding="utf-8") as f:
+            f.writelines(json.dumps(r, ensure_ascii=True) + "\n" for r in records)
+
+    with (run_dir / "stress_summary.json").open("w", encoding="utf-8") as f:
+        json.dump(summary, f, ensure_ascii=True, indent=2)
 
 
 def _is_failure_entry(op: dict[str, object]) -> bool:

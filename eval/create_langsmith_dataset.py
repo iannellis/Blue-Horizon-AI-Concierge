@@ -146,6 +146,29 @@ def _find_dataset_id(client: Client, dataset_name: str) -> str | None:
     return None
 
 
+def _positive_int(text: str) -> int:
+    """Parse a command-line value as a positive integer.
+
+    Args:
+        text: Raw argument text.
+
+    Returns:
+        The parsed integer.
+
+    Raises:
+        argparse.ArgumentTypeError: If the text is not a positive integer.
+
+    """
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if value <= 0:
+        msg = f"{text!r} is not a positive integer."
+        raise argparse.ArgumentTypeError(msg)
+    return value
+
+
 def main() -> None:
     """Create or append a LangSmith dataset from JSONL cases."""
     parser = argparse.ArgumentParser(
@@ -155,7 +178,7 @@ def main() -> None:
     parser.add_argument(
         "--cases-path",
         type=Path,
-        default=Path("eval/datasets/cases_stub.jsonl"),
+        required=True,
         help="Path to JSONL cases.",
     )
     parser.add_argument("--description", default=None, help="Dataset description.")
@@ -166,7 +189,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--batch-size",
-        type=int,
+        type=_positive_int,
         default=50,
         help="Examples per batch.",
     )
@@ -199,9 +222,6 @@ def main() -> None:
         }
         for case in cases
     ]
-
-    if args.batch_size <= 0:
-        _raise("--batch-size must be a positive integer.")
 
     examples_uploaded = 0
     for batch in batched(examples, args.batch_size, strict=False):

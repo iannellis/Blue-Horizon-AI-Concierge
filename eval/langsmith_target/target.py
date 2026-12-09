@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from blue_horizon.config import load_app_config
@@ -214,8 +214,8 @@ async def ensure_orchestration_ready(cfg: EvalConfig) -> OrchestrationManager:
         The shared OrchestrationManager instance.
 
     Raises:
-        RuntimeError: If either eval database URL is unset, or the
-            orchestration manager does not become ready in time.
+        RuntimeError: If the orchestration manager does not become ready in
+            time.
 
     """
     global _ORCHESTRATION  # noqa: PLW0603
@@ -225,11 +225,9 @@ async def ensure_orchestration_ready(cfg: EvalConfig) -> OrchestrationManager:
     async with _ORCHESTRATION_LOCK:
         if _ORCHESTRATION is not None:
             return _ORCHESTRATION
-        rw_db_url = cfg.pgsql_rw_eval_db_url
-        ro_db_url = cfg.pgsql_ro_eval_db_url
-        if not rw_db_url or not ro_db_url:
-            msg = "PGSQL_RW_EVAL_DB_URL and PGSQL_RO_EVAL_DB_URL must both be set."
-            raise RuntimeError(msg)
+        # Both URLs are set: `use_eval_database` refuses to run without them.
+        rw_db_url = cast("str", cfg.pgsql_rw_eval_db_url)
+        ro_db_url = cast("str", cfg.pgsql_ro_eval_db_url)
         try:
             _ORCHESTRATION = await start_orchestration(
                 rw_db_url=rw_db_url,

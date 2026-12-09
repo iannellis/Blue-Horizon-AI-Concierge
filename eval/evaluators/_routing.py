@@ -68,7 +68,7 @@ def eval_routing_accuracy(run: Run, example: Example) -> list[dict[str, Any]]:
 
     missing_outputs = max(0, len(turns) - len(turn_outputs))
     extra_outputs = max(0, len(turn_outputs) - len(turns))
-    score = correct / total_turns if total_turns else 0.0
+    score = correct / total_turns
 
     comment = (
         f"Correct {correct}/{total_turns}. "

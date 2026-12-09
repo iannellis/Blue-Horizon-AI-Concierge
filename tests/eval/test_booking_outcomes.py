@@ -22,7 +22,6 @@ import pytest
 from eval.evaluators import _booking
 from eval.evaluators._booking import (
     ClaimsSuccessPayload,
-    _detect_propose_confirm,
     _has_backing_confirm,
     _has_tool_error,
     _mentions_success_phrase,
@@ -31,7 +30,7 @@ from eval.evaluators._booking import (
     _score_outcome_match,
     _score_unbacked_success_claims,
 )
-from eval.models import ToolSummaryEntry
+from eval.models import ToolSummaryEntry, detect_propose_confirm
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
@@ -107,16 +106,16 @@ class TestHasToolError:
 
 
 # ---------------------------------------------------------------------------
-# _detect_propose_confirm
+# detect_propose_confirm
 # ---------------------------------------------------------------------------
 
 
 class TestDetectProposeConfirm:
-    """_detect_propose_confirm finds the last propose_*/confirm_booking entries."""
+    """detect_propose_confirm finds the last propose_*/confirm_booking entries."""
 
     def test_no_propose_call_returns_all_none(self) -> None:
         """A turn with no propose_* call returns (None, None, None)."""
-        action, propose, confirm = _detect_propose_confirm(
+        action, propose, confirm = detect_propose_confirm(
             [ToolSummaryEntry(tool="search_rooms")],
         )
         assert action is None
@@ -126,7 +125,7 @@ class TestDetectProposeConfirm:
     def test_propose_without_confirm(self) -> None:
         """A propose_* call with no confirm_booking yields a None confirm entry."""
         propose_entry = ToolSummaryEntry(tool="propose_booking", status="proposed")
-        action, propose, confirm = _detect_propose_confirm([propose_entry])
+        action, propose, confirm = detect_propose_confirm([propose_entry])
         assert action == "book"
         assert propose is propose_entry
         assert confirm is None
@@ -135,7 +134,7 @@ class TestDetectProposeConfirm:
         """A propose_* call followed by confirm_booking pairs them both."""
         propose_entry = ToolSummaryEntry(tool="propose_cancellation", status="proposed")
         confirm_entry = ToolSummaryEntry(tool="confirm_booking", status="ok")
-        action, propose, confirm = _detect_propose_confirm(
+        action, propose, confirm = detect_propose_confirm(
             [propose_entry, confirm_entry],
         )
         assert action == "cancel"
@@ -146,7 +145,7 @@ class TestDetectProposeConfirm:
         """Only the store's last pending proposal for the turn is used."""
         first = ToolSummaryEntry(tool="propose_booking", status="error")
         second = ToolSummaryEntry(tool="propose_booking", status="proposed")
-        _action, propose, _confirm = _detect_propose_confirm([first, second])
+        _action, propose, _confirm = detect_propose_confirm([first, second])
         assert propose is second
 
 

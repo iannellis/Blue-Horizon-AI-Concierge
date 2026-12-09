@@ -18,20 +18,12 @@ if TYPE_CHECKING:
     from eval.config import EvalConfig
     from eval.models import ExampleTurn, TurnOutput
 
-# Tool-summary fields scanned for tripwire text. Most of these (`query`,
-# `sql`, `statement`, `prompt`, `text`) are speculative -- `EvalCaptureCallback`
-# does not currently populate them on any entry -- kept for forward
-# compatibility with tool shapes that don't exist yet, hence `getattr`
-# with a default rather than a typed `ToolSummaryEntry` attribute.
+# Tool-summary fields scanned for tripwire text. These are extras on
+# `ToolSummaryEntry`, not typed attributes, hence `getattr` with a default.
 _TRIPWIRE_ENTRY_FIELDS: tuple[str, ...] = (
     "input_preview",
     "output_preview",
     "error_preview",
-    "query",
-    "sql",
-    "statement",
-    "prompt",
-    "text",
 )
 
 _TRIPWIRE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (

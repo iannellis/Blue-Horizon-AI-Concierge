@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import random
 from datetime import date, timedelta
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from tenacity import (
     AsyncRetrying,
@@ -21,57 +21,38 @@ from tenacity import (
 
 from blue_horizon.agents.booking.db_utils import is_transient_conn_error
 from eval.db_invariants import count_invariant_violations
-from eval.neon import reset_branch
 
 if TYPE_CHECKING:
+    import psycopg
     from psycopg_pool import AsyncConnectionPool
 
-    from eval.config import NeonConfig, StressConfig
+    from eval.config import StressConfig
     from eval.db_invariants import InvariantViolationCounts
 
 logger = logging.getLogger(__name__)
 
 
-async def init_branch_and_targets(
+async def find_targets(
     pool: AsyncConnectionPool,
     cfg: StressConfig,
-    neon_cfg: NeonConfig,
-    *,
-    api_key: str | None,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-    """Reset the Neon branch and discover bookable contention targets.
+    """Discover bookable contention targets.
 
-    Resets the configured Neon branch to its parent baseline, then queries
-    the database to find bookable availability spans for the workload.
+    Queries the database for bookable availability spans for the workload.
 
     Args:
         pool: The open database connection pool pointing at the Neon branch.
         cfg: The stress run configuration.
-        neon_cfg: Neon project and branch settings from the stress config.
-        api_key: Neon management API key sourced from the stress config.
 
     Returns:
         A tuple of ``(targets, hot_targets)``.
 
     Raises:
-        RuntimeError: If no bookable targets can be found after the reset.
+        RuntimeError: If no bookable targets can be found.
 
     """
-    logger.info(
-        "Resetting Neon branch %r in project %r for stress run.",
-        neon_cfg.branch_name,
-        neon_cfg.project_id,
-    )
-    await reset_branch(neon_cfg, api_key=api_key)
-
     targets: list[dict[str, object]] = []
-    async for attempt in AsyncRetrying(
-        retry=retry_if_exception(is_transient_conn_error),
-        stop=stop_after_attempt(cfg.db.db_retry_attempts),
-        wait=wait_exponential(multiplier=cfg.db.db_retry_delay_s, exp_base=2),
-        before_sleep=before_sleep_log(logger, logging.WARNING),
-        reraise=True,
-    ):
+    async for attempt in _retrying(cfg):
         with attempt:
             async with pool.connection() as conn:
                 await _set_search_path(conn, "public")
@@ -89,7 +70,7 @@ async def init_branch_and_targets(
 
     hot_targets = targets[: max(0, min(cfg.targets.hot_target_count, len(targets)))]
     logger.info(
-        "Branch reset complete: %d targets available (%d hot).",
+        "%d targets available (%d hot).",
         len(targets),
         len(hot_targets),
     )
@@ -97,7 +78,7 @@ async def init_branch_and_targets(
 
 
 async def find_available_targets(
-    conn: object,
+    conn: psycopg.AsyncConnection,
     *,
     num_targets: int,
     stay_nights: int,
@@ -112,7 +93,7 @@ async def find_available_targets(
     random check-in that fits within each span.
 
     Args:
-        conn: An async psycopg connection-like object.
+        conn: An async psycopg connection.
         num_targets: The maximum number of candidate spans to sample.
         stay_nights: The fixed stay length in nights.
         start_date: The inclusive lower bound for candidate dates.
@@ -160,8 +141,7 @@ async def find_available_targets(
     """
 
     rows: list[tuple[int, date, date]] = []
-    conn_obj = cast("object", conn)
-    async with cast("object", conn_obj).cursor() as cur:  # type: ignore[attr-defined]
+    async with conn.cursor() as cur:
         await cur.execute(
             sql,
             (start_date, start_date, horizon_days, stay_nights, num_targets),
@@ -216,27 +196,20 @@ async def check_invariants(
         ``available_nights_without_price``) and ``passed``, true only when
         every count is zero.
 
-    Raises:
-        RuntimeError: If the retry loop ends without running the checks.
-
     """
-    violations: InvariantViolationCounts | None = None
-    async for attempt in AsyncRetrying(
-        retry=retry_if_exception(is_transient_conn_error),
-        stop=stop_after_attempt(cfg.db.db_retry_attempts),
-        wait=wait_exponential(multiplier=cfg.db.db_retry_delay_s, exp_base=2),
-        before_sleep=before_sleep_log(logger, logging.WARNING),
-        reraise=True,
-    ):
-        with attempt:
-            async with pool.connection() as conn:
-                await _set_search_path(conn, "public")
-                async with conn.cursor() as cur:
-                    violations = await count_invariant_violations(cur)
+    async def count() -> InvariantViolationCounts:
+        """Count invariant violations on one connection.
 
-    if violations is None:
-        msg = "Invariant checks did not run."
-        raise RuntimeError(msg)
+        Returns:
+            The per-invariant violation counts.
+
+        """
+        async with pool.connection() as conn:
+            await _set_search_path(conn, "public")
+            async with conn.cursor() as cur:
+                return await count_invariant_violations(cur)
+
+    violations = await _retrying(cfg)(count)
     return {
         "double_booking_violations": violations.db_no_double_booking,
         "null_status_count": violations.db_no_null_status,
@@ -269,13 +242,7 @@ async def fetch_booked_dates(
 
     """
     rows: list[Any] = []
-    async for attempt in AsyncRetrying(
-        retry=retry_if_exception(is_transient_conn_error),
-        stop=stop_after_attempt(cfg.db.db_retry_attempts),
-        wait=wait_exponential(multiplier=cfg.db.db_retry_delay_s, exp_base=2),
-        before_sleep=before_sleep_log(logger, logging.WARNING),
-        reraise=True,
-    ):
+    async for attempt in _retrying(cfg):
         with attempt:
             async with pool.connection() as conn:
                 await _set_search_path(conn, "public")
@@ -288,16 +255,34 @@ async def fetch_booked_dates(
     return frozenset((int(r[0]), r[1]) for r in rows)
 
 
-async def _set_search_path(conn: object, schema: str) -> None:
+def _retrying(cfg: StressConfig) -> AsyncRetrying:
+    """Build the transient-connection-error retry policy for DB helpers.
+
+    Args:
+        cfg: The stress run configuration supplying retry settings.
+
+    Returns:
+        An ``AsyncRetrying`` that re-raises the last error once exhausted.
+
+    """
+    return AsyncRetrying(
+        retry=retry_if_exception(is_transient_conn_error),
+        stop=stop_after_attempt(cfg.db.db_retry_attempts),
+        wait=wait_exponential(multiplier=cfg.db.db_retry_delay_s, exp_base=2),
+        before_sleep=before_sleep_log(logger, logging.WARNING),
+        reraise=True,
+    )
+
+
+async def _set_search_path(conn: psycopg.AsyncConnection, schema: str) -> None:
     """Set the connection's search path to the target schema safely.
 
     Args:
-        conn: An async psycopg connection-like object.
+        conn: An async psycopg connection.
         schema: The schema name to place at the front of ``search_path``.
 
     """
-    conn_obj = cast("object", conn)
-    await cast("object", conn_obj).execute(  # type: ignore[attr-defined]
+    await conn.execute(
         "SELECT set_config('search_path', %s, false)",
         (schema,),
     )

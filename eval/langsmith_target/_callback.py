@@ -6,9 +6,8 @@ Contains ``SearchRoomsOutput`` (the typed room search payload model) and
 
 from __future__ import annotations
 
-import ast
+import contextlib
 import json
-import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -19,7 +18,7 @@ if TYPE_CHECKING:
 from langchain_core.messages import ToolMessage
 from pydantic import BaseModel, ValidationError
 
-from eval._utils import coerce_int, json_safe
+from eval._utils import json_safe
 from eval.langsmith_target._text_utils import (
     get_tool_name,
     input_keys,
@@ -31,67 +30,42 @@ _ROUTE_KEY = "route"  # key from orchestration.py
 
 
 def _parse_tool_message_content(output: Any) -> Any:  # noqa: ANN401
-    """Unwrap a `ToolMessage` and parse its string content into Python data.
+    """Unwrap a `ToolMessage` and parse its JSON content into Python data.
 
     Shared by the `search_rooms` and `propose_*` capture paths, both of which
     receive either a raw dict (direct tool return) or a `ToolMessage` whose
-    `content` is a JSON or Python-repr string (needing `Decimal(...)` /
-    `datetime.date(...)` preprocessing before `ast.literal_eval`).
+    `content` is a JSON string. Tool output is JSON by contract, so a string
+    that fails to decode is returned unchanged.
 
     Args:
         output: Raw tool output payload.
 
     Returns:
         Parsed Python data (typically a dict), or the original value if it
-        was not a `ToolMessage`-wrapped string.
+        was not a `ToolMessage`-wrapped JSON string.
 
     """
     actual_output = output
     if isinstance(output, ToolMessage):
         actual_output = output.content
         if isinstance(actual_output, str):
-            try:
+            with contextlib.suppress(json.JSONDecodeError):
                 actual_output = json.loads(actual_output)
-            except json.JSONDecodeError:
-                cleaned = re.sub(
-                    r"Decimal\('([^']*)'\)",
-                    r'"\1"',
-                    actual_output,
-                )
-                cleaned = re.sub(
-                    r"datetime\.date\((\d+),\s*(\d+),\s*(\d+)\)",
-                    lambda m: (
-                        f'"{m.group(1)}-'
-                        f"{int(m.group(2)):02d}-"
-                        f'{int(m.group(3)):02d}"'
-                    ),
-                    cleaned,
-                )
-                try:  # noqa: SIM105
-                    actual_output = ast.literal_eval(cleaned)
-                except (ValueError, SyntaxError):
-                    pass
     return actual_output
 
 
-def _compact_rows(
-    rows: list[dict[str, Any]],
-    max_rows: int = 1,
-) -> list[dict[str, Any]]:
-    """Return a JSON-safe, truncated view of tool rows.
+def _compact_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return a JSON-safe view of the first tool row.
 
     Args:
         rows: Raw rows returned by the tool.
-        max_rows: Maximum number of rows to keep.
 
     Returns:
-        A list containing at most ``max_rows`` JSON-safe row dicts.
+        A list holding at most one JSON-safe row dict.
 
     """
-    if max_rows <= 0:
-        return []
     safe_rows: list[dict[str, Any]] = []
-    for row in rows[:max_rows]:
+    for row in rows[:1]:
         if not isinstance(row, Mapping):
             continue
         safe_rows.append(
@@ -131,26 +105,21 @@ class SearchRoomsOutput(BaseModel):
 
 
 def _parse_search_rooms_payload(
-    output: SearchRoomsOutput | Mapping[str, object],
+    output: Mapping[str, object],
 ) -> SearchRoomsOutput | None:
     """Coerce a search_rooms tool output into a validated `SearchRoomsOutput`.
 
     Args:
-        output: Raw or already-typed search_rooms tool output.
+        output: Raw search_rooms tool output.
 
     Returns:
-        The validated payload, or `None` if `output` is neither a
-        `SearchRoomsOutput` nor a mapping that validates as one.
+        The validated payload, or `None` if `output` does not validate.
 
     """
-    if isinstance(output, SearchRoomsOutput):
-        return output
-    if isinstance(output, Mapping):
-        try:
-            return SearchRoomsOutput.model_validate(dict(output))
-        except ValidationError:
-            return None
-    return None
+    try:
+        return SearchRoomsOutput.model_validate(dict(output))
+    except ValidationError:
+        return None
 
 
 class ProposeOutput(BaseModel):
@@ -391,7 +360,7 @@ class EvalCaptureCallback(AsyncCallbackHandler):
         inputs: dict[str, Any] | None = None,
         **kwargs: Any,  # noqa: ANN401
     ) -> None:
-        """Capture filters passed into amenity/service query tools.
+        """Start a tool-summary entry, keeping search_rooms' arguments as sent.
 
         Args:
             serialized: Serialized tool metadata.
@@ -419,15 +388,8 @@ class EvalCaptureCallback(AsyncCallbackHandler):
             "input_preview": preview(inputs),
             "status": "started",
         }
-        if isinstance(inputs, Mapping):
-            raw_k = inputs.get("k")
-            if raw_k is None:
-                raw_k = inputs.get("top_k")
-            k_value = coerce_int(raw_k)
-            if k_value is not None:
-                entry["k"] = k_value
-            if tool_name == SEARCH_TOOL:
-                entry["search_args"] = json_safe(dict(inputs))
+        if isinstance(inputs, Mapping) and tool_name == SEARCH_TOOL:
+            entry["search_args"] = json_safe(dict(inputs))
         self._pending_tool_entries[run_id] = entry
 
     async def on_tool_end(
@@ -478,7 +440,7 @@ class EvalCaptureCallback(AsyncCallbackHandler):
         tags: list[str] | None = None,
         **kwargs: Any,  # noqa: ANN401
     ) -> None:
-        """Record failures for amenity/service query tools when possible.
+        """Record a failed tool call's error in its tool-summary entry.
 
         Args:
             error: Error raised by the tool.
@@ -498,7 +460,7 @@ class EvalCaptureCallback(AsyncCallbackHandler):
 
     def _capture_search_rooms(
         self,
-        output: SearchRoomsOutput | Mapping[str, object],
+        output: Mapping[str, object],
         base_entry: dict[str, Any] | None = None,
     ) -> None:
         """Capture a compact search_rooms summary, including a one-room sample.
@@ -516,7 +478,7 @@ class EvalCaptureCallback(AsyncCallbackHandler):
         summary["status"] = payload.status or summary.get("status") or "ok"
         summary["matching_count"] = payload.matching_count
         if isinstance(payload.rooms, list) and payload.rooms:
-            summary["rows"] = _compact_rows(payload.rooms, max_rows=1)
+            summary["rows"] = _compact_rows(payload.rooms)
         if payload.error:
             summary["error"] = payload.error
         if payload.error_kind:
@@ -549,7 +511,7 @@ class EvalCaptureCallback(AsyncCallbackHandler):
     def _capture_propose(
         self,
         tool_name: str,
-        output: ProposeOutput | Mapping[str, object],
+        output: Mapping[str, object],
         base_entry: dict[str, Any] | None = None,
     ) -> None:
         """Capture a compact propose_* summary: status, proposal id, error.
@@ -561,14 +523,9 @@ class EvalCaptureCallback(AsyncCallbackHandler):
             base_entry: Optional base entry with input previews.
 
         """
-        if isinstance(output, ProposeOutput):
-            payload = output
-        elif isinstance(output, Mapping):
-            try:
-                payload = ProposeOutput.model_validate(dict(output))
-            except ValidationError:
-                return
-        else:
+        try:
+            payload = ProposeOutput.model_validate(dict(output))
+        except ValidationError:
             return
         summary = dict(base_entry or {})
         summary["tool"] = tool_name

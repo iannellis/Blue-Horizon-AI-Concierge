@@ -1,6 +1,6 @@
 """Tests for eval/evaluators/_info_references.py.
 
-Covers pure helpers (_normalize_text, _split_expected_reference,
+Covers pure helpers (_normalize_text, split_reference_snippets,
 _build_reference_candidate_text, _reference_subset_match) and the
 end-to-end eval_info_reference_subset() function via minimal mock objects.
 """
@@ -16,8 +16,8 @@ from eval.evaluators._info_references import (
     _build_reference_candidate_text,
     _normalize_text,
     _reference_subset_match,
-    _split_expected_reference,
     eval_info_reference_subset,
+    split_reference_snippets,
 )
 from eval.models import TurnOutput
 
@@ -46,16 +46,11 @@ def _make_run(turn_outputs: list[dict[str, Any]]) -> Run:
     return cast("Run", SimpleNamespace(outputs={"turn_outputs": turn_outputs}))
 
 
-def _make_example(
-    turns: list[dict[str, Any]],
-    *,
-    reference_answers: list[Any] | None = None,
-) -> Example:
+def _make_example(turns: list[dict[str, Any]]) -> Example:
     """Build a minimal example-like object.
 
     Args:
         turns: Per-turn input dicts, each optionally containing a reference field.
-        reference_answers: Optional top-level reference answer list.
 
     Returns:
         Example: A `SimpleNamespace` with an `inputs` attribute, cast to
@@ -63,10 +58,7 @@ def _make_example(
         attribute off it.
 
     """
-    inputs: dict[str, Any] = {"turns": turns}
-    if reference_answers is not None:
-        inputs["reference_answers"] = reference_answers
-    return cast("Example", SimpleNamespace(inputs=inputs))
+    return cast("Example", SimpleNamespace(inputs={"turns": turns}))
 
 
 def _make_cfg(
@@ -130,39 +122,39 @@ class TestNormalizeText:
 
 
 # ---------------------------------------------------------------------------
-# _split_expected_reference
+# split_reference_snippets
 # ---------------------------------------------------------------------------
 
 
 class TestSplitExpectedReference:
-    """_split_expected_reference splits on ' | ' and strips whitespace."""
+    """split_reference_snippets splits on ' | ' and strips whitespace."""
 
     def test_empty_string_returns_empty_list(self) -> None:
         """An empty string produces no snippets."""
-        assert _split_expected_reference("") == []
+        assert split_reference_snippets("") == []
 
     def test_single_snippet(self) -> None:
         """A reference with no separator returns a single-element list."""
-        assert _split_expected_reference("pool open 9am") == ["pool open 9am"]
+        assert split_reference_snippets("pool open 9am") == ["pool open 9am"]
 
     def test_two_snippets(self) -> None:
         """A ' | '-separated reference is split into two parts."""
-        result = _split_expected_reference("pool open 9am | spa requires booking")
+        result = split_reference_snippets("pool open 9am | spa requires booking")
         assert result == ["pool open 9am", "spa requires booking"]
 
     def test_three_snippets(self) -> None:
         """Three-part references split correctly."""
-        result = _split_expected_reference("a | b | c")
+        result = split_reference_snippets("a | b | c")
         assert result == ["a", "b", "c"]
 
     def test_whitespace_only_parts_filtered(self) -> None:
         """Parts that are entirely whitespace are dropped."""
-        result = _split_expected_reference("  | valid snippet |   ")
+        result = split_reference_snippets("  | valid snippet |   ")
         assert result == ["valid snippet"]
 
     def test_strips_surrounding_whitespace_from_parts(self) -> None:
         """Each part has leading/trailing whitespace stripped."""
-        result = _split_expected_reference("  first  |  second  ")
+        result = split_reference_snippets("  first  |  second  ")
         assert result == ["first", "second"]
 
 
@@ -334,22 +326,6 @@ class TestEvalInfoReferenceSubset:
         results = eval_info_reference_subset(run, example, cfg=cfg)
         scores = {r["key"]: r.get("score") for r in results}
         assert scores.get("info_reference_subset_pass_rate") == 0.5  # noqa: PLR2004
-
-    def test_reference_from_reference_answers_list(self) -> None:
-        """reference_answers top-level list is used when turn has no reference."""
-        snippet = "breakfast 7am"
-        run = _make_run([{
-            "contexts_used": [f"Breakfast served from {snippet}."],
-            "assistant_text": "yes",
-        }])
-        example = _make_example(
-            [{"user": "breakfast?"}],
-            reference_answers=[snippet],
-        )
-        cfg = _make_cfg()
-        results = eval_info_reference_subset(run, example, cfg=cfg)
-        scores = {r["key"]: r.get("score") for r in results}
-        assert scores.get("info_reference_subset_pass_rate") == 1.0
 
     def test_pipe_separated_reference_all_must_match(self) -> None:
         """All ' | '-separated snippets must be present to pass."""

@@ -49,7 +49,7 @@ def get_example_turns(example: Example) -> list[ExampleTurn]:
 def rag_extract_turn_inputs(
     run: Run,
     example: Example,
-) -> tuple[list[TurnOutput], list[ExampleTurn], list[object]]:
+) -> tuple[list[TurnOutput], list[ExampleTurn]]:
     """Extract turn data from run outputs and example inputs.
 
     Args:
@@ -57,45 +57,46 @@ def rag_extract_turn_inputs(
         example: LangSmith example object containing dataset turns.
 
     Returns:
-        Tuple of (turn_outputs, example_turns, reference_answers).
+        Tuple of (turn_outputs, example_turns).
 
     """
-    turn_outputs = iter_turn_outputs(run)
-    example_turns = get_example_turns(example)
-
-    inputs = example.inputs or {}
-    reference_answers = inputs.get("reference_answers") or []
-    if not isinstance(reference_answers, list):
-        reference_answers = []
-
-    return turn_outputs, example_turns, reference_answers
+    return iter_turn_outputs(run), get_example_turns(example)
 
 
 def rag_extract_reference(
     example_turn: ExampleTurn,
-    reference_answers: list[object],
-    index: int,
     max_chars: int,
 ) -> str | None:
     """Extract a reference answer for a turn if available.
 
     Args:
         example_turn: Parsed example turn, potentially carrying a reference.
-        reference_answers: Optional list of reference answers from example inputs.
-        index: Turn index used to lookup reference list entries.
         max_chars: Maximum length for the reference string.
 
     Returns:
         Truncated reference string if available, otherwise None.
 
     """
-    reference: object = example_turn.reference
-    if reference is None and index < len(reference_answers):
-        reference = reference_answers[index]
-    if reference is None:
+    if example_turn.reference is None:
         return None
-    text = truncate(reference, max_chars)
+    text = truncate(example_turn.reference, max_chars)
     return text or None
+
+
+def split_reference_snippets(reference: str) -> list[str]:
+    """Split a reference string into its expected snippets.
+
+    Snippets are written ``" | "``-separated in the datasets; the spaces keep
+    a bare ``|`` inside prose from splitting a snippet.
+
+    Args:
+        reference: Reference string containing one or more snippets.
+
+    Returns:
+        List of non-empty, stripped snippet strings.
+
+    """
+    return [snippet.strip() for snippet in reference.split(" | ") if snippet.strip()]
 
 
 async def call_judge_llm_structured[T: BaseModel](

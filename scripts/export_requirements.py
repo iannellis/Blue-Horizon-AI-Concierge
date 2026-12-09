@@ -1,9 +1,10 @@
 """Regenerate the pinned ``requirements.txt`` files used for deployment and CI.
 
-``deploy/requirements.txt`` and ``eval/requirements.txt`` are plain
+``deploy/requirements.txt`` and ``mcp_server/requirements.txt`` are plain
 pip-installable dependency lists exported from ``uv.lock`` -- they are what
-``Dockerfile`` and the CI eval job actually install from, not
-``pyproject.toml`` directly. Historically these were produced with
+``Dockerfile`` and Prefect Horizon actually install from, not
+``pyproject.toml`` directly. CI exports its own list at run time with the
+same flags, so nothing is committed for it. Historically these were produced with
 ``poetry export --with ui`` / ``--with ui,eval``, which never emitted the
 root project package itself, regardless of Poetry's package-mode setting.
 
@@ -51,10 +52,6 @@ class RequirementsTarget:
 REQUIREMENTS_TARGETS = (
     # Mirrors the old `poetry export --with ui`.
     RequirementsTarget(groups=("ui",), output_path=Path("deploy/requirements.txt")),
-    # Installed by CI. `mcp` lets the db_integration tests import the MCP server.
-    RequirementsTarget(
-        groups=("ui", "eval", "mcp"), output_path=Path("eval/requirements.txt"),
-    ),
     # Installed by Prefect Horizon for the MCP server.
     RequirementsTarget(
         groups=("mcp",), output_path=Path("mcp_server/requirements.txt"),

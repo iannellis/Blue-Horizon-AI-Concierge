@@ -126,28 +126,11 @@ class TestTurnOutput:
 
 
 class TestExampleTurn:
-    """ExampleTurn resolves the reference alias chain and typed labels."""
+    """ExampleTurn parses its reference and typed labels."""
 
     def test_reference_direct_key(self) -> None:
         """The 'reference' key populates .reference directly."""
         turn = ExampleTurn.model_validate({"reference": "R1"})
-        assert turn.reference == "R1"
-
-    def test_reference_falls_back_to_expected_answer(self) -> None:
-        """Legacy 'expected_answer' key populates .reference when present."""
-        turn = ExampleTurn.model_validate({"expected_answer": "R2"})
-        assert turn.reference == "R2"
-
-    def test_reference_falls_back_to_ground_truth(self) -> None:
-        """Legacy 'ground_truth' key populates .reference when present."""
-        turn = ExampleTurn.model_validate({"ground_truth": "R3"})
-        assert turn.reference == "R3"
-
-    def test_reference_key_wins_when_multiple_present(self) -> None:
-        """'reference' takes precedence over the legacy aliases."""
-        turn = ExampleTurn.model_validate(
-            {"reference": "R1", "expected_answer": "R2", "ground_truth": "R3"},
-        )
         assert turn.reference == "R1"
 
     def test_reference_absent_is_none(self) -> None:

@@ -6,7 +6,7 @@ JSON file.  Exits with code 0 when all checks pass, 1 when any fail.
 
 Usage::
 
-    python eval/ci_check.py <results.jsonl> [--baseline PATH]
+    python -m eval.ci_check <results.jsonl> [--baseline PATH]
 
 """
 
@@ -24,7 +24,7 @@ from typing import Any
 from eval._result_utils import (
     compute_latency_summary,
     format_latency_table,
-    normalize_feedback,
+    iter_result_rows,
 )
 from eval._utils import coerce_float
 
@@ -83,8 +83,8 @@ def _parse_args() -> argparse.Namespace:
 def _collect_scores(results_path: Path) -> dict[str, list[float]]:
     """Parse results.jsonl and collect numeric scores per metric.
 
-    Each line in the file is a JSON object representing one evaluated case.
-    Feedback items are stored as lists of ``[key, value]`` pairs.  Only
+    Each line in the file is a JSON object representing one evaluated case,
+    whose ``evaluators`` field maps each metric key to its payload.  Only
     finite numeric ``score`` values are collected (see
     ``eval._utils.coerce_float``); keys the baseline does not name are
     collected too but never read.
@@ -97,17 +97,11 @@ def _collect_scores(results_path: Path) -> dict[str, list[float]]:
 
     """
     scores: dict[str, list[float]] = defaultdict(list)
-    with results_path.open(encoding="utf-8") as fh:
-        for raw_line in fh:
-            stripped = raw_line.strip()
-            if not stripped:
-                continue
-            case = json.loads(stripped)
-            feedback = normalize_feedback(case.get("evaluators", {}))
-            for key, payload in feedback.items():
-                score = coerce_float(payload.get("score"))
-                if score is not None:
-                    scores[key].append(score)
+    for row in iter_result_rows(results_path):
+        for key, payload in row.get("evaluators", {}).items():
+            score = coerce_float(payload.get("score"))
+            if score is not None:
+                scores[key].append(score)
     return dict(scores)
 
 

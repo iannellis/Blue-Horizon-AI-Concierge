@@ -29,6 +29,13 @@ from typing import Any
 
 import httpx2
 from dotenv import load_dotenv
+from tenacity import (
+    AsyncRetrying,
+    before_sleep_log,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_fixed,
+)
 
 from eval.config import NeonConfig
 
@@ -162,30 +169,47 @@ async def _restore_branch(  # noqa: PLR0913
     """
     url = f"{_BASE_URL}/projects/{project_id}/branches/{branch_id}/restore"
     body: dict[str, str] = {"source_branch_id": parent_id}
-    for attempt in range(lock_retry_attempts):
+    async def post_restore() -> httpx2.Response:
+        """POST the restore request.
+
+        Returns:
+            The accepted (2xx) response.
+
+        """
         response = await client.post(url, json=body)
-        if response.status_code != _HTTP_LOCKED:
-            response.raise_for_status()
-            await _wait_for_operations(
-                client,
-                project_id,
-                response.json().get("operations", []),
-                poll_interval_s=operation_poll_interval_s,
-                timeout_s=operation_poll_timeout_s,
-            )
-            return
-        is_last_attempt = attempt >= lock_retry_attempts - 1
-        if is_last_attempt:
-            response.raise_for_status()
-            return
-        _log.warning(
-            "Neon branch %r is locked (attempt %d/%d); waiting %.0fs.",
-            branch_id,
-            attempt + 1,
-            lock_retry_attempts,
-            lock_retry_delay_s,
-        )
-        await asyncio.sleep(lock_retry_delay_s)
+        response.raise_for_status()
+        return response
+
+    response = await AsyncRetrying(
+        retry=retry_if_exception(_is_branch_locked),
+        stop=stop_after_attempt(lock_retry_attempts),
+        wait=wait_fixed(lock_retry_delay_s),
+        before_sleep=before_sleep_log(_log, logging.WARNING),
+        reraise=True,
+    )(post_restore)
+    await _wait_for_operations(
+        client,
+        project_id,
+        response.json().get("operations", []),
+        poll_interval_s=operation_poll_interval_s,
+        timeout_s=operation_poll_timeout_s,
+    )
+
+
+def _is_branch_locked(exc: BaseException) -> bool:
+    """Report whether an exception is Neon's HTTP 423 "branch locked" response.
+
+    Args:
+        exc: The exception raised by the restore request.
+
+    Returns:
+        ``True`` for an ``HTTPStatusError`` with status 423.
+
+    """
+    return (
+        isinstance(exc, httpx2.HTTPStatusError)
+        and exc.response.status_code == _HTTP_LOCKED
+    )
 
 
 async def _wait_for_operations(
@@ -297,5 +321,4 @@ async def _main() -> None:
 
 
 if __name__ == "__main__":
-    # psycopg's async mode rejects the Proactor loop Windows uses by default.
-    asyncio.run(_main(), loop_factory=asyncio.SelectorEventLoop)
+    asyncio.run(_main())

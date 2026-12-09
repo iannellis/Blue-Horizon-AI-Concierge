@@ -263,10 +263,7 @@ database. A success here means the harness's confirm committed, never what the a
 reply said, so reconciliation checks the harness's bookkeeping against the database as
 much as it checks the agent.
 
-## Transient SSL warnings
-
-An occasional "SSL connection closed" warning appears right after a Neon branch reset,
-and is retried automatically by design. It is self-healing and not a failure.
+## Failure log
 
 `stress_failures.jsonl` flags any `search_rooms` call that returned an error, which is
 not the same thing as a connectivity failure. A correctly-refused conflict is not a

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from langsmith.evaluation.evaluator import EvaluationResult
 
 from eval._result_utils import (
+    SummaryContext,
     build_results_row,
     compute_latency_summary,
     format_latency_table,
@@ -93,6 +94,27 @@ def _as_dict(value: object) -> dict[str, object]:
         msg = f"Expected a dict, got {type(value).__name__}"
         raise TypeError(msg)
     return value
+
+
+def _context(metadata: dict[str, str] | None = None) -> SummaryContext:
+    """Build the run context `summarize_results` reads.
+
+    Args:
+        metadata: Optional run metadata.
+
+    Returns:
+        A `SummaryContext` with fixed fields.
+
+    """
+    return SummaryContext(
+        experiment_name="demo",
+        dataset_name="dataset",
+        max_concurrency=4,
+        started_at=datetime(2026, 3, 1, tzinfo=UTC),
+        finished_at=datetime(2026, 3, 1, 0, 5, tzinfo=UTC),
+        upload_results=False,
+        metadata=metadata or {},
+    )
 
 
 class TestIterResultRows:
@@ -253,15 +275,7 @@ class TestSummarizeResults:
                 "error": None,
             },
         ]
-        context = SimpleNamespace(
-            experiment_name="demo",
-            dataset_name="dataset",
-            max_concurrency=4,
-            started_at=datetime(2026, 3, 1, tzinfo=UTC),
-            finished_at=datetime(2026, 3, 1, 0, 5, tzinfo=UTC),
-            upload_results=False,
-            metadata={"git_commit": "abc123"},
-        )
+        context = _context({"git_commit": "abc123"})
 
         summary = summarize_results(rows, context)
         case_summary = _as_dict(summary["case_based_summary"])
@@ -322,15 +336,7 @@ class TestSummarizeResults:
                 "error": None,
             },
         ]
-        context = SimpleNamespace(
-            experiment_name="demo",
-            dataset_name="dataset",
-            max_concurrency=4,
-            started_at=datetime(2026, 3, 1, tzinfo=UTC),
-            finished_at=datetime(2026, 3, 1, 0, 5, tzinfo=UTC),
-            upload_results=False,
-            metadata={},
-        )
+        context = _context()
 
         summary = summarize_results(rows, context)
         case_summary = _as_dict(summary["case_based_summary"])
@@ -379,15 +385,7 @@ class TestSummarizeResults:
                 "error": None,
             },
         ]
-        context = SimpleNamespace(
-            experiment_name="demo",
-            dataset_name="dataset",
-            max_concurrency=4,
-            started_at=datetime(2026, 3, 1, tzinfo=UTC),
-            finished_at=datetime(2026, 3, 1, 0, 5, tzinfo=UTC),
-            upload_results=False,
-            metadata={},
-        )
+        context = _context()
 
         summary = summarize_results(rows, context)
         case_summary = _as_dict(summary["case_based_summary"])
@@ -406,43 +404,13 @@ class TestSummarizeResults:
 class TestComputeLatencySummary:
     """compute_latency_summary() reads normalized persisted feedback."""
 
-    def test_latency_summary_parses_persisted_feedback_items(
+    def test_latency_summary_quantiles_and_all_entry(
         self,
         tmp_path: Path,
     ) -> None:
-        """Latency quantiles are computed from persisted ``latency_per_turn`` data."""
+        """Per-route quantiles come from persisted data; ``all`` pools, prints last."""
         expected_booking_p50 = 15.0
         expected_info_p95 = 5.0
-        results_path = tmp_path / "results.jsonl"
-        row = {
-            "evaluators": _persisted_evaluators(
-                _feedback_item(
-                    "latency_per_turn",
-                    value=json.dumps(
-                        [
-                            {"route": "booking", "latency_ms": 10.0},
-                            {"route": "booking", "latency_ms": 20.0},
-                            {"route": "info", "latency_ms": 5.0},
-                        ],
-                    ),
-                ),
-            ),
-        }
-        results_path.write_text(f"{json.dumps(row)}\n", encoding="utf-8")
-
-        summary = compute_latency_summary(results_path)
-        quantiles = _as_dict(summary["latency_quantiles_ms"])
-        booking_quantiles = _as_dict(quantiles["booking"])
-        info_quantiles = _as_dict(quantiles["info"])
-
-        assert booking_quantiles["p50_ms"] == expected_booking_p50
-        assert info_quantiles["p95_ms"] == expected_info_p95
-
-    def test_latency_summary_includes_all_routes_entry(
-        self,
-        tmp_path: Path,
-    ) -> None:
-        """An ``all`` entry pools every turn, and the table prints it last."""
         expected_all_p50 = 10.0
         results_path = tmp_path / "results.jsonl"
         row = {
@@ -463,8 +431,9 @@ class TestComputeLatencySummary:
 
         summary = compute_latency_summary(results_path)
         quantiles = _as_dict(summary["latency_quantiles_ms"])
-        all_quantiles = _as_dict(quantiles["all"])
         table_rows = format_latency_table(summary).strip().splitlines()
 
-        assert all_quantiles["p50_ms"] == expected_all_p50
+        assert _as_dict(quantiles["booking"])["p50_ms"] == expected_booking_p50
+        assert _as_dict(quantiles["info"])["p95_ms"] == expected_info_p95
+        assert _as_dict(quantiles["all"])["p50_ms"] == expected_all_p50
         assert table_rows[-1].split()[0] == "all"

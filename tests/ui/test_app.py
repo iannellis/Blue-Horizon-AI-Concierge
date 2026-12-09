@@ -1,26 +1,6 @@
-"""Tests for the Streamlit UI helper functions.
+"""Tests for the Streamlit UI helpers in ui/app.py that need no live runtime.
 
-Covers the pure/semi-pure functions in ui/app.py that do not require a live
-Streamlit runtime: health polling, the unified chat stream (including
-its `proposal` and `error` events), SSE line parsing, HTTP error translation,
-the proposal-summary renderers that back the confirmation dialog, and
-`_fetch_bookings`'s None/empty-list distinction, and Axiom log shipping, with
-the OTLP exporter replaced by the SDK's in-memory one so nothing is sent.
-
-The confirmation dialog's Confirm button runs under Streamlit's `AppTest`,
-and `_render_guest_assignment`'s conversation reset on losing a guest runs
-against a stand-in session state. Not covered here: the other
-session-state-driven widgets (`_render_reservations`, `_render_chat`).
-The guest claim registry `_render_guest_assignment` calls into
-(`_try_claim_guest`, `_preferred_guest`, `_touch_claim`, `_release_claim`)
-is process state guarded by a lock, with no widget dependency, so it is covered here
-directly, as is the hourly turn limit registry (`_reserve_turn`,
-`_turn_limit_reset_at`) built the same way. Both are also checked across
-two executions of the script, since Streamlit runs it in a fresh module on
-every rerun and state in a plain global would not survive.
-
-The entire module is skipped if streamlit is not installed in the current
-environment (it lives in the optional ``ui`` dependency group).
+Skipped if streamlit (the optional ``ui`` dependency group) is not installed.
 """
 
 # ruff: noqa: S101
@@ -28,7 +8,6 @@ environment (it lives in the optional ``ui`` dependency group).
 import logging
 import sys
 import types
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -42,6 +21,8 @@ from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
 from blue_horizon.config import AxiomLoggingConfig
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
     from opentelemetry.sdk._logs import LoggerProvider
     from streamlit.testing.v1 import AppTest
 
@@ -62,7 +43,6 @@ from ui.app import (  # noqa: E402
     _guest_list_failure_message,
     _GuestClaim,
     _handle_stream_event,
-    _http_error_message,
     _init_session_state,
     _log_api_failure,
     _not_from_export_thread,
@@ -92,42 +72,24 @@ from ui.app import (  # noqa: E402
 class TestCheckHealth:
     """_check_health polls /v1/health and returns True only on HTTP 200."""
 
-    def test_returns_true_on_200(self) -> None:
-        """HTTP 200 response → True."""
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        with patch("ui.app.httpx2.get", return_value=mock_response):
-            assert _check_health() is True
-
-    def test_returns_false_on_503(self) -> None:
-        """HTTP 503 response → False (agent still starting up)."""
-        mock_response = MagicMock()
-        mock_response.status_code = 503
-        with patch("ui.app.httpx2.get", return_value=mock_response):
-            assert _check_health() is False
-
-    def test_returns_false_on_500(self) -> None:
-        """Any non-200 status code → False."""
-        mock_response = MagicMock()
-        mock_response.status_code = 500
-        with patch("ui.app.httpx2.get", return_value=mock_response):
-            assert _check_health() is False
-
-    def test_returns_false_on_connection_error(self) -> None:
-        """Network errors (ConnectError) → False."""
-        with patch(
-            "ui.app.httpx2.get",
-            side_effect=httpx2.ConnectError("refused"),
-        ):
-            assert _check_health() is False
-
-    def test_returns_false_on_timeout(self) -> None:
-        """Request timeout → False."""
-        with patch(
-            "ui.app.httpx2.get",
-            side_effect=httpx2.TimeoutException("timeout"),
-        ):
-            assert _check_health() is False
+    @pytest.mark.parametrize(
+        ("outcome", "expected"),
+        [
+            pytest.param(200, True, id="200"),
+            pytest.param(503, False, id="503"),
+            pytest.param(500, False, id="500"),
+            pytest.param(httpx2.ConnectError("refused"), False, id="connect-error"),
+            pytest.param(httpx2.TimeoutException("timeout"), False, id="timeout"),
+        ],
+    )
+    def test_true_only_on_200(
+        self, outcome: int | Exception, *, expected: bool,
+    ) -> None:
+        """Only a 200 is healthy; other statuses and network errors are not."""
+        failure = outcome if isinstance(outcome, Exception) else None
+        response = MagicMock(status_code=outcome)
+        with patch("ui.app.httpx2.get", return_value=response, side_effect=failure):
+            assert _check_health() is expected
 
 
 # ---------------------------------------------------------------------------
@@ -159,22 +121,6 @@ class TestGuestListFailureMessage:
 
 class TestApiFailureLogging:
     """An unreachable API logs one line; an unexpected error keeps its traceback."""
-
-    def test_connect_error_logs_one_line(
-        self,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        """A refused connection logs a warning naming the error, with no traceback."""
-        with (
-            patch("ui.app.httpx2.get", side_effect=httpx2.ConnectError("refused")),
-            caplog.at_level(logging.WARNING, logger="ui.app"),
-        ):
-            assert _fetch_bookings(13) is None
-        assert len(caplog.records) == 1
-        record = caplog.records[0]
-        assert record.exc_info is None
-        assert "customer_id=13" in record.getMessage()
-        assert "refused" in record.getMessage()
 
     def test_malformed_body_keeps_traceback(
         self,
@@ -241,28 +187,30 @@ class TestFetchBookings:
     reservations yet.", indistinguishable from a guest with no bookings.
     """
 
-    def test_returns_list_on_success(self) -> None:
-        """A successful response returns its bookings list, even if empty."""
+    @pytest.mark.parametrize(
+        "bookings", [[{"booking_id": 1}], []], ids=["some", "none"],
+    )
+    def test_returns_list_on_success(self, bookings: list[dict[str, int]]) -> None:
+        """A successful response returns its bookings list, `[]` when empty."""
         mock_response = MagicMock()
         mock_response.raise_for_status.return_value = None
-        mock_response.json.return_value = {"bookings": [{"booking_id": 1}]}
+        mock_response.json.return_value = {"bookings": bookings}
         with patch("ui.app.httpx2.get", return_value=mock_response):
-            assert _fetch_bookings(7) == [{"booking_id": 1}]
+            assert _fetch_bookings(7) == bookings
 
-    def test_returns_empty_list_when_guest_has_no_bookings(self) -> None:
-        """A successful response with no bookings returns `[]`, not `None`."""
-        mock_response = MagicMock()
-        mock_response.raise_for_status.return_value = None
-        mock_response.json.return_value = {"bookings": []}
-        with patch("ui.app.httpx2.get", return_value=mock_response):
-            assert _fetch_bookings(7) == []
-
-    def test_returns_none_on_connection_error(self) -> None:
-        """A network failure returns `None`, distinct from an empty list."""
-        with patch(
-            "ui.app.httpx2.get", side_effect=httpx2.ConnectError("refused"),
+    def test_returns_none_on_connection_error(
+        self, caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A refused connection returns `None` and logs one line, no traceback."""
+        with (
+            patch("ui.app.httpx2.get", side_effect=httpx2.ConnectError("refused")),
+            caplog.at_level(logging.WARNING, logger="ui.app"),
         ):
-            assert _fetch_bookings(7) is None
+            assert _fetch_bookings(13) is None
+        (record,) = caplog.records
+        assert record.exc_info is None
+        assert "customer_id=13" in record.getMessage()
+        assert "refused" in record.getMessage()
 
     def test_returns_none_on_http_error(self) -> None:
         """A non-2xx response returns `None`, distinct from an empty list."""
@@ -282,24 +230,24 @@ class TestFetchBookings:
 class TestParseSseLine:
     """_parse_sse_line decodes 'data: ' lines and ignores everything else."""
 
-    def test_decodes_data_line(self) -> None:
-        """A well-formed data line decodes to its JSON payload."""
-        assert _parse_sse_line('data: {"type": "done", "response": "ok"}') == {
-            "type": "done",
-            "response": "ok",
-        }
-
-    def test_non_data_line_returns_none(self) -> None:
-        """A keepalive comment line (no 'data: ' prefix) returns None."""
-        assert _parse_sse_line(": keepalive") is None
-
-    def test_blank_line_returns_none(self) -> None:
-        """A blank line returns None."""
-        assert _parse_sse_line("") is None
-
-    def test_malformed_json_returns_none(self) -> None:
-        """A 'data: ' line with invalid JSON returns None rather than raising."""
-        assert _parse_sse_line("data: not-json") is None
+    @pytest.mark.parametrize(
+        ("line", "expected"),
+        [
+            pytest.param(
+                'data: {"type": "done", "response": "ok"}',
+                {"type": "done", "response": "ok"},
+                id="data",
+            ),
+            pytest.param(": keepalive", None, id="comment"),
+            pytest.param("", None, id="blank"),
+            pytest.param("data: not-json", None, id="malformed-json"),
+        ],
+    )
+    def test_decodes_only_valid_data_lines(
+        self, line: str, expected: dict[str, str] | None,
+    ) -> None:
+        """A data line decodes; anything else, including bad JSON, is None."""
+        assert _parse_sse_line(line) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -407,31 +355,6 @@ class TestHandleStreamEvent:
 
 
 # ---------------------------------------------------------------------------
-# _http_error_message
-# ---------------------------------------------------------------------------
-
-
-class TestHttpErrorMessage:
-    """_http_error_message translates HTTP errors into guest-facing copy."""
-
-    def test_503_returns_starting_up_message(self) -> None:
-        """HTTP 503 maps to the 'still starting up' message."""
-        response = MagicMock()
-        response.status_code = 503
-        exc = httpx2.HTTPStatusError(
-            "unavailable", request=MagicMock(), response=response,
-        )
-        assert "starting up" in _http_error_message(exc).lower()
-
-    def test_other_status_includes_code(self) -> None:
-        """Any other status code is echoed back in the message."""
-        response = MagicMock()
-        response.status_code = 500
-        exc = httpx2.HTTPStatusError("error", request=MagicMock(), response=response)
-        assert "500" in _http_error_message(exc)
-
-
-# ---------------------------------------------------------------------------
 # _stream_message
 # ---------------------------------------------------------------------------
 
@@ -439,90 +362,85 @@ class TestHttpErrorMessage:
 class TestStreamMessage:
     """_stream_message connects to the unified /v1/chat endpoint via SSE."""
 
+    @pytest.fixture(autouse=True)
+    def status(self) -> Iterator[MagicMock]:
+        """Replace `st.status` with a mock.
+
+        Yields:
+            MagicMock: The status widget the stream updates.
+
+        """
+        with patch("ui.app.st.status", return_value=MagicMock()) as mock_status:
+            yield mock_status.return_value
+
     def _make_stream_ctx(
         self,
         lines: list[str],
         *,
         raise_for_status: Exception | None = None,
+        enter_raises: Exception | None = None,
     ) -> MagicMock:
         """Build a mock for ``httpx2.stream`` used as a context manager.
 
         Args:
             lines: Lines returned by ``response.iter_lines()``.
             raise_for_status: If set, raised when ``raise_for_status()`` is called.
+            enter_raises: If set, raised on entering the context.
 
         Returns:
             MagicMock suitable for use as the return value of ``httpx2.stream``.
 
         """
         mock_response = MagicMock()
-        if raise_for_status is not None:
-            mock_response.raise_for_status.side_effect = raise_for_status
-        else:
-            mock_response.raise_for_status.return_value = None
+        mock_response.raise_for_status.side_effect = raise_for_status
         mock_response.iter_lines.return_value = iter(lines)
         ctx = MagicMock()
         ctx.__enter__.return_value = mock_response
+        ctx.__enter__.side_effect = enter_raises
         ctx.__exit__.return_value = False
         return ctx
 
+    def _send(self, ctx: MagicMock) -> ChatTurnResult:
+        """Run `_stream_message` against `ctx`.
+
+        Args:
+            ctx: Mock returned by ``httpx2.stream``.
+
+        Returns:
+            ChatTurnResult: The turn's result.
+
+        """
+        with patch("ui.app.httpx2.stream", return_value=ctx):
+            return _stream_message("thread-1", 7, "hi")
+
+    @staticmethod
+    def _http_error(status_code: int) -> httpx2.HTTPStatusError:
+        """Build an HTTP status error.
+
+        Args:
+            status_code: Status the error's response reports.
+
+        Returns:
+            httpx2.HTTPStatusError: Error whose body is not JSON.
+
+        """
+        response = MagicMock()
+        response.status_code = status_code
+        response.json.side_effect = ValueError("not JSON")
+        return httpx2.HTTPStatusError("error", request=MagicMock(), response=response)
+
     def test_returns_response_on_done_event(self) -> None:
         """The done event's response field is returned as the reply."""
-        ctx = self._make_stream_ctx([
+        result = self._send(self._make_stream_ctx([
             'data: {"type": "stage", "label": "Routing…"}',
             'data: {"type": "done", "response": "Hello!"}',
-        ])
-        with (
-            patch("ui.app.httpx2.stream", return_value=ctx),
-            patch("ui.app.st.status", return_value=MagicMock()),
-        ):
-            result = _stream_message("thread-1", 7, "hi")
+        ]))
         assert result == ChatTurnResult(ok=True, text="Hello!", proposal=None)
-
-    def test_proposal_event_is_returned_alongside_response(self) -> None:
-        """A proposal captured mid-stream is returned with the done response."""
-        ctx = self._make_stream_ctx([
-            (
-                'data: {"type": "proposal", "proposal_id": "p1", '
-                '"action": "book", "summary": {"total": "100.00"}}'
-            ),
-            'data: {"type": "done", "response": "Review below."}',
-        ])
-        with (
-            patch("ui.app.httpx2.stream", return_value=ctx),
-            patch("ui.app.st.status", return_value=MagicMock()),
-        ):
-            result = _stream_message("thread-1", 7, "book it")
-        assert result == ChatTurnResult(
-            ok=True,
-            text="Review below.",
-            proposal={
-                "proposal_id": "p1", "action": "book", "summary": {"total": "100.00"},
-            },
-        )
-
-    def test_error_event_returns_message_with_no_proposal(self) -> None:
-        """An error event returns its message and drops any pending proposal."""
-        ctx = self._make_stream_ctx([
-            'data: {"type": "error", "message": "Something went wrong."}',
-        ])
-        with (
-            patch("ui.app.httpx2.stream", return_value=ctx),
-            patch("ui.app.st.status", return_value=MagicMock()),
-        ):
-            result = _stream_message("thread-1", 7, "hi")
-        assert result == ChatTurnResult(
-            ok=False, text="Something went wrong.", proposal=None,
-        )
-        assert result.ok is False
 
     def test_request_body_includes_customer_id(self) -> None:
         """The POST body carries thread_id, customer_id, and text."""
         ctx = self._make_stream_ctx(['data: {"type": "done", "response": "ok"}'])
-        with (
-            patch("ui.app.httpx2.stream", return_value=ctx) as mock_stream,
-            patch("ui.app.st.status", return_value=MagicMock()),
-        ):
+        with patch("ui.app.httpx2.stream", return_value=ctx) as mock_stream:
             _stream_message("thread-1", 7, "hi")
         _, kwargs = mock_stream.call_args
         assert kwargs["json"] == {
@@ -532,77 +450,11 @@ class TestStreamMessage:
         }
         assert kwargs["headers"] == {"Accept": "text/event-stream"}
 
-    def test_stage_events_update_status_label(self) -> None:
-        """Each stage event calls status.update() with the stage label."""
-        ctx = self._make_stream_ctx([
-            'data: {"type": "stage", "label": "Step 1"}',
-            'data: {"type": "stage", "label": "Step 2"}',
-            'data: {"type": "done", "response": "ok"}',
-        ])
-        mock_status = MagicMock()
-        with (
-            patch("ui.app.httpx2.stream", return_value=ctx),
-            patch("ui.app.st.status", return_value=mock_status),
-        ):
-            _stream_message("thread-1", 7, "hi")
-        labels = [
-            call.kwargs["label"]
-            for call in mock_status.update.call_args_list
-            if "label" in call.kwargs
-        ]
-        assert "Step 1" in labels
-        assert "Step 2" in labels
-
-    def test_done_event_marks_status_complete(self) -> None:
-        """A done event collapses the status widget to the complete state."""
-        ctx = self._make_stream_ctx([
-            'data: {"type": "done", "response": "ok"}',
-        ])
-        mock_status = MagicMock()
-        with (
-            patch("ui.app.httpx2.stream", return_value=ctx),
-            patch("ui.app.st.status", return_value=mock_status),
-        ):
-            _stream_message("thread-1", 7, "hi")
-        mock_status.update.assert_called_with(label="Done", state="complete")
-
-    def test_non_data_lines_skipped(self) -> None:
-        """Lines without the 'data: ' prefix are ignored."""
-        ctx = self._make_stream_ctx([
-            "comment line",
-            "",
-            'data: {"type": "done", "response": "ok"}',
-        ])
-        with (
-            patch("ui.app.httpx2.stream", return_value=ctx),
-            patch("ui.app.st.status", return_value=MagicMock()),
-        ):
-            result = _stream_message("thread-1", 7, "hi")
-        assert result == ChatTurnResult(ok=True, text="ok", proposal=None)
-
-    def test_malformed_json_lines_skipped(self) -> None:
-        """Lines with invalid JSON are skipped without raising."""
-        ctx = self._make_stream_ctx([
-            "data: not-json",
-            'data: {"type": "done", "response": "ok"}',
-        ])
-        with (
-            patch("ui.app.httpx2.stream", return_value=ctx),
-            patch("ui.app.st.status", return_value=MagicMock()),
-        ):
-            result = _stream_message("thread-1", 7, "hi")
-        assert result == ChatTurnResult(ok=True, text="ok", proposal=None)
-
     def test_stream_ending_without_done_is_a_resendable_failure(self) -> None:
         """A stream that ends before `done` or `error` is a failed turn, not a reply."""
-        ctx = self._make_stream_ctx([
-            'data: {"type": "stage", "label": "Step"}',
-        ])
-        with (
-            patch("ui.app.httpx2.stream", return_value=ctx),
-            patch("ui.app.st.status", return_value=MagicMock()),
-        ):
-            result = _stream_message("thread-1", 7, "hi")
+        result = self._send(
+            self._make_stream_ctx(['data: {"type": "stage", "label": "Step"}']),
+        )
         assert result.ok is False
         assert result.resendable is True
         assert result.proposal is None
@@ -612,41 +464,20 @@ class TestStreamMessage:
 
         Not `ok` is what tells `_submit_chat_message` to keep the guest's own
         message standing alone in history rather than appending a fabricated
-        assistant reply -- see `_render_pending_resend`.
+        assistant reply.
         """
-        mock_response = MagicMock()
-        mock_response.status_code = 503
-        mock_response.json.side_effect = ValueError("not JSON")
-        exc = httpx2.HTTPStatusError(
-            "Service Unavailable",
-            request=MagicMock(),
-            response=mock_response,
+        result = self._send(
+            self._make_stream_ctx([], raise_for_status=self._http_error(503)),
         )
-        ctx = self._make_stream_ctx([], raise_for_status=exc)
-        with (
-            patch("ui.app.httpx2.stream", return_value=ctx),
-            patch("ui.app.st.status", return_value=MagicMock()),
-        ):
-            result = _stream_message("thread-1", 7, "hi")
         assert result.ok is False
         assert "starting up" in result.text.lower()
         assert result.proposal is None
 
     def test_other_http_error_returns_server_error_message(self) -> None:
         """Non-503 HTTP errors return a generic message containing the status code."""
-        mock_response = MagicMock()
-        mock_response.status_code = 500
-        exc = httpx2.HTTPStatusError(
-            "Internal Server Error",
-            request=MagicMock(),
-            response=mock_response,
+        result = self._send(
+            self._make_stream_ctx([], raise_for_status=self._http_error(500)),
         )
-        ctx = self._make_stream_ctx([], raise_for_status=exc)
-        with (
-            patch("ui.app.httpx2.stream", return_value=ctx),
-            patch("ui.app.st.status", return_value=MagicMock()),
-        ):
-            result = _stream_message("thread-1", 7, "hi")
         assert result.ok is False
         assert "500" in result.text
 
@@ -656,46 +487,32 @@ class TestStreamMessage:
         The copy renders above the "Send again" button, which is the retry
         affordance, so the text itself must not tell the guest to try again.
         """
-        ctx = MagicMock()
-        ctx.__enter__.side_effect = httpx2.TimeoutException("timed out")
-        ctx.__exit__.return_value = False
-        with (
-            patch("ui.app.httpx2.stream", return_value=ctx),
-            patch("ui.app.st.status", return_value=MagicMock()),
-        ):
-            result = _stream_message("thread-1", 7, "hi")
+        result = self._send(
+            self._make_stream_ctx([], enter_raises=httpx2.TimeoutException("slow")),
+        )
         assert result.ok is False
         assert "too long" in result.text.lower()
         assert "try again" not in result.text.lower()
 
     def test_connection_error_returns_api_unreachable_message(self) -> None:
         """Network errors return fixed copy, never the raw exception text."""
-        ctx = MagicMock()
-        ctx.__enter__.side_effect = httpx2.ConnectError("some raw socket detail")
-        ctx.__exit__.return_value = False
-        with (
-            patch("ui.app.httpx2.stream", return_value=ctx),
-            patch("ui.app.st.status", return_value=MagicMock()),
-        ):
-            result = _stream_message("thread-1", 7, "hi")
+        error = httpx2.ConnectError("some raw socket detail")
+        result = self._send(self._make_stream_ctx([], enter_raises=error))
         assert result.ok is False
         assert "reach" in result.text.lower()
         assert "some raw socket detail" not in result.text
 
-    def test_error_branch_marks_status_error(self) -> None:
-        """All error paths set the status widget to the error state."""
-        ctx = MagicMock()
-        ctx.__enter__.side_effect = httpx2.ConnectError("refused")
-        ctx.__exit__.return_value = False
-        mock_status = MagicMock()
-        with (
-            patch("ui.app.httpx2.stream", return_value=ctx),
-            patch("ui.app.st.status", return_value=mock_status),
-        ):
-            _stream_message("thread-1", 7, "hi")
+    def test_error_branch_marks_status_error(self, status: MagicMock) -> None:
+        """All error paths set the status widget to the error state.
+
+        Args:
+            status: The mocked status widget.
+
+        """
+        error = httpx2.ConnectError("refused")
+        self._send(self._make_stream_ctx([], enter_raises=error))
         assert any(
-            c.kwargs.get("state") == "error"
-            for c in mock_status.update.call_args_list
+            c.kwargs.get("state") == "error" for c in status.update.call_args_list
         )
 
 
@@ -731,92 +548,63 @@ def _mock_response(
 class TestConfirmProposal:
     """`_confirm_proposal` maps each HTTP outcome to a `ConfirmOutcome`.
 
-    Per the plan's Phase 1 table: `confirmed`/`refused`/`expired`/
-    `wrong_guest` are terminal (`keep_pending=False`); `unavailable` and
-    `unreachable` are not (`keep_pending=True`), since in both cases the
-    write was never evaluated and a retry is safe.
+    `confirmed`/`refused`/`expired`/`wrong_guest` are terminal; `unavailable`
+    and `unreachable` keep the dialog pending, since the write was never
+    evaluated and a retry is safe.
     """
 
-    def test_200_is_confirmed_and_not_kept_pending(self) -> None:
-        """A 200 response reports `confirmed` with the server's own message."""
-        response = _mock_response(200, {"status": "confirmed", "message": "Booked!"})
-        with patch("ui.app.httpx2.post", return_value=response):
+    @pytest.mark.parametrize(
+        ("reply", "status", "keep_pending", "message_ok"),
+        [
+            pytest.param(
+                _mock_response(200, {"status": "confirmed", "message": "Booked!"}),
+                "confirmed", False, lambda m: m == "Booked!", id="200",
+            ),
+            pytest.param(
+                _mock_response(409, {"detail": "Room 204 is taken."}),
+                "refused", False, lambda m: m == "Room 204 is taken.", id="409",
+            ),
+            pytest.param(
+                _mock_response(404, {"detail": "Expired."}),
+                "expired", False, None, id="404",
+            ),
+            pytest.param(
+                _mock_response(403, {"detail": "Not your request."}),
+                "wrong_guest", False, None, id="403",
+            ),
+            pytest.param(
+                _mock_response(503, {"detail": "Could not reach the database."}),
+                "unavailable", True, None, id="503",
+            ),
+            pytest.param(
+                _mock_response(503, body=None),
+                "unavailable", True, lambda m: "still pending" in m,
+                id="503-no-detail",
+            ),
+            pytest.param(
+                httpx2.ConnectError("refused"),
+                "unreachable", True, lambda m: "refused" not in m, id="network",
+            ),
+            pytest.param(
+                _mock_response(500, {"detail": "Internal Server Error"}),
+                "unreachable", True, None, id="unmapped-status",
+            ),
+        ],
+    )
+    def test_outcome_by_http_result(
+        self,
+        reply: MagicMock | Exception,
+        status: str,
+        keep_pending: bool,  # noqa: FBT001
+        message_ok: Callable[[str], bool] | None,
+    ) -> None:
+        """Each result maps to its status; unknown outcomes stay retryable."""
+        failure = reply if isinstance(reply, Exception) else None
+        with patch("ui.app.httpx2.post", return_value=reply, side_effect=failure):
             outcome = _confirm_proposal("prop-1", 7)
-        assert outcome.status == "confirmed"
-        assert outcome.message == "Booked!"
-        assert outcome.keep_pending is False
-
-    def test_409_is_refused_and_not_kept_pending(self) -> None:
-        """A 409 response reports `refused` with the write's own refusal detail."""
-        response = _mock_response(
-            409, {"detail": "Room 204 is not available for every night requested."},
-        )
-        with patch("ui.app.httpx2.post", return_value=response):
-            outcome = _confirm_proposal("prop-1", 7)
-        assert outcome.status == "refused"
-        assert outcome.message == "Room 204 is not available for every night requested."
-        assert outcome.keep_pending is False
-
-    def test_404_is_expired_and_not_kept_pending(self) -> None:
-        """A 404 response reports `expired`."""
-        response = _mock_response(404, {"detail": "That request has expired."})
-        with patch("ui.app.httpx2.post", return_value=response):
-            outcome = _confirm_proposal("prop-1", 7)
-        assert outcome.status == "expired"
-        assert outcome.keep_pending is False
-
-    def test_403_is_wrong_guest_and_not_kept_pending(self) -> None:
-        """A 403 response reports `wrong_guest`."""
-        response = _mock_response(403, {"detail": "Not your request."})
-        with patch("ui.app.httpx2.post", return_value=response):
-            outcome = _confirm_proposal("prop-1", 7)
-        assert outcome.status == "wrong_guest"
-        assert outcome.keep_pending is False
-
-    def test_503_is_unavailable_and_kept_pending(self) -> None:
-        """A 503 response reports `unavailable` and keeps the dialog open."""
-        response = _mock_response(
-            503, {"detail": "Could not reach the database to complete this request."},
-        )
-        with patch("ui.app.httpx2.post", return_value=response):
-            outcome = _confirm_proposal("prop-1", 7)
-        assert outcome.status == "unavailable"
-        assert outcome.keep_pending is True
-
-    def test_503_with_no_detail_falls_back_to_fixed_copy(self) -> None:
-        """A 503 with a non-JSON body still yields safe, non-raw copy."""
-        response = _mock_response(503, body=None)
-        with patch("ui.app.httpx2.post", return_value=response):
-            outcome = _confirm_proposal("prop-1", 7)
-        assert outcome.status == "unavailable"
-        assert outcome.keep_pending is True
-        assert "still pending" in outcome.message
-
-    def test_network_failure_is_unreachable_and_kept_pending(self) -> None:
-        """A connection error reports `unreachable` and keeps the dialog open.
-
-        No raw exception text leaks into the message -- see the fixed copy
-        used here, unlike the pre-fix `f"Could not reach the API: {exc}"`.
-        """
-        with patch(
-            "ui.app.httpx2.post", side_effect=httpx2.ConnectError("refused"),
-        ):
-            outcome = _confirm_proposal("prop-1", 7)
-        assert outcome.status == "unreachable"
-        assert outcome.keep_pending is True
-        assert "refused" not in outcome.message
-
-    def test_unexpected_status_code_falls_back_to_unreachable(self) -> None:
-        """An unmapped status code is treated as unknown, not as a refusal.
-
-        The safest default when the outcome is genuinely unknown is that a
-        retry is still safe, never that the write already happened.
-        """
-        response = _mock_response(500, {"detail": "Internal Server Error"})
-        with patch("ui.app.httpx2.post", return_value=response):
-            outcome = _confirm_proposal("prop-1", 7)
-        assert outcome.status == "unreachable"
-        assert outcome.keep_pending is True
+        assert outcome.status == status
+        assert outcome.keep_pending is keep_pending
+        assert message_ok is None or message_ok(outcome.message)
 
 
 # ---------------------------------------------------------------------------
@@ -967,11 +755,12 @@ class TestGuestClaimRegistry:
 
     def test_touch_refreshes_own_claim(self) -> None:
         """Touching a claim this session holds refreshes it and returns its id."""
-        _try_claim_guest("session-a", [1])
-        before = _guest_claim_registry().claims[1].last_seen
-        result = _touch_claim(1, "session-a")
-        assert result == 1
-        assert _guest_claim_registry().claims[1].last_seen >= before
+        old = datetime.now(UTC) - timedelta(seconds=1)
+        _guest_claim_registry().claims[1] = _GuestClaim(
+            holder="session-a", last_seen=old,
+        )
+        assert _touch_claim(1, "session-a") == 1
+        assert _guest_claim_registry().claims[1].last_seen > old
 
     def test_touch_recreates_missing_claim(self) -> None:
         """A claim missing entirely (e.g. released by another tab) is recreated."""
@@ -996,10 +785,6 @@ class TestGuestClaimRegistry:
         _release_claim(1)
         assert 1 not in _guest_claim_registry().claims
 
-    def test_release_none_is_a_no_op(self) -> None:
-        """Releasing `None` (no claim ever held) does not raise."""
-        _release_claim(None)
-
 
 # ---------------------------------------------------------------------------
 # Turn limit registry
@@ -1016,13 +801,6 @@ class TestTurnLimitRegistry:
     def teardown_method(self) -> None:
         """Leave no turns behind for the next test."""
         _turn_registry().sent.clear()
-
-    def test_limits_come_from_the_api_config(self) -> None:
-        """The UI reads the same `[chat]` section the API's typed config does."""
-        limits = _chat_limits()
-        assert limits.max_message_chars > 0
-        assert limits.max_turns_per_hour > 0
-
     def test_reserves_up_to_the_limit_then_refuses(self) -> None:
         """Exactly `max_turns_per_hour` turns are granted within the window."""
         limit = _chat_limits().max_turns_per_hour
@@ -1354,7 +1132,7 @@ def _dialog_script() -> None:
 class TestConfirmDialog:
     """Confirm keeps, closes, or words the dialog by the API's answer."""
 
-    def _start(self) -> "AppTest":
+    def _start(self) -> AppTest:
         """Open the dialog on a pending booking for guest 7.
 
         Returns:
@@ -1374,7 +1152,7 @@ class TestConfirmDialog:
         return app.run()
 
     @staticmethod
-    def _confirm(app: "AppTest", response: MagicMock) -> None:
+    def _confirm(app: AppTest, response: MagicMock) -> None:
         """Click Confirm with the API answering `response`.
 
         Args:

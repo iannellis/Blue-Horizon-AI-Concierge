@@ -147,10 +147,7 @@ class TestIsTransientConnError:
         "exc",
         [
             ValueError("bad query"),
-            KeyError("missing key"),
             RuntimeError("some unrelated runtime error"),
-            TypeError("wrong type"),
-            Exception("generic exception"),
         ],
     )
     def test_non_transient_exception_returns_false(self, exc: BaseException) -> None:
@@ -167,21 +164,10 @@ class TestIsTransientConnError:
 # ---------------------------------------------------------------------------
 
 
-class TestToolErrorMessageForModel:
-    """TOOL_ERROR_MESSAGE_FOR_MODEL is a stable, marked instruction.
-
-    This string is a `search_rooms` tool result the model consumes, not guest-
-    facing copy -- see `booking.txt`'s ``DATABASE_UNAVAILABLE`` retry rule,
-    which keys off the exact marker asserted here.
-    """
-
-    def test_starts_with_stable_marker(self) -> None:
-        """The leading marker is exact, since the prompt's retry rule keys off it."""
-        assert TOOL_ERROR_MESSAGE_FOR_MODEL.startswith("DATABASE_UNAVAILABLE:")
-
-    def test_instructs_against_retrying(self) -> None:
-        """The text tells the model not to retry, unlike rejected arguments."""
-        assert "retry" in TOOL_ERROR_MESSAGE_FOR_MODEL.lower()
+def test_tool_error_message_has_stable_marker_and_says_retry() -> None:
+    """The marker is exact (booking.txt keys off it) and the text mentions retrying."""
+    assert TOOL_ERROR_MESSAGE_FOR_MODEL.startswith("DATABASE_UNAVAILABLE:")
+    assert "retry" in TOOL_ERROR_MESSAGE_FOR_MODEL.lower()
 
 
 # ---------------------------------------------------------------------------

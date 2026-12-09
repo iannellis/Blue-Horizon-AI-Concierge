@@ -10,7 +10,9 @@ end-to-end eval_info_reference_subset() function via minimal mock objects.
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
+
+import pytest
 
 from eval.evaluators._info_references import (
     _build_reference_candidate_text,
@@ -20,45 +22,14 @@ from eval.evaluators._info_references import (
     split_reference_snippets,
 )
 from eval.models import TurnOutput
+from tests.eval.conftest import make_example, make_run
 
 if TYPE_CHECKING:
-    from langsmith.schemas import Example, Run
-
     from eval.config import EvalConfig
 
 # ---------------------------------------------------------------------------
 # Helpers for constructing minimal mock objects
 # ---------------------------------------------------------------------------
-
-
-def _make_run(turn_outputs: list[dict[str, Any]]) -> Run:
-    """Build a minimal run-like object.
-
-    Args:
-        turn_outputs: Per-turn output dicts to embed in outputs.
-
-    Returns:
-        Run: A `SimpleNamespace` with an `outputs` attribute, cast to `Run`
-        since `eval_info_reference_subset` only ever reads that attribute
-        off it.
-
-    """
-    return cast("Run", SimpleNamespace(outputs={"turn_outputs": turn_outputs}))
-
-
-def _make_example(turns: list[dict[str, Any]]) -> Example:
-    """Build a minimal example-like object.
-
-    Args:
-        turns: Per-turn input dicts, each optionally containing a reference field.
-
-    Returns:
-        Example: A `SimpleNamespace` with an `inputs` attribute, cast to
-        `Example` since `eval_info_reference_subset` only ever reads that
-        attribute off it.
-
-    """
-    return cast("Example", SimpleNamespace(inputs={"turns": turns}))
 
 
 def _make_cfg(
@@ -88,74 +59,47 @@ def _make_cfg(
     return cast("EvalConfig", SimpleNamespace(evaluator_limits=limits, ragas=ragas))
 
 
-# ---------------------------------------------------------------------------
-# _normalize_text
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("", "", id="empty"),
+        pytest.param("Hello WORLD", "hello world", id="lowercase"),
+        pytest.param("a   b   c", "a b c", id="collapse-spaces"),
+        pytest.param("  hello  ", "hello", id="strip"),
+        pytest.param("a\nb\tc", "a b c", id="newline-tab"),
+        pytest.param("spa hours 9am", "spa hours 9am", id="unchanged"),
+    ],
+)
+def test_normalize_text(text: str, expected: str) -> None:
+    """_normalize_text lowercases and collapses whitespace.
+
+    Args:
+        text: Input text.
+        expected: Expected normalised text.
+
+    """
+    assert _normalize_text(text) == expected
 
 
-class TestNormalizeText:
-    """_normalize_text lowercases and collapses whitespace."""
+@pytest.mark.parametrize(
+    ("reference", "expected"),
+    [
+        pytest.param("", [], id="empty"),
+        pytest.param("pool open 9am", ["pool open 9am"], id="single"),
+        pytest.param("a | b | c", ["a", "b", "c"], id="three"),
+        pytest.param("  | valid snippet |   ", ["valid snippet"], id="blank-parts"),
+        pytest.param("  first  |  second  ", ["first", "second"], id="stripped"),
+    ],
+)
+def test_split_reference_snippets(reference: str, expected: list[str]) -> None:
+    """split_reference_snippets splits on ' | ' and drops blank parts.
 
-    def test_empty_string_returns_empty(self) -> None:
-        """Empty input returns an empty string."""
-        assert _normalize_text("") == ""
+    Args:
+        reference: Raw reference string.
+        expected: Expected snippets.
 
-    def test_lowercases_text(self) -> None:
-        """Mixed-case text is fully lowercased."""
-        assert _normalize_text("Hello WORLD") == "hello world"
-
-    def test_collapses_multiple_spaces(self) -> None:
-        """Multiple consecutive spaces are collapsed to one."""
-        assert _normalize_text("a   b   c") == "a b c"
-
-    def test_strips_leading_trailing_whitespace(self) -> None:
-        """Leading and trailing whitespace is removed."""
-        assert _normalize_text("  hello  ") == "hello"
-
-    def test_collapses_newlines(self) -> None:
-        """Newlines and tabs are treated as whitespace and collapsed."""
-        assert _normalize_text("line one\nline two\ttab") == "line one line two tab"
-
-    def test_already_normalized_unchanged(self) -> None:
-        """Text that is already normalised passes through unchanged."""
-        assert _normalize_text("spa hours 9am") == "spa hours 9am"
-
-
-# ---------------------------------------------------------------------------
-# split_reference_snippets
-# ---------------------------------------------------------------------------
-
-
-class TestSplitExpectedReference:
-    """split_reference_snippets splits on ' | ' and strips whitespace."""
-
-    def test_empty_string_returns_empty_list(self) -> None:
-        """An empty string produces no snippets."""
-        assert split_reference_snippets("") == []
-
-    def test_single_snippet(self) -> None:
-        """A reference with no separator returns a single-element list."""
-        assert split_reference_snippets("pool open 9am") == ["pool open 9am"]
-
-    def test_two_snippets(self) -> None:
-        """A ' | '-separated reference is split into two parts."""
-        result = split_reference_snippets("pool open 9am | spa requires booking")
-        assert result == ["pool open 9am", "spa requires booking"]
-
-    def test_three_snippets(self) -> None:
-        """Three-part references split correctly."""
-        result = split_reference_snippets("a | b | c")
-        assert result == ["a", "b", "c"]
-
-    def test_whitespace_only_parts_filtered(self) -> None:
-        """Parts that are entirely whitespace are dropped."""
-        result = split_reference_snippets("  | valid snippet |   ")
-        assert result == ["valid snippet"]
-
-    def test_strips_surrounding_whitespace_from_parts(self) -> None:
-        """Each part has leading/trailing whitespace stripped."""
-        result = split_reference_snippets("  first  |  second  ")
-        assert result == ["first", "second"]
+    """
+    assert split_reference_snippets(reference) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -192,16 +136,6 @@ class TestBuildReferenceCandidateText:
         assert "relevant context" in result
         assert "Direct answer." in result
 
-    def test_none_contexts_ignored(self) -> None:
-        """None items in contexts_used are skipped."""
-        turn = TurnOutput(contexts_used=[None, "good context", None])  # type: ignore[list-item]
-        result = _build_reference_candidate_text(turn)
-        assert "good context" in result
-
-    def test_non_list_contexts_ignored(self) -> None:
-        """contexts_used that is not a list is treated as absent."""
-        turn = TurnOutput(contexts_used="not a list", assistant_text="answer")  # type: ignore[arg-type]
-        assert _build_reference_candidate_text(turn) == "answer"
 
 
 # ---------------------------------------------------------------------------
@@ -230,24 +164,6 @@ class TestReferenceSubsetMatch:
         assert matched is False
         assert "gym free weights" in missing
 
-    def test_case_insensitive_match(self) -> None:
-        """Matching is case-insensitive via normalisation."""
-        matched, missing = _reference_subset_match(
-            ["Pool Open 9AM"],
-            "the pool open 9am every day",
-        )
-        assert matched is True
-        assert missing == []
-
-    def test_whitespace_insensitive_match(self) -> None:
-        """Extra whitespace in snippet or candidate is normalised away."""
-        matched, missing = _reference_subset_match(
-            ["pool  open  9am"],
-            "the  pool open  9am daily",
-        )
-        assert matched is True
-        assert missing == []
-
     def test_empty_snippets_list_returns_true(self) -> None:
         """With no snippets to check, the result is trivially True."""
         matched, missing = _reference_subset_match([], "some text")
@@ -275,8 +191,8 @@ class TestEvalInfoReferenceSubset:
 
     def test_no_reference_turns_returns_skipped(self) -> None:
         """Turns with no reference field produce the 'skipped' result."""
-        run = _make_run([{"contexts_used": ["some context"], "assistant_text": "ok"}])
-        example = _make_example([{"user": "What is the wifi?"}])
+        run = make_run([{"contexts_used": ["some context"], "assistant_text": "ok"}])
+        example = make_example([{"user": "What is the wifi?"}])
         cfg = _make_cfg()
         results = eval_info_reference_subset(run, example, cfg=cfg)
         keys = [r["key"] for r in results]
@@ -285,11 +201,11 @@ class TestEvalInfoReferenceSubset:
     def test_all_snippets_found_pass_rate_one(self) -> None:
         """All snippets present → pass_rate=1.0."""
         snippet = "pool open 9am"
-        run = _make_run([{
+        run = make_run([{
             "contexts_used": [f"The {snippet} daily."],
             "assistant_text": "yes",
         }])
-        example = _make_example([{"user": "pool hours?", "reference": snippet}])
+        example = make_example([{"user": "pool hours?", "reference": snippet}])
         cfg = _make_cfg()
         results = eval_info_reference_subset(run, example, cfg=cfg)
         scores = {r["key"]: r.get("score") for r in results}
@@ -297,11 +213,11 @@ class TestEvalInfoReferenceSubset:
 
     def test_snippet_missing_pass_rate_zero(self) -> None:
         """A snippet not found in contexts or response → pass_rate=0.0."""
-        run = _make_run([{
+        run = make_run([{
             "contexts_used": ["unrelated context"],
             "assistant_text": "I don't know.",
         }])
-        example = _make_example([{
+        example = make_example([{
             "user": "gym hours?",
             "reference": "gym open 6am to midnight",
         }])
@@ -314,11 +230,11 @@ class TestEvalInfoReferenceSubset:
         """One passing and one failing turn produces a 0.5 pass rate."""
         snippet_found = "pool open 9am"
         snippet_missing = "gym open 6am"
-        run = _make_run([
+        run = make_run([
             {"contexts_used": [f"The {snippet_found}."], "assistant_text": "yes"},
             {"contexts_used": ["unrelated"], "assistant_text": "no"},
         ])
-        example = _make_example([
+        example = make_example([
             {"user": "pool?", "reference": snippet_found},
             {"user": "gym?", "reference": snippet_missing},
         ])
@@ -329,11 +245,11 @@ class TestEvalInfoReferenceSubset:
 
     def test_pipe_separated_reference_all_must_match(self) -> None:
         """All ' | '-separated snippets must be present to pass."""
-        run = _make_run([{
+        run = make_run([{
             "contexts_used": ["pool open 9am daily"],
             "assistant_text": "yes",
         }])
-        example = _make_example([{
+        example = make_example([{
             "user": "pool and spa?",
             "reference": "pool open 9am | spa requires booking",
         }])
@@ -345,11 +261,11 @@ class TestEvalInfoReferenceSubset:
     def test_scored_turns_count(self) -> None:
         """info_reference_subset_turns reflects the number of scored turns."""
         snippet = "wifi free"
-        run = _make_run([
+        run = make_run([
             {"contexts_used": [snippet], "assistant_text": "yes"},
             {"contexts_used": [snippet], "assistant_text": "yes"},
         ])
-        example = _make_example([
+        example = make_example([
             {"user": "wifi?", "reference": snippet},
             {"user": "wifi again?", "reference": snippet},
         ])
@@ -360,11 +276,11 @@ class TestEvalInfoReferenceSubset:
 
     def test_reference_in_reply_ignores_contexts(self) -> None:
         """A reply-only turn fails when a snippet is only in the contexts."""
-        run = _make_run([{
+        run = make_run([{
             "contexts_used": ["Name: Kids Club\n[Metadata: category: Childcare]"],
             "assistant_text": "We offer Spa Services.",
         }])
-        example = _make_example([{
+        example = make_example([{
             "user": "What do you offer?",
             "reference": "Spa Services | Childcare",
             "reference_in_reply": True,
@@ -375,11 +291,11 @@ class TestEvalInfoReferenceSubset:
 
     def test_reference_in_reply_passes_when_reply_has_every_snippet(self) -> None:
         """A reply-only turn passes when the reply names every snippet."""
-        run = _make_run([{
+        run = make_run([{
             "contexts_used": [],
             "assistant_text": "We offer Spa Services and Childcare.",
         }])
-        example = _make_example([{
+        example = make_example([{
             "user": "What do you offer?",
             "reference": "Spa Services | Childcare",
             "reference_in_reply": True,

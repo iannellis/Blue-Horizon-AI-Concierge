@@ -524,9 +524,6 @@ class TestRegrantBookingAgentRole:
             / "regrant_booking_agent_role.sql"
         )
         assert conn.executed_sql == sql_path.read_text(encoding="utf-8")
-        assert conn.executed_sql is not None
-        assert "bh_agent_ro" in conn.executed_sql
-        assert "bh_agent_rw" in conn.executed_sql
 
 
 class TestBuildEnumDefinition:
@@ -545,7 +542,7 @@ class TestSetupSchema:
     """setup_schema executes schema.sql with its enum placeholders filled in."""
 
     def test_fills_in_enum_placeholders(self) -> None:
-        """Each of the four enum-label lists appears, quoted, in the executed SQL."""
+        """Enum labels are quoted into the SQL, and every placeholder is filled."""
         conn = _FakeExecuteConnection()
 
         # _FakeExecuteConnection implements only the .execute() surface
@@ -569,24 +566,13 @@ class TestSetupSchema:
         # The maintenance-guard trigger is a separate, later step (see
         # setup_maintenance_booking_guard) so it must not be in this file.
         assert "booking_rooms_no_maintenance" not in conn.executed_sql
-
-    def test_placeholders_are_not_left_literally_in_the_sql(self) -> None:
-        """Every {..._values} placeholder is substituted, none survive verbatim."""
-        conn = _FakeExecuteConnection()
-
-        setup_schema(
-            cast("psycopg.Connection[Any]", conn),
-            room_type_values=["Sky Villa"],
-            bed_type_values=["Murphy Bed"],
-            room_status_values=["Available"],
-            availability_status_values=["Booked"],
-        )
-
-        assert conn.executed_sql is not None
-        assert "{room_type_values}" not in conn.executed_sql
-        assert "{bed_type_values}" not in conn.executed_sql
-        assert "{room_status_values}" not in conn.executed_sql
-        assert "{availability_status_values}" not in conn.executed_sql
+        for placeholder in (
+            "room_type_values",
+            "bed_type_values",
+            "room_status_values",
+            "availability_status_values",
+        ):
+            assert f"{{{placeholder}}}" not in conn.executed_sql
 
 
 class TestSetupMaintenanceBookingGuard:
@@ -608,6 +594,3 @@ class TestSetupMaintenanceBookingGuard:
             / "maintenance_booking_guard.sql"
         )
         assert conn.executed_sql == sql_path.read_text(encoding="utf-8")
-        assert conn.executed_sql is not None
-        assert "booking_rooms_no_maintenance" in conn.executed_sql
-        assert "prevent_maintenance_booking" in conn.executed_sql

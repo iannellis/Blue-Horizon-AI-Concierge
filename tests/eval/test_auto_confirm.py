@@ -18,12 +18,12 @@ _THREAD_ID = "thread-1"
 _REFUSAL = "Room 726 is not available for every night requested."
 
 
-def _orchestration(confirm_error: Exception | None) -> MagicMock:
+def _orchestration(confirm: Exception | SimpleNamespace | None) -> MagicMock:
     """Build an orchestration double with one pending proposal.
 
     Args:
-        confirm_error: Exception `ProposalStore.confirm` raises, or None for a
-            caller that sets its own `confirm` result.
+        confirm: Exception `ProposalStore.confirm` raises, or the result it
+            returns.
 
     Returns:
         MagicMock: Orchestration double with an async
@@ -34,7 +34,11 @@ def _orchestration(confirm_error: Exception | None) -> MagicMock:
     proposals.get_pending_for_thread.return_value = SimpleNamespace(
         proposal_id="p1", action="book",
     )
-    proposals.confirm = AsyncMock(side_effect=confirm_error)
+    proposals.confirm = (
+        AsyncMock(side_effect=confirm)
+        if isinstance(confirm, Exception)
+        else AsyncMock(return_value=confirm)
+    )
     orchestration = MagicMock()
     orchestration.get_booking_resources.return_value = SimpleNamespace(
         proposals=proposals, get_write_pool=MagicMock(),
@@ -116,15 +120,12 @@ class TestAutoConfirmReceipt:
         """
         monkeypatch.setattr(eval_orchestration, "receipt_message", lambda _o: "Booked.")
         monkeypatch.setattr(eval_orchestration, "serialize_write_result", lambda _r: {})
-        orchestration = _orchestration(None)
-        orchestration.get_booking_resources.return_value.proposals.confirm = (
-            AsyncMock(
-                return_value=SimpleNamespace(
-                    proposal=SimpleNamespace(action="book"),
-                    already_confirmed=already_confirmed,
-                    result=None,
-                ),
-            )
+        orchestration = _orchestration(
+            SimpleNamespace(
+                proposal=SimpleNamespace(action="book"),
+                already_confirmed=already_confirmed,
+                result=None,
+            ),
         )
         callback = MagicMock()
 

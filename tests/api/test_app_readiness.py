@@ -33,6 +33,9 @@ _HTTP_BAD_GATEWAY = 502
 _HTTP_SERVICE_UNAVAILABLE = 503
 _HTTP_GATEWAY_TIMEOUT = 504
 
+_CHAT_BODY = {"thread_id": "t1", "customer_id": 1, "text": "hi"}
+_SSE_HEADERS = {"Accept": "text/event-stream"}
+
 
 @pytest.fixture
 def mock_orchestrator(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
@@ -73,6 +76,27 @@ def client(mock_orchestrator: MagicMock) -> Iterator[TestClient]:  # noqa: ARG00
         yield test_client
 
 
+def _sse_events(client: TestClient) -> list[dict[str, Any]]:
+    """POST the standard chat body over SSE and decode the `data:` events.
+
+    Args:
+        client: Test client for the app.
+
+    Returns:
+        list[dict[str, Any]]: Every event the stream carried.
+
+    """
+    with client.stream(
+        "POST", "/v1/chat", json=_CHAT_BODY, headers=_SSE_HEADERS,
+    ) as response:
+        assert response.status_code == _HTTP_OK
+        return [
+            json.loads(line.removeprefix("data: "))
+            for line in response.iter_lines()
+            if line.startswith("data: ")
+        ]
+
+
 # ---------------------------------------------------------------------------
 # /v1/chat readiness gate
 # ---------------------------------------------------------------------------
@@ -91,7 +115,7 @@ class TestChatNotReady:
 
         response = client.post(
             "/v1/chat",
-            json={"thread_id": "t1", "customer_id": 1, "text": "hi"},
+            json=_CHAT_BODY,
         )
 
         assert response.status_code == _HTTP_SERVICE_UNAVAILABLE
@@ -112,8 +136,8 @@ class TestChatNotReady:
 
         response = client.post(
             "/v1/chat",
-            json={"thread_id": "t1", "customer_id": 1, "text": "hi"},
-            headers={"Accept": "text/event-stream"},
+            json=_CHAT_BODY,
+            headers=_SSE_HEADERS,
         )
 
         assert response.status_code == _HTTP_SERVICE_UNAVAILABLE
@@ -134,7 +158,7 @@ class TestChatNotReady:
 
         response = client.post(
             "/v1/chat",
-            json={"thread_id": "t1", "customer_id": 1, "text": "hi"},
+            json=_CHAT_BODY,
         )
 
         assert response.status_code == _HTTP_SERVICE_UNAVAILABLE
@@ -149,8 +173,28 @@ class TestChatNotReady:
 class TestDataEndpointsNotReady:
     """`/v1/customers`, `/v1/bookings`, and confirm return 503, not a 500."""
 
-    def test_list_customers_returns_503(
-        self, client: TestClient, mock_orchestrator: MagicMock,
+    @pytest.mark.parametrize(
+        ("method", "path", "kwargs"),
+        [
+            pytest.param("get", "/v1/customers", {}, id="customers"),
+            pytest.param(
+                "get", "/v1/bookings", {"params": {"customer_id": 1}}, id="bookings",
+            ),
+            pytest.param(
+                "post",
+                "/v1/booking/confirm",
+                {"json": {"proposal_id": "p1", "customer_id": 1}},
+                id="confirm",
+            ),
+        ],
+    )
+    def test_returns_503(
+        self,
+        client: TestClient,
+        mock_orchestrator: MagicMock,
+        method: str,
+        path: str,
+        kwargs: dict[str, Any],
     ) -> None:
         """A not-yet-initialized write pool is reported as 503."""
         mock_orchestrator.get_readiness_message.return_value = "Still starting up."
@@ -159,41 +203,7 @@ class TestDataEndpointsNotReady:
             "BookingSqlResources is not initialized; call await startup_check() first",
         )
 
-        response = client.get("/v1/customers")
-
-        assert response.status_code == _HTTP_SERVICE_UNAVAILABLE
-        assert response.headers["retry-after"]
-        assert response.json()["detail"] == "Still starting up."
-
-    def test_list_bookings_returns_503(
-        self, client: TestClient, mock_orchestrator: MagicMock,
-    ) -> None:
-        """A not-yet-initialized write pool is reported as 503."""
-        mock_orchestrator.get_readiness_message.return_value = "Still starting up."
-        booking_resources = mock_orchestrator.get_booking_resources.return_value
-        booking_resources.get_write_pool.side_effect = RuntimeError(
-            "BookingSqlResources is not initialized; call await startup_check() first",
-        )
-
-        response = client.get("/v1/bookings", params={"customer_id": 1})
-
-        assert response.status_code == _HTTP_SERVICE_UNAVAILABLE
-        assert response.headers["retry-after"]
-        assert response.json()["detail"] == "Still starting up."
-
-    def test_confirm_returns_503(
-        self, client: TestClient, mock_orchestrator: MagicMock,
-    ) -> None:
-        """A confirm during startup, such as from a pre-restart dialog, is a 503."""
-        mock_orchestrator.get_readiness_message.return_value = "Still starting up."
-        booking_resources = mock_orchestrator.get_booking_resources.return_value
-        booking_resources.get_write_pool.side_effect = RuntimeError(
-            "BookingSqlResources is not initialized; call await startup_check() first",
-        )
-
-        response = client.post(
-            "/v1/booking/confirm", json={"proposal_id": "p1", "customer_id": 1},
-        )
+        response = client.request(method, path, **kwargs)
 
         assert response.status_code == _HTTP_SERVICE_UNAVAILABLE
         assert response.headers["retry-after"]
@@ -209,37 +219,34 @@ class TestDataEndpointsDatabaseUnreachable:
 
     _UNREACHABLE = "Could not reach the database to complete this request."
 
-    def test_list_customers_returns_503(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch,
+    @pytest.mark.parametrize(
+        ("query", "path", "kwargs"),
+        [
+            pytest.param("list_customers", "/v1/customers", {}, id="customers"),
+            pytest.param(
+                "list_bookings", "/v1/bookings", {"params": {"customer_id": 1}},
+                id="bookings",
+            ),
+        ],
+    )
+    def test_returns_503(
+        self,
+        client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+        query: str,
+        path: str,
+        kwargs: dict[str, Any],
     ) -> None:
         """An unreachable database is reported as 503 with `Retry-After`."""
         monkeypatch.setattr(
             app_module.queries,
-            "list_customers",
+            query,
             AsyncMock(side_effect=app_module.write_ops.BookingUnavailableError(
                 self._UNREACHABLE,
             )),
         )
 
-        response = client.get("/v1/customers")
-
-        assert response.status_code == _HTTP_SERVICE_UNAVAILABLE
-        assert response.headers["retry-after"]
-        assert response.json()["detail"] == self._UNREACHABLE
-
-    def test_list_bookings_returns_503(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """An unreachable database is reported as 503 with `Retry-After`."""
-        monkeypatch.setattr(
-            app_module.queries,
-            "list_bookings",
-            AsyncMock(side_effect=app_module.write_ops.BookingUnavailableError(
-                self._UNREACHABLE,
-            )),
-        )
-
-        response = client.get("/v1/bookings", params={"customer_id": 1})
+        response = client.get(path, **kwargs)
 
         assert response.status_code == _HTTP_SERVICE_UNAVAILABLE
         assert response.headers["retry-after"]
@@ -294,88 +301,52 @@ class TestChatMessageLength:
 class TestChatFailedTurn:
     """A turn the orchestrator reports as failed never looks like a reply."""
 
-    def test_json_branch_timeout_returns_504(
-        self, client: TestClient, mock_orchestrator: MagicMock,
+    @pytest.mark.parametrize(
+        ("turn_error", "status", "message_attr", "retry"),
+        [
+            pytest.param("timeout", _HTTP_GATEWAY_TIMEOUT, None, False, id="timeout"),
+            pytest.param("internal", _HTTP_BAD_GATEWAY, None, False, id="internal"),
+            pytest.param(
+                "unavailable", _HTTP_SERVICE_UNAVAILABLE,
+                "database_unavailable", True, id="unavailable",
+            ),
+            pytest.param(
+                "quota", _HTTP_SERVICE_UNAVAILABLE, "quota_exhausted", False,
+                id="quota",
+            ),
+        ],
+    )
+    def test_json_branch_maps_turn_error_to_status(  # noqa: PLR0913, PLR0917
+        self,
+        client: TestClient,
+        mock_orchestrator: MagicMock,
+        turn_error: str,
+        status: int,
+        message_attr: str | None,
+        retry: bool,  # noqa: FBT001
     ) -> None:
-        """A timed-out turn is a 504 carrying the code, not a 200 apology."""
+        """A failed turn is an error status carrying its code, never a 200 apology.
+
+        Only an outage promises a retry time; a spent model budget does not.
+        """
         mock_orchestrator.is_ready = True
         mock_orchestrator.ainvoke = AsyncMock(
-            return_value={"messages": [], "turn_error": "timeout"},
+            return_value={"messages": [], "turn_error": turn_error},
         )
 
-        response = client.post(
-            "/v1/chat",
-            json={"thread_id": "t1", "customer_id": 1, "text": "hi"},
-        )
+        response = client.post("/v1/chat", json=_CHAT_BODY)
 
-        assert response.status_code == _HTTP_GATEWAY_TIMEOUT
+        assert response.status_code == status
         body = response.json()
-        assert body["code"] == "timeout"
-        assert body["message"]
+        assert body["code"] == turn_error
         assert "messages" not in body
-
-    def test_json_branch_internal_returns_502(
-        self, client: TestClient, mock_orchestrator: MagicMock,
-    ) -> None:
-        """Any other failed turn is a 502 carrying the code."""
-        mock_orchestrator.is_ready = True
-        mock_orchestrator.ainvoke = AsyncMock(
-            return_value={"messages": [], "turn_error": "internal"},
-        )
-
-        response = client.post(
-            "/v1/chat",
-            json={"thread_id": "t1", "customer_id": 1, "text": "hi"},
-        )
-
-        assert response.status_code == _HTTP_BAD_GATEWAY
-        assert response.json()["code"] == "internal"
-
-    def test_json_branch_unavailable_returns_503_with_retry_after(
-        self, client: TestClient, mock_orchestrator: MagicMock,
-    ) -> None:
-        """A turn a database outage failed is a 503 the client can wait out."""
-        mock_orchestrator.is_ready = True
-        mock_orchestrator.ainvoke = AsyncMock(
-            return_value={"messages": [], "turn_error": "unavailable"},
-        )
-
-        response = client.post(
-            "/v1/chat",
-            json={"thread_id": "t1", "customer_id": 1, "text": "hi"},
-        )
-
-        assert response.status_code == _HTTP_SERVICE_UNAVAILABLE
-        assert response.headers["retry-after"]
-        body = response.json()
-        assert body["code"] == "unavailable"
-        assert body["message"] == (
-            app_module.load_app_config().orchestration.messages.database_unavailable
-        )
-        assert body["retry_after_s"] > 0
-
-    def test_json_branch_quota_returns_503_without_retry_after(
-        self, client: TestClient, mock_orchestrator: MagicMock,
-    ) -> None:
-        """A spent model budget is a 503 with no promise of when to retry."""
-        mock_orchestrator.is_ready = True
-        mock_orchestrator.ainvoke = AsyncMock(
-            return_value={"messages": [], "turn_error": "quota"},
-        )
-
-        response = client.post(
-            "/v1/chat",
-            json={"thread_id": "t1", "customer_id": 1, "text": "hi"},
-        )
-
-        assert response.status_code == _HTTP_SERVICE_UNAVAILABLE
-        assert "retry-after" not in response.headers
-        body = response.json()
-        assert body["code"] == "quota"
-        assert body["message"] == (
-            app_module.load_app_config().orchestration.messages.quota_exhausted
-        )
-        assert "retry_after_s" not in body
+        if message_attr is None:
+            assert body["message"]
+        else:
+            messages = app_module.load_app_config().orchestration.messages
+            assert body["message"] == getattr(messages, message_attr)
+        assert ("retry-after" in response.headers) is retry
+        assert ("retry_after_s" in body) is retry
 
     def test_sse_branch_forwards_error_event_without_done(
         self, client: TestClient, mock_orchestrator: MagicMock,
@@ -398,20 +369,7 @@ class TestChatFailedTurn:
 
         mock_orchestrator.ainvoke_stream = _stream
 
-        with client.stream(
-            "POST",
-            "/v1/chat",
-            json={"thread_id": "t1", "customer_id": 1, "text": "hi"},
-            headers={"Accept": "text/event-stream"},
-        ) as response:
-            assert response.status_code == _HTTP_OK
-            events = [
-                json.loads(line.removeprefix("data: "))
-                for line in response.iter_lines()
-                if line.startswith("data: ")
-            ]
-
-        assert events == [failure]
+        assert _sse_events(client) == [failure]
 
 
 # ---------------------------------------------------------------------------
@@ -468,7 +426,7 @@ class TestChatThreadBusy:
 
         response = client.post(
             "/v1/chat",
-            json={"thread_id": "t1", "customer_id": 1, "text": "hi"},
+            json=_CHAT_BODY,
         )
 
         assert response.status_code == _HTTP_CONFLICT
@@ -499,18 +457,7 @@ class TestChatThreadBusy:
 
         mock_orchestrator.ainvoke_stream = _stream
 
-        with client.stream(
-            "POST",
-            "/v1/chat",
-            json={"thread_id": "t1", "customer_id": 1, "text": "hi"},
-            headers={"Accept": "text/event-stream"},
-        ) as response:
-            assert response.status_code == _HTTP_OK
-            events = [
-                json.loads(line.removeprefix("data: "))
-                for line in response.iter_lines()
-                if line.startswith("data: ")
-            ]
+        events = _sse_events(client)
 
         assert len(events) == 1
         assert events[0]["type"] == "error"

@@ -10,26 +10,10 @@ lost its latency quantiles. Covers it via minimal mock Run objects.
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 
 from eval.evaluators._latency import eval_turn_latency
-
-if TYPE_CHECKING:
-    from langsmith.schemas import Example, Run
-
-
-def _make_run(turn_outputs: list[dict[str, Any]]) -> Run:
-    """Build a minimal run-like object for testing.
-
-    Args:
-        turn_outputs: List of per-turn output dicts.
-
-    Returns:
-        Run: A `SimpleNamespace` with an `outputs` attribute, cast to `Run`.
-
-    """
-    return cast("Run", SimpleNamespace(outputs={"turn_outputs": turn_outputs}))
+from tests.eval.conftest import make_example, make_run
 
 
 def _records(turn_outputs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -43,8 +27,8 @@ def _records(turn_outputs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     """
     results = eval_turn_latency(
-        _make_run(turn_outputs),
-        cast("Example", SimpleNamespace(inputs={})),
+        make_run(turn_outputs),
+        make_example([]),
     )
     assert [r["key"] for r in results] == ["latency_per_turn"]
     return json.loads(results[0]["value"])

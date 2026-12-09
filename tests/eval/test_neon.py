@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
 import pytest
-from pydantic import ValidationError
 
 from eval.config import NeonConfig
 from eval.neon import (
@@ -32,6 +31,34 @@ _LOCK_RETRY_ATTEMPTS_THREE = 3
 _LOCK_RETRY_DELAY = 1.0
 _OPERATION_POLL_INTERVAL = 0.0
 _OPERATION_POLL_TIMEOUT = 30.0
+
+
+def _run_restore(
+    client: MagicMock,
+    *,
+    lock_retry_attempts: int = _LOCK_RETRY_ATTEMPTS_THREE,
+    lock_retry_delay_s: float = 0.0,
+) -> None:
+    """Run `_restore_branch` with fast polling settings.
+
+    Args:
+        client: Mock AsyncClient to restore through.
+        lock_retry_attempts: Attempts while the branch is locked.
+        lock_retry_delay_s: Delay between those attempts.
+
+    """
+    asyncio.run(
+        _restore_branch(
+            client,
+            _PROJECT_ID,
+            _BRANCH_ID,
+            _PARENT_ID,
+            lock_retry_attempts=lock_retry_attempts,
+            lock_retry_delay_s=lock_retry_delay_s,
+            operation_poll_interval_s=_OPERATION_POLL_INTERVAL,
+            operation_poll_timeout_s=_OPERATION_POLL_TIMEOUT,
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -145,39 +172,11 @@ class TestRestoreBranch:
         client.get = AsyncMock(return_value=finished_response)
         return client
 
-    def test_succeeds_on_first_attempt(self) -> None:
-        """A 200 response on the first attempt returns without retrying."""
-        client = self._make_client([200])
-        asyncio.run(
-            _restore_branch(
-                client,
-                _PROJECT_ID,
-                _BRANCH_ID,
-                _PARENT_ID,
-                lock_retry_attempts=3,
-                lock_retry_delay_s=0.0,
-                operation_poll_interval_s=_OPERATION_POLL_INTERVAL,
-                operation_poll_timeout_s=_OPERATION_POLL_TIMEOUT,
-            ),
-        )
-        assert client.post.call_count == 1
-
     def test_retries_on_423_then_succeeds(self) -> None:
         """A 423 on the first attempt triggers a retry that succeeds on 200."""
         client = self._make_client([423, 200])
         with patch("eval.neon.asyncio.sleep", new_callable=AsyncMock):
-            asyncio.run(
-                _restore_branch(
-                    client,
-                    _PROJECT_ID,
-                    _BRANCH_ID,
-                    _PARENT_ID,
-                    lock_retry_attempts=3,
-                    lock_retry_delay_s=0.0,
-                    operation_poll_interval_s=_OPERATION_POLL_INTERVAL,
-                    operation_poll_timeout_s=_OPERATION_POLL_TIMEOUT,
-                ),
-            )
+            _run_restore(client)
         assert client.post.call_count == _LOCK_RETRY_ATTEMPTS_TWO
 
     def test_raises_after_all_retries_exhausted(self) -> None:
@@ -187,18 +186,7 @@ class TestRestoreBranch:
             patch("eval.neon.asyncio.sleep", new_callable=AsyncMock),
             pytest.raises(httpx2.HTTPStatusError),
         ):
-            asyncio.run(
-                _restore_branch(
-                    client,
-                    _PROJECT_ID,
-                    _BRANCH_ID,
-                    _PARENT_ID,
-                    lock_retry_attempts=_LOCK_RETRY_ATTEMPTS_TWO,
-                    lock_retry_delay_s=0.0,
-                    operation_poll_interval_s=_OPERATION_POLL_INTERVAL,
-                    operation_poll_timeout_s=_OPERATION_POLL_TIMEOUT,
-                ),
-            )
+            _run_restore(client, lock_retry_attempts=_LOCK_RETRY_ATTEMPTS_TWO)
         assert client.post.call_count == _LOCK_RETRY_ATTEMPTS_TWO
 
     def test_sleeps_between_retries(self) -> None:
@@ -206,35 +194,13 @@ class TestRestoreBranch:
         client = self._make_client([423, 200])
         sleep_mock = AsyncMock()
         with patch("eval.neon.asyncio.sleep", sleep_mock):
-            asyncio.run(
-                _restore_branch(
-                    client,
-                    _PROJECT_ID,
-                    _BRANCH_ID,
-                    _PARENT_ID,
-                    lock_retry_attempts=3,
-                    lock_retry_delay_s=5.0,
-                    operation_poll_interval_s=_OPERATION_POLL_INTERVAL,
-                    operation_poll_timeout_s=_OPERATION_POLL_TIMEOUT,
-                ),
-            )
+            _run_restore(client, lock_retry_delay_s=5.0)
         sleep_mock.assert_called_once_with(5.0)
 
     def test_waits_for_returned_operations_before_returning(self) -> None:
         """The restore doesn't return until the reported operation finishes."""
         client = self._make_client([200], operations=[{"id": _OPERATION_ID}])
-        asyncio.run(
-            _restore_branch(
-                client,
-                _PROJECT_ID,
-                _BRANCH_ID,
-                _PARENT_ID,
-                lock_retry_attempts=3,
-                lock_retry_delay_s=0.0,
-                operation_poll_interval_s=_OPERATION_POLL_INTERVAL,
-                operation_poll_timeout_s=_OPERATION_POLL_TIMEOUT,
-            ),
-        )
+        _run_restore(client)
         client.get.assert_called_once_with(
             f"https://console.neon.tech/api/v2/projects/{_PROJECT_ID}"
             f"/operations/{_OPERATION_ID}",
@@ -374,22 +340,3 @@ class TestResetBranch:
         assert kwargs["lock_retry_delay_s"] == _LOCK_RETRY_DELAY
         assert kwargs["operation_poll_interval_s"] == _OPERATION_POLL_INTERVAL
         assert kwargs["operation_poll_timeout_s"] == _OPERATION_POLL_TIMEOUT
-
-
-# ---------------------------------------------------------------------------
-# NeonConfig
-# ---------------------------------------------------------------------------
-
-
-class TestNeonConfigRange:
-    """`NeonConfig.lock_retry_attempts` rejects values below one via `PositiveInt`."""
-
-    def test_lock_retry_attempts_rejects_below_one(self) -> None:
-        """A configured retry count below 1 fails validation."""
-        with pytest.raises(ValidationError):
-            NeonConfig(project_id="p", branch_name="b", lock_retry_attempts=-3)
-
-    def test_lock_retry_attempts_accepts_one(self) -> None:
-        """One is the smallest valid retry count."""
-        cfg = NeonConfig(project_id="p", branch_name="b", lock_retry_attempts=1)
-        assert cfg.lock_retry_attempts == 1

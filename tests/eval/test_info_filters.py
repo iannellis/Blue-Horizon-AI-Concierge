@@ -14,40 +14,11 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 from eval.evaluators._info_filters import eval_info_expected_filters
+from tests.eval.conftest import make_example, make_run
 
 if TYPE_CHECKING:
-    from langsmith.schemas import Example, Run
 
     from eval.config import EvalConfig
-
-def _make_run(turn_outputs: list[dict[str, Any]]) -> Run:
-    """Build a minimal run-like object for testing.
-
-    Args:
-        turn_outputs: List of per-turn output dicts.
-
-    Returns:
-        Run: A `SimpleNamespace` with an `outputs` attribute, cast to `Run`
-        since `eval_info_expected_filters` only ever reads that attribute.
-
-    """
-    return cast("Run", SimpleNamespace(outputs={"turn_outputs": turn_outputs}))
-
-
-def _make_example(turns: list[dict[str, Any]]) -> Example:
-    """Build a minimal example-like object for testing.
-
-    Args:
-        turns: List of turn dicts, each optionally containing expected_filters.
-
-    Returns:
-        Example: A `SimpleNamespace` with an `inputs` attribute, cast to
-        `Example` since `eval_info_expected_filters` only ever reads that
-        attribute.
-
-    """
-    return cast("Example", SimpleNamespace(inputs={"turns": turns}))
-
 
 def _make_cfg(
     *,
@@ -118,8 +89,8 @@ def _scores(
 
     """
     results = eval_info_expected_filters(
-        _make_run(turn_outputs),
-        _make_example(turns),
+        make_run(turn_outputs),
+        make_example(turns),
         cfg=cfg or _make_cfg(),
     )
     return {r["key"]: r.get("score", r.get("value")) for r in results}

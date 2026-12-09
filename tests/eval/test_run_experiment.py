@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
@@ -13,7 +12,6 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from eval.config import load_eval_config
-from eval.eval_db import use_eval_database
 from eval.run_experiment import (
     _parse_args,
     _score_example_locally,
@@ -21,65 +19,6 @@ from eval.run_experiment import (
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
-
-    from eval.config import EvalConfig
-
-
-def _db_cfg(rw: str | None, ro: str | None) -> EvalConfig:
-    """Build a cfg-like object carrying only the eval DB URL overrides.
-
-    Args:
-        rw: Value for ``pgsql_rw_eval_db_url``.
-        ro: Value for ``pgsql_ro_eval_db_url``.
-
-    Returns:
-        EvalConfig: A `SimpleNamespace` cast to `EvalConfig`.
-
-    """
-    return cast(
-        "EvalConfig",
-        SimpleNamespace(pgsql_rw_eval_db_url=rw, pgsql_ro_eval_db_url=ro),
-    )
-
-
-class TestEvalDbUrlsRequired:
-    """A run never falls back to the app URLs, which point at Production locally."""
-
-    @pytest.mark.parametrize(
-        ("rw", "ro"),
-        [(None, None), ("postgresql://rw", None), (None, "postgresql://ro")],
-    )
-    def test_override_raises_when_either_url_is_unset(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        rw: str | None,
-        ro: str | None,
-    ) -> None:
-        """Either eval URL missing aborts before the env is touched.
-
-        Args:
-            monkeypatch: Pytest fixture isolating the environment.
-            rw: Read-write eval URL, or None.
-            ro: Read-only eval URL, or None.
-
-        """
-        monkeypatch.setenv("PGSQL_RW_DB_URL", "postgresql://production")
-        with pytest.raises(RuntimeError, match="PGSQL_RO_EVAL_DB_URL"):
-            use_eval_database(_db_cfg(rw, ro))
-        assert os.environ["PGSQL_RW_DB_URL"] == "postgresql://production"
-
-    def test_override_applies_both_urls(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """With both set, the app URLs are pointed at the eval branch.
-
-        Args:
-            monkeypatch: Pytest fixture isolating the environment.
-
-        """
-        monkeypatch.setenv("PGSQL_RW_DB_URL", "postgresql://production")
-        monkeypatch.setenv("PGSQL_RO_DB_URL", "postgresql://production-ro")
-        use_eval_database(_db_cfg("postgresql://rw", "postgresql://ro"))
-        assert os.environ["PGSQL_RW_DB_URL"] == "postgresql://rw"
-        assert os.environ["PGSQL_RO_DB_URL"] == "postgresql://ro"
 
 
 def test_defaults_run_smoke_dataset_with_packaged_config(

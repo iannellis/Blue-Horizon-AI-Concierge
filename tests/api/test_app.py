@@ -1,16 +1,10 @@
 """`TestClient` coverage of the FastAPI app against the real live stack.
 
-Triggers the real `lifespan` startup, so this needs a reachable Postgres
-(`PGSQL_RW_DB_URL`/`PGSQL_RO_DB_URL`) and an
-`OPENAI_API_KEY` -- every agent in `blue_horizon/app_config.toml` runs on
-OpenAI models, so no other provider key is required. A handful of tests
-drive one real chat turn each; everything else (proposal creation for the
-confirm/dismiss tests) goes through `ProposalStore` directly to avoid
-spending an LLM call on scenarios that don't need one.
+Triggers the real `lifespan` startup, so it needs a reachable Postgres and an
+`OPENAI_API_KEY`. A few tests drive one real chat turn; the confirm/dismiss
+tests create proposals through `ProposalStore` directly to avoid LLM calls.
 
-Marked `db_integration` and excluded from the default `pytest` run -- see
-`.github/workflows/ci.yml`'s `db-integration-tests` job, which resets the
-Development branch before running these.
+Marked `db_integration`; see `.github/workflows/ci.yml`.
 """
 # ruff: noqa: S101
 
@@ -21,44 +15,29 @@ import json
 import os
 import time
 import uuid
-from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
 import pytest
 from psycopg.rows import dict_row
-from psycopg_pool import AsyncConnectionPool
 
 from blue_horizon.agents.booking import queries, serialization, write_ops
+from tests.booking.conftest import first_customer_ids, small_pool
 from tests.selector_loop import SELECTOR_LOOP, run_on_selector_loop
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Iterator
+    from collections.abc import Iterator
 
     from fastapi.testclient import TestClient
+
+    from blue_horizon.agents.booking.proposals import Proposal
 
 pytestmark = pytest.mark.db_integration
 
 
 _READY_TIMEOUT_S = 90.0
 _READY_POLL_INTERVAL_S = 1.0
-
-
-def _require_env(name: str) -> str:
-    """Return an environment variable, skipping the test if it is unset.
-
-    Args:
-        name: Environment variable name.
-
-    Returns:
-        The variable's value.
-
-    """
-    value = os.environ.get(name)
-    if not value:
-        pytest.skip(f"{name} not set; skipping db_integration test.")
-    return value
 
 
 @pytest.fixture(scope="module")
@@ -69,8 +48,8 @@ def client() -> Iterator[TestClient]:
         A `TestClient` with the app's `lifespan` startup already complete.
 
     """
-    for name in ("PGSQL_RW_DB_URL", "PGSQL_RO_DB_URL", "OPENAI_API_KEY"):
-        _require_env(name)
+    if not os.environ.get("OPENAI_API_KEY"):
+        pytest.skip("OPENAI_API_KEY not set; skipping db_integration test.")
 
     from fastapi.testclient import TestClient as _TestClient  # noqa: PLC0415
 
@@ -107,50 +86,20 @@ def _unique_thread_id() -> str:
     return f"test-app-{uuid.uuid4().hex}"
 
 
-@asynccontextmanager
-async def _rw_pool() -> AsyncIterator[AsyncConnectionPool[Any]]:
-    """Open a short-lived read-write pool independent of the app's own pool.
-
-    The app's pool lives on `TestClient`'s internal event loop; a helper
-    pool used from this module's own `run_on_selector_loop()` calls must be
-    entirely separate.
-
-    Yields:
-        An open `AsyncConnectionPool`.
-
-    """
-    db_url = _require_env("PGSQL_RW_DB_URL")
-    pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
-        conninfo=db_url, min_size=0, max_size=2, open=False,
-    )
-    await pool.open()
-    try:
-        yield pool
-    finally:
-        await pool.close()
-
-
-async def _first_customer_id() -> int:
-    """Fetch one seeded customer id.
+@pytest.fixture(scope="module")
+def customer_id() -> int:
+    """Return the lowest seeded customer id.
 
     Returns:
-        int: A `customer_id`.
-
-    Raises:
-        RuntimeError: If no customers are seeded.
+        A `customer_id`.
 
     """
-    async with _rw_pool() as pool, pool.connection() as conn, conn.cursor(
-        row_factory=dict_row,
-    ) as cur:
-        await cur.execute(
-            "SELECT customer_id FROM customers ORDER BY customer_id LIMIT 1",
-        )
-        row = await cur.fetchone()
-    if row is None:
-        msg = "No seeded customers; cannot run API tests."
-        raise RuntimeError(msg)
-    return row["customer_id"]
+
+    async def _fetch() -> int:
+        async with small_pool(os.environ["PGSQL_RW_DB_URL"]) as pool:
+            return (await first_customer_ids(pool))[0]
+
+    return run_on_selector_loop(_fetch())
 
 
 async def _find_available_room_request() -> write_ops.RoomRequest:
@@ -164,9 +113,11 @@ async def _find_available_room_request() -> write_ops.RoomRequest:
         RuntimeError: If no bookable night is found among a bounded search.
 
     """
-    async with _rw_pool() as pool, pool.connection() as conn, conn.cursor(
-        row_factory=dict_row,
-    ) as cur:
+    async with (
+        small_pool(os.environ["PGSQL_RW_DB_URL"]) as pool,
+        pool.connection() as conn,
+        conn.cursor(row_factory=dict_row) as cur,
+    ):
         await cur.execute(
             "SELECT room_id, room_number FROM rooms ORDER BY room_number LIMIT 30",
         )
@@ -192,6 +143,43 @@ async def _find_available_room_request() -> write_ops.RoomRequest:
     raise RuntimeError(msg)
 
 
+def _create_proposal(
+    customer_id: int, request: write_ops.RoomRequest | None = None,
+) -> Proposal:
+    """Create a pending `book` proposal directly in the app's store.
+
+    Args:
+        customer_id: Guest the proposal is for.
+        request: A real room-night to price into the proposal, or `None` for an
+            empty placeholder (enough for ownership and lifecycle tests).
+
+    Returns:
+        The stored proposal, on a fresh thread.
+
+    """
+    from blue_horizon.api.app import orchestrator  # noqa: PLC0415
+
+    summary: dict[str, Any] = {"rooms": [], "total": "0.00"}
+    if request is not None:
+
+        async def _price() -> write_ops.PricedRoomStay:
+            async with small_pool(os.environ["PGSQL_RW_DB_URL"]) as pool:
+                return (await write_ops.price_rooms(pool, [request]))[0]
+
+        priced = run_on_selector_loop(_price())
+        summary = {
+            "rooms": [serialization.serialize_priced_stay(priced)],
+            "total": serialization.fmt_money(priced.total_amount),
+        }
+    return orchestrator.get_booking_resources().proposals.create(
+        thread_id=_unique_thread_id(),
+        customer_id=customer_id,
+        action="book",
+        summary=summary,
+        details=[] if request is None else [request],
+    )
+
+
 class TestCustomers:
     """`GET /v1/customers` -- backs the UI's automated guest assignment."""
 
@@ -209,16 +197,15 @@ class TestBookingsScoping:
     """`GET /v1/bookings` -- scoped strictly to the requested guest."""
 
     def test_only_returns_the_requested_customers_bookings(
-        self, client: TestClient,
+        self, client: TestClient, customer_id: int,
     ) -> None:
         """A booking made for one guest never appears under another's id."""
 
-        async def _setup() -> tuple[int, write_ops.CommitResult]:
-            async with _rw_pool() as pool:
-                customer_id = await _first_customer_id()
+        async def _setup() -> write_ops.CommitResult:
+            async with small_pool(os.environ["PGSQL_RW_DB_URL"]) as pool:
                 request = await _find_available_room_request()
                 priced = await write_ops.price_rooms(pool, [request])
-                result = await write_ops.commit_booking(
+                return await write_ops.commit_booking(
                     pool,
                     customer_id=customer_id,
                     rooms=[request],
@@ -226,12 +213,8 @@ class TestBookingsScoping:
                         (stay.total_amount for stay in priced), Decimal("0.00"),
                     ),
                 )
-                return customer_id, result
 
-        async def _cleanup(customer_id: int, booking_id: int) -> None:
-            await _cancel_booking(customer_id, booking_id)
-
-        customer_id, committed = run_on_selector_loop(_setup())
+        committed = run_on_selector_loop(_setup())
         try:
             owner_response = client.get(
                 "/v1/bookings", params={"customer_id": customer_id},
@@ -248,15 +231,16 @@ class TestBookingsScoping:
             other_ids = {b["booking_id"] for b in other_response.json()["bookings"]}
             assert committed.booking_id not in other_ids
         finally:
-            run_on_selector_loop(_cleanup(customer_id, committed.booking_id))
+            run_on_selector_loop(_cancel_booking(customer_id, committed.booking_id))
 
 
 class TestChatContentNegotiation:
     """`POST /v1/chat` -- one endpoint, negotiated by `Accept`."""
 
-    def test_default_accept_returns_json(self, client: TestClient) -> None:
+    def test_default_accept_returns_json(
+        self, client: TestClient, customer_id: int,
+    ) -> None:
         """Without an SSE `Accept` header, the endpoint returns one JSON body."""
-        customer_id = run_on_selector_loop(_first_customer_id())
         response = client.post(
             "/v1/chat",
             json={
@@ -272,9 +256,10 @@ class TestChatContentNegotiation:
         ai_messages = [m for m in body["messages"] if m["type"] == "ai"]
         assert len(ai_messages) == 1
 
-    def test_sse_accept_streams_events(self, client: TestClient) -> None:
+    def test_sse_accept_streams_events(
+        self, client: TestClient, customer_id: int,
+    ) -> None:
         """An SSE `Accept` header streams `data:` lines ending in a `done` event."""
-        customer_id = run_on_selector_loop(_first_customer_id())
         payload = {
             "thread_id": _unique_thread_id(),
             "customer_id": customer_id,
@@ -303,17 +288,16 @@ class TestThreadCustomerBinding:
     """A `thread_id` is bound to whichever guest first uses it."""
 
     def test_mismatched_customer_on_bound_thread_is_rejected(
-        self, client: TestClient,
+        self, client: TestClient, customer_id: int,
     ) -> None:
         """A second guest reusing another guest's thread id gets 409."""
-        first_customer_id = run_on_selector_loop(_first_customer_id())
         thread_id = _unique_thread_id()
 
         first = client.post(
             "/v1/chat",
             json={
                 "thread_id": thread_id,
-                "customer_id": first_customer_id,
+                "customer_id": customer_id,
                 "text": "Hello",
             },
         )
@@ -323,7 +307,7 @@ class TestThreadCustomerBinding:
             "/v1/chat",
             json={
                 "thread_id": thread_id,
-                "customer_id": first_customer_id + 1,
+                "customer_id": customer_id + 1,
                 "text": "Hello again",
             },
         )
@@ -333,85 +317,52 @@ class TestThreadCustomerBinding:
 class TestBookingConfirmDismiss:
     """`POST /v1/booking/confirm` and `POST /v1/booking/dismiss`."""
 
-    def test_confirm_unknown_proposal_returns_404(self, client: TestClient) -> None:
+    def test_confirm_unknown_proposal_returns_404(
+        self, client: TestClient, customer_id: int,
+    ) -> None:
         """Confirming a proposal id that was never created returns 404."""
-        customer_id = run_on_selector_loop(_first_customer_id())
         response = client.post(
             "/v1/booking/confirm",
             json={"proposal_id": "does-not-exist", "customer_id": customer_id},
         )
         assert response.status_code == 404  # noqa: PLR2004
 
-    def test_confirm_wrong_customer_returns_403(self, client: TestClient) -> None:
-        """Confirming another guest's pending proposal returns 403.
-
-        The ownership check runs before any write is attempted, so this
-        proposal's `details`/`summary` never need to reference a real room.
-        """
-        from blue_horizon.api.app import orchestrator  # noqa: PLC0415
-
-        owner_id = run_on_selector_loop(_first_customer_id())
-        other_id = owner_id + 1
-        proposal = orchestrator.get_booking_resources().proposals.create(
-            thread_id=_unique_thread_id(),
-            customer_id=owner_id,
-            action="book",
-            summary={"rooms": [], "total": "0.00"},
-            details=[],
-        )
+    def test_confirm_wrong_customer_returns_403(
+        self, client: TestClient, customer_id: int,
+    ) -> None:
+        """Confirming another guest's pending proposal returns 403."""
+        proposal = _create_proposal(customer_id)
         response = client.post(
             "/v1/booking/confirm",
-            json={"proposal_id": proposal.proposal_id, "customer_id": other_id},
+            json={"proposal_id": proposal.proposal_id, "customer_id": customer_id + 1},
         )
         assert response.status_code == 403  # noqa: PLR2004
 
     def test_dismiss_then_confirm_returns_dismissed_then_404(
-        self, client: TestClient,
+        self, client: TestClient, customer_id: int,
     ) -> None:
         """A dismissed proposal reports success, then can never be confirmed."""
-        from blue_horizon.api.app import orchestrator  # noqa: PLC0415
+        proposal = _create_proposal(customer_id)
+        body = {"proposal_id": proposal.proposal_id, "customer_id": customer_id}
 
-        customer_id = run_on_selector_loop(_first_customer_id())
-        proposal = orchestrator.get_booking_resources().proposals.create(
-            thread_id=_unique_thread_id(),
-            customer_id=customer_id,
-            action="book",
-            summary={"rooms": [], "total": "0.00"},
-            details=[],
-        )
-
-        dismiss_response = client.post(
-            "/v1/booking/dismiss",
-            json={"proposal_id": proposal.proposal_id, "customer_id": customer_id},
-        )
+        dismiss_response = client.post("/v1/booking/dismiss", json=body)
         assert dismiss_response.status_code == 200  # noqa: PLR2004
         assert dismiss_response.json() == {"status": "dismissed"}
 
-        confirm_response = client.post(
-            "/v1/booking/confirm",
-            json={"proposal_id": proposal.proposal_id, "customer_id": customer_id},
-        )
+        confirm_response = client.post("/v1/booking/confirm", json=body)
         assert confirm_response.status_code == 404  # noqa: PLR2004
 
     def test_confirm_unavailable_returns_503_with_retry_after(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch,
+        self,
+        client: TestClient,
+        customer_id: int,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """A dead pool at confirm time returns 503, not an uncaught 500.
-
-        `BookingUnavailableError` also leaves the proposal pending rather
-        than retiring it, so the guest can retry the same proposal instead
-        of seeing "That request has expired."
-        """
+        """A dead pool at confirm time returns 503 and leaves the proposal pending."""
         from blue_horizon.api.app import orchestrator  # noqa: PLC0415
 
-        customer_id = run_on_selector_loop(_first_customer_id())
-        proposal = orchestrator.get_booking_resources().proposals.create(
-            thread_id=_unique_thread_id(),
-            customer_id=customer_id,
-            action="book",
-            summary={"rooms": [], "total": "0.00"},
-            details=[],
-        )
+        proposal = _create_proposal(customer_id)
+        body = {"proposal_id": proposal.proposal_id, "customer_id": customer_id}
 
         async def _dead_pool(
             *_args: object, **_kwargs: object,
@@ -422,13 +373,7 @@ class TestBookingConfirmDismiss:
 
         monkeypatch.setattr(write_ops, "commit_booking", _dead_pool)
         try:
-            response = client.post(
-                "/v1/booking/confirm",
-                json={
-                    "proposal_id": proposal.proposal_id,
-                    "customer_id": customer_id,
-                },
-            )
+            response = client.post("/v1/booking/confirm", json=body)
         finally:
             monkeypatch.undo()
 
@@ -440,60 +385,32 @@ class TestBookingConfirmDismiss:
         assert still_pending is not None
         assert still_pending.proposal_id == proposal.proposal_id
 
-        dismiss_response = client.post(
-            "/v1/booking/dismiss",
-            json={"proposal_id": proposal.proposal_id, "customer_id": customer_id},
-        )
+        dismiss_response = client.post("/v1/booking/dismiss", json=body)
         assert dismiss_response.status_code == 200  # noqa: PLR2004
 
     def test_confirm_conflict_returns_409_with_refusal_detail(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch,
+        self,
+        client: TestClient,
+        customer_id: int,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """A second confirm for the same nights returns 409 with the real reason.
+        """A second confirm for the same nights returns 409 naming the room.
 
-        Also exercises step 5's identifier cleanup: the `detail` refuses by
-        room number, never by raw `booking_id`. And checks that the refusal
-        is recorded in the refused proposal's thread, so the agent's next
-        turn does not still point the guest at a Confirm button.
+        The detail refuses by room number, never by raw `booking_id`, and the
+        refusal is appended to the refused proposal's thread.
         """
         from blue_horizon.agents.orchestration import (  # noqa: PLC0415
             OrchestrationManager,
         )
-        from blue_horizon.api.app import orchestrator  # noqa: PLC0415
 
         append_spy = AsyncMock()
         monkeypatch.setattr(
             OrchestrationManager, "append_assistant_message", append_spy,
         )
 
-        customer_id = run_on_selector_loop(_first_customer_id())
         request = run_on_selector_loop(_find_available_room_request())
-
-        async def _price() -> write_ops.PricedRoomStay:
-            async with _rw_pool() as pool:
-                return (await write_ops.price_rooms(pool, [request]))[0]
-
-        priced = run_on_selector_loop(_price())
-        summary = {
-            "rooms": [serialization.serialize_priced_stay(priced)],
-            "total": serialization.fmt_money(priced.total_amount),
-        }
-
-        proposals = orchestrator.get_booking_resources().proposals
-        first_proposal = proposals.create(
-            thread_id=_unique_thread_id(),
-            customer_id=customer_id,
-            action="book",
-            summary=summary,
-            details=[request],
-        )
-        second_proposal = proposals.create(
-            thread_id=_unique_thread_id(),
-            customer_id=customer_id,
-            action="book",
-            summary=summary,
-            details=[request],
-        )
+        first_proposal = _create_proposal(customer_id, request)
+        second_proposal = _create_proposal(customer_id, request)
 
         first_response = client.post(
             "/v1/booking/confirm",
@@ -524,37 +441,15 @@ class TestBookingConfirmDismiss:
             run_on_selector_loop(_cancel_booking(customer_id, booking_id))
 
     def test_confirm_success_commits_and_returns_receipt_fields(
-        self, client: TestClient,
+        self, client: TestClient, customer_id: int,
     ) -> None:
-        """A confirmed `book` proposal returns a real confirmation number."""
-        from blue_horizon.api.app import orchestrator  # noqa: PLC0415
+        """A confirmed `book` proposal returns a real confirmation number.
 
-        customer_id = run_on_selector_loop(_first_customer_id())
+        The proposal must carry the room's true price: the commit checks its
+        real total against `summary["total"]`.
+        """
         request = run_on_selector_loop(_find_available_room_request())
-
-        # `proposals._commit_proposal` asserts the commit's real total
-        # against `summary["total"]` -- exactly the defense-in-depth check
-        # that would fire if a guest were ever shown one price and charged
-        # another -- so the proposal here must carry the room's true price,
-        # not a placeholder.
-        async def _price() -> write_ops.PricedRoomStay:
-            async with _rw_pool() as pool:
-                return (await write_ops.price_rooms(pool, [request]))[0]
-
-        priced = run_on_selector_loop(_price())
-        true_total = serialization.fmt_money(priced.total_amount)
-        summary = {
-            "rooms": [serialization.serialize_priced_stay(priced)],
-            "total": true_total,
-        }
-
-        proposal = orchestrator.get_booking_resources().proposals.create(
-            thread_id=_unique_thread_id(),
-            customer_id=customer_id,
-            action="book",
-            summary=summary,
-            details=[request],
-        )
+        proposal = _create_proposal(customer_id, request)
 
         response = client.post(
             "/v1/booking/confirm",
@@ -566,7 +461,7 @@ class TestBookingConfirmDismiss:
             assert body["status"] == "confirmed"
             assert body["already_confirmed"] is False
             assert body["confirmation_number"] == f"BH{body['booking_id']:06d}"
-            assert body["total_amount"] == true_total
+            assert body["total_amount"] == proposal.summary["total"]
         finally:
             run_on_selector_loop(_cancel_booking(customer_id, body["booking_id"]))
 
@@ -579,7 +474,7 @@ async def _cancel_booking(customer_id: int, booking_id: int) -> None:
         booking_id: Booking to cancel.
 
     """
-    async with _rw_pool() as pool:
+    async with small_pool(os.environ["PGSQL_RW_DB_URL"]) as pool:
         bookings = await queries.list_bookings(pool, customer_id=customer_id)
         held = next(b for b in bookings if b.booking_id == booking_id)
         await write_ops.cancel_booking(

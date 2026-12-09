@@ -14,8 +14,9 @@ import logging
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
-import httpx
+import httpx2
 import openai
+import pytest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 from psycopg_pool import PoolTimeout
@@ -32,7 +33,6 @@ from blue_horizon.agents.orchestration.models import (
 )
 
 if TYPE_CHECKING:
-    import pytest
     from langchain_core.runnables import RunnableConfig
     from langgraph.graph.state import CompiledStateGraph
 
@@ -331,8 +331,8 @@ def _openai_rate_limit(body: dict[str, str]) -> openai.RateLimitError:
         `body` as the SDK parses them.
 
     """
-    request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
-    response = httpx.Response(429, request=request)
+    request = httpx2.Request("POST", "https://api.openai.com/v1/chat/completions")
+    response = httpx2.Response(429, request=request)
     return openai.RateLimitError(
         "You exceeded your quota.", response=response, body=body,
     )
@@ -356,68 +356,50 @@ def _quota_exhausted() -> RuntimeError:
 class TestFailureLogging:
     """A network failure logs one line; any other failure keeps its traceback."""
 
-    def test_router_network_failure_logs_one_line(
+    @pytest.mark.parametrize(
+        ("failure", "user_text", "expected"),
+        [
+            ("router_network", "Hello", "network unreachable"),
+            ("wrapped_network", "Hello", "getaddrinfo failed"),
+            ("booking_database", "Show my bookings.", "couldn't get a connection"),
+            ("quota", "Hello", "project_spend_limit_exceeded"),
+        ],
+    )
+    def test_known_failure_logs_one_line(
         self,
         caplog: pytest.LogCaptureFixture,
+        failure: str,
+        user_text: str,
+        expected: str,
     ) -> None:
-        """An unreachable router logs a warning with no traceback."""
+        """A known failure logs one warning with no traceback, naming its cause.
+
+        Args:
+            caplog: Pytest log capture fixture.
+            failure: Which failure to inject: router_network, wrapped_network,
+                booking_database, or quota.
+            user_text: The guest message that triggers the failure.
+            expected: Text the single log line must contain.
+
+        """
         router = _FakeRouter()
-        router.fail = True
-        graph = _build_graph(router, _FakeSubAgent())
-        with caplog.at_level(logging.WARNING, logger=_FACTORY_LOGGER):
-            _run_turn(graph, "Hello")
-        records = _failure_records(caplog)
-        assert len(records) == 1
-        assert records[0].levelno == logging.WARNING
-        assert records[0].exc_info is None
-        assert "network unreachable" in records[0].getMessage()
-
-    def test_wrapped_network_failure_logs_one_line(
-        self,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        """A client error raised from an `OSError` names the root cause."""
         sub_agent = _FakeSubAgent()
-        sub_agent.fail_with_cause = OSError("getaddrinfo failed")
-        graph = _build_graph(_FakeRouter(), sub_agent)
+        if failure == "router_network":
+            router.fail = True
+        elif failure == "wrapped_network":
+            sub_agent.fail_with_cause = OSError("getaddrinfo failed")
+        elif failure == "booking_database":
+            sub_agent.raise_exc = _booking_unavailable()
+        else:
+            router.raise_exc = _quota_exhausted()
+        graph = _build_graph(router, sub_agent)
         with caplog.at_level(logging.WARNING, logger=_FACTORY_LOGGER):
-            _run_turn(graph, "Hello")
-        records = _failure_records(caplog)
-        assert len(records) == 1
-        assert records[0].exc_info is None
-        assert "getaddrinfo failed" in records[0].getMessage()
-
-    def test_booking_database_outage_logs_one_line(
-        self,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        """A booking tool that could not reach the database logs one warning."""
-        sub_agent = _FakeSubAgent()
-        sub_agent.raise_exc = _booking_unavailable()
-        graph = _build_graph(_FakeRouter(), sub_agent)
-        with caplog.at_level(logging.WARNING, logger=_FACTORY_LOGGER):
-            _run_turn(graph, "Show my bookings.")
+            _run_turn(graph, user_text)
         records = _failure_records(caplog)
         assert len(records) == 1
         assert records[0].levelno == logging.WARNING
         assert records[0].exc_info is None
-        assert "couldn't get a connection" in records[0].getMessage()
-
-    def test_quota_exhausted_logs_one_line(
-        self,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        """A spent model budget logs one warning naming the limit's code."""
-        router = _FakeRouter()
-        router.raise_exc = _quota_exhausted()
-        graph = _build_graph(router, _FakeSubAgent())
-        with caplog.at_level(logging.WARNING, logger=_FACTORY_LOGGER):
-            _run_turn(graph, "Hello")
-        records = _failure_records(caplog)
-        assert len(records) == 1
-        assert records[0].levelno == logging.WARNING
-        assert records[0].exc_info is None
-        assert "project_spend_limit_exceeded" in records[0].getMessage()
+        assert expected in records[0].getMessage()
 
     def test_other_failure_keeps_traceback(
         self,

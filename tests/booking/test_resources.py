@@ -1,18 +1,7 @@
-"""Tests for `BookingSqlResources.search_rooms`'s retry and error classification.
+"""Tests for `BookingSqlResources.search_rooms` retry and error classification.
 
-No real database connection is required for most of this file: the read pool
-is a fake whose `.connection()` replays a scripted sequence of outcomes, which
-exercises the retry loop and error-kind classification (`error_kind`, so
-evaluators can assert on failure *shape* rather than matching prose -- see
-`blue_horizon.agents.booking.search_runner.SqlErrorKind`) directly.
-
-`TestConnectFailureSurfacesAsPoolTimeout` is the one exception: it drives a
-real `psycopg_pool.AsyncConnectionPool` against a connection class that always
-fails to connect, to pin (per the plan's phase 3 note on the cold-start
-classifier gap) which exception a checkout actually sees when a connection
-cannot be *established* at all -- the Neon wake-up case, as opposed to a
-connection dying mid-use (the Neon suspend case, already covered by the
-message-pattern tests in `tests/booking/test_db_utils.py`).
+The read pool is a fake replaying scripted outcomes, except the final class,
+which drives a real `AsyncConnectionPool` that can never connect.
 """
 
 # ruff: noqa: S101
@@ -21,8 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import psycopg
 import pytest
@@ -30,7 +18,11 @@ from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from blue_horizon.agents.booking.resources import BookingSqlResources
 from blue_horizon.agents.booking.search import build_search_args_model
-from blue_horizon.config import BookingSqlConfig
+from blue_horizon.config import DbRetryConfig, load_app_config
+from tests.booking._fake_pools import (
+    empty_result_connection_cm,
+    failing_connection_cm,
+)
 from tests.booking._search_fixtures import (
     DEFAULT_RESULTS,
     MAX_RESULTS,
@@ -38,38 +30,11 @@ from tests.booking._search_fixtures import (
     make_rooms_metadata,
 )
 
-_BOOKING_CONFIG_DICT: dict[str, Any] = {
-    "llm": {
-        "model": "gpt-5-mini",
-        "reasoning_effort": "low",
-        "timeout_s": 20.0,
-        "max_retries": 2,
-        "max_output_tokens": 8000,
-    },
-    "agent": {
-        "default_search_results": 4,
-        "max_search_results": 15,
-        "max_search_calls_per_turn": 4,
-        "max_model_calls_per_turn": 8,
-        "max_search_room_numbers": 10,
-    },
-    "prompts": {
-        "folder": "system_prompts",
-        "system_prompt_filename": "rooms_sql_prompt.txt",
-    },
-    "db": {
-        "pool": {
-            "min_size": 0,
-            "max_size": 10,
-            "timeout_s": 5.0,
-            "max_idle_s": 240.0,
-            "reconnect_timeout_s": 30.0,
-        },
-        "retry": {"max_transient_retries": 2, "transient_retry_backoff_s": 0.001},
-    },
-    "proposals": {"ttl_s": 1800.0},
-    "limits": {"max_room_nights_per_guest": 60, "room_night_window_hours": 24},
-}
+_PACKAGED = load_app_config().booking
+# Fast retries, so the exhaustion tests do not sleep.
+_BOOKING_CONFIG = _PACKAGED.model_copy(update={"db": _PACKAGED.db.model_copy(update={
+    "retry": DbRetryConfig(max_transient_retries=2, transient_retry_backoff_s=0.001),
+})})
 
 _RESOURCES_LOGGER = "blue_horizon.agents.booking.search_runner"
 _SEARCH_ARGS = build_search_args_model(
@@ -91,61 +56,11 @@ def _make_resources() -> BookingSqlResources:
         A `BookingSqlResources` instance with `pool` still `None`.
 
     """
-    config = BookingSqlConfig.model_validate(_BOOKING_CONFIG_DICT)
     return BookingSqlResources(
-        config=config,
+        config=_BOOKING_CONFIG,
         pgsql_ro_db_url="postgresql://example/ro",
         pgsql_rw_db_url="postgresql://example/rw",
     )
-
-
-def _successful_connection_cm() -> MagicMock:
-    """Build a connection context manager that returns zero rows.
-
-    Returns:
-        A mock usable as the return value of `pool.connection(timeout=...)`.
-
-    """
-    cursor = MagicMock()
-    cursor.__aenter__ = AsyncMock(return_value=cursor)
-    cursor.__aexit__ = AsyncMock(return_value=False)
-    cursor.execute = AsyncMock()
-    cursor.fetchall = AsyncMock(return_value=[])
-
-    transaction_cm = MagicMock()
-    transaction_cm.__aenter__ = AsyncMock(return_value=None)
-    transaction_cm.__aexit__ = AsyncMock(return_value=False)
-
-    conn = MagicMock()
-    conn.__aenter__ = AsyncMock(return_value=conn)
-    conn.__aexit__ = AsyncMock(return_value=False)
-    conn.execute = AsyncMock()
-    conn.transaction = MagicMock(return_value=transaction_cm)
-    conn.cursor = MagicMock(return_value=cursor)
-
-    connection_cm = MagicMock()
-    connection_cm.__aenter__ = AsyncMock(return_value=conn)
-    connection_cm.__aexit__ = AsyncMock(return_value=False)
-    return connection_cm
-
-
-def _failing_connection_cm(exc: BaseException) -> MagicMock:
-    """Build a connection context manager whose `__aenter__` raises.
-
-    Simulates a failure at the pool-acquisition boundary itself, mirroring
-    the pattern already used in `tests/booking/test_write_ops_unavailable.py`.
-
-    Args:
-        exc: The exception `.connection().__aenter__()` should raise.
-
-    Returns:
-        A mock usable as the return value of `pool.connection(timeout=...)`.
-
-    """
-    connection_cm = MagicMock()
-    connection_cm.__aenter__ = AsyncMock(side_effect=exc)
-    connection_cm.__aexit__ = AsyncMock(return_value=False)
-    return connection_cm
 
 
 def _fake_pool_with_outcomes(outcomes: list[BaseException | None]) -> MagicMock:
@@ -166,8 +81,8 @@ def _fake_pool_with_outcomes(outcomes: list[BaseException | None]) -> MagicMock:
     def _connection(*, timeout: float) -> MagicMock:  # noqa: ARG001
         outcome = remaining.pop(0)
         if outcome is None:
-            return _successful_connection_cm()
-        return _failing_connection_cm(outcome)
+            return empty_result_connection_cm()
+        return failing_connection_cm(outcome)
 
     pool = MagicMock()
     pool.connection = MagicMock(side_effect=_connection)
@@ -201,7 +116,7 @@ class TestSearchRoomsTransientRetry:
 
     def test_retries_exhausted_reports_unavailable(self) -> None:
         """Failing transiently on every attempt exhausts retries as "unavailable"."""
-        max_retries = _BOOKING_CONFIG_DICT["db"]["retry"]["max_transient_retries"]
+        max_retries = _BOOKING_CONFIG.db.retry.max_transient_retries
         outcomes: list[BaseException | None] = [
             PoolTimeout("couldn't get a connection in time"),
         ] * (max_retries + 1)
@@ -219,7 +134,7 @@ class TestSearchRoomsTransientRetry:
         self, caplog: pytest.LogCaptureFixture,
     ) -> None:
         """An unreachable database logs one warning naming the error, no traceback."""
-        max_retries = _BOOKING_CONFIG_DICT["db"]["retry"]["max_transient_retries"]
+        max_retries = _BOOKING_CONFIG.db.retry.max_transient_retries
         outcomes: list[BaseException | None] = [
             PoolTimeout("couldn't get a connection in time"),
         ] * (max_retries + 1)
@@ -309,17 +224,9 @@ class _NeverConnects:
 
 
 class TestConnectFailureSurfacesAsPoolTimeout:
-    """A checkout against a pool that can never connect raises `PoolTimeout`.
+    """A pool that can never connect raises `PoolTimeout` at checkout.
 
-    This is the behavior `blue_horizon.agents.booking.db_utils.is_transient_conn_error`
-    relies on to cover the Neon wake-up case without a connect-side message
-    pattern: `psycopg_pool.AsyncConnectionPool` retries a failed background
-    connect internally (`reconnect_timeout` defaults to five minutes, far
-    longer than this project's `pool.timeout_s`), so the checkout's own wait
-    times out and raises `PoolTimeout` before the raw connect exception ever
-    could. If a future `psycopg_pool` release changes that internal
-    behaviour, this test fails first, at the boundary, rather than as a
-    silent retry gap in production.
+    `is_transient_conn_error` relies on this to cover the Neon wake-up case.
     """
 
     def test_checkout_raises_pool_timeout_not_the_raw_connect_error(self) -> None:

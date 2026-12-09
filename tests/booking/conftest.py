@@ -27,16 +27,13 @@ DUMMY_TOTAL_AMOUNT = Decimal("100.00")
 
 @pytest.fixture
 def rw_db_url() -> str:
-    """Return `PGSQL_RW_DB_URL`, skipping the test if it is not set.
+    """Return `PGSQL_RW_DB_URL`; `tests/conftest.py` skips the test when unset.
 
     Returns:
         The read-write (`bh_agent_rw`) database URL.
 
     """
-    url = os.environ.get("PGSQL_RW_DB_URL")
-    if not url:
-        pytest.skip("PGSQL_RW_DB_URL not set; skipping db_integration test.")
-    return url
+    return os.environ["PGSQL_RW_DB_URL"]
 
 
 @asynccontextmanager
@@ -63,6 +60,34 @@ async def small_pool(db_url: str) -> AsyncIterator[AsyncConnectionPool[Any]]:
         yield pool
     finally:
         await pool.close()
+
+
+async def first_customer_ids(
+    pool: AsyncConnectionPool[Any], count: int = 1,
+) -> list[int]:
+    """Fetch the lowest `count` seeded customer ids.
+
+    Args:
+        pool: Booking database pool.
+        count: Number of distinct ids needed.
+
+    Returns:
+        list[int]: `count` distinct `customer_id` values, ascending.
+
+    Raises:
+        RuntimeError: If fewer than `count` customers are seeded.
+
+    """
+    async with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            "SELECT customer_id FROM customers ORDER BY customer_id LIMIT %s",
+            (count,),
+        )
+        rows = await cur.fetchall()
+    if len(rows) < count:
+        msg = f"Fewer than {count} seeded customers."
+        raise RuntimeError(msg)
+    return [row["customer_id"] for row in rows]
 
 
 async def insert_booking_room(

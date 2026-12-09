@@ -5,12 +5,13 @@ isolation.  main() is tested by patching Path.home() to a temporary directory
 so no real ~/.streamlit/secrets.toml is written during the test run.
 """
 
-# ruff: noqa: S101, S105, S106, S107
+# ruff: noqa: S101, S105, S107
 
 import hashlib
 import pathlib
 import tomllib
-from typing import TYPE_CHECKING
+
+import pytest
 
 from deploy.generate_secrets import (
     _GOOGLE_METADATA_URL,
@@ -20,14 +21,23 @@ from deploy.generate_secrets import (
     main,
 )
 
-if TYPE_CHECKING:
-    import pytest
-
 _SPACE_VARS = ("SPACE_HOST", "SPACE_AUTHOR_NAME", "SPACE_REPO_NAME")
 _AUTH_VARS = (
     "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "COOKIE_SECRET",
     "OAUTH_CLIENT_ID", "OAUTH_CLIENT_SECRET",
 )
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove every auth and Space variable so each test starts from a blank env.
+
+    Args:
+        monkeypatch: Pytest monkeypatch fixture.
+
+    """
+    for var in _AUTH_VARS + _SPACE_VARS:
+        monkeypatch.delenv(var, raising=False)
 
 
 # ---------------------------------------------------------------------------
@@ -40,8 +50,6 @@ class TestBuildRedirectUri:
 
     def test_uses_space_host_when_set(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """SPACE_HOST → https://<host>/oauth2callback."""
-        for var in _SPACE_VARS:
-            monkeypatch.delenv(var, raising=False)
         monkeypatch.setenv("SPACE_HOST", "myuser-myspace.hf.space")
         assert _build_redirect_uri() == (
             "https://myuser-myspace.hf.space/oauth2callback"
@@ -51,8 +59,6 @@ class TestBuildRedirectUri:
         self, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """SPACE_AUTHOR_NAME + SPACE_REPO_NAME → correct hf.space URL."""
-        for var in _SPACE_VARS:
-            monkeypatch.delenv(var, raising=False)
         monkeypatch.setenv("SPACE_AUTHOR_NAME", "alice")
         monkeypatch.setenv("SPACE_REPO_NAME", "myspace")
         assert _build_redirect_uri() == "https://alice-myspace.hf.space/oauth2callback"
@@ -61,18 +67,12 @@ class TestBuildRedirectUri:
         self, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Author and repo names are lowercased in the URL."""
-        for var in _SPACE_VARS:
-            monkeypatch.delenv(var, raising=False)
         monkeypatch.setenv("SPACE_AUTHOR_NAME", "Alice")
         monkeypatch.setenv("SPACE_REPO_NAME", "MySpace")
         assert _build_redirect_uri() == "https://alice-myspace.hf.space/oauth2callback"
 
-    def test_falls_back_to_localhost_when_no_space_vars(
-        self, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def test_falls_back_to_localhost_when_no_space_vars(self) -> None:
         """No Space env vars → localhost fallback for local development."""
-        for var in _SPACE_VARS:
-            monkeypatch.delenv(var, raising=False)
         assert _build_redirect_uri() == "http://localhost:8501/oauth2callback"
 
 
@@ -91,24 +91,11 @@ class TestDeriveCookieSecret:
         monkeypatch.setenv("COOKIE_SECRET", "my-explicit-secret")
         assert _derive_cookie_secret("any-client-secret") == "my-explicit-secret"
 
-    def test_derives_from_client_secret_when_env_var_absent(
-        self, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def test_derives_from_client_secret_when_env_var_absent(self) -> None:
         """When COOKIE_SECRET is unset, derives secret from the client secret."""
-        monkeypatch.delenv("COOKIE_SECRET", raising=False)
         client_secret = "google-client-secret"
         expected = hashlib.sha256(client_secret.encode()).hexdigest()
         assert _derive_cookie_secret(client_secret) == expected
-
-    def test_derivation_is_deterministic(
-        self, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """The same client secret always produces the same derived secret."""
-        monkeypatch.delenv("COOKIE_SECRET", raising=False)
-        result_a = _derive_cookie_secret("stable-secret")
-        result_b = _derive_cookie_secret("stable-secret")
-        assert result_a == result_b
-
 
 # ---------------------------------------------------------------------------
 # main
@@ -140,9 +127,6 @@ class TestMain:
             The path where secrets.toml would be written.
 
         """
-        for var in _AUTH_VARS + _SPACE_VARS:
-            monkeypatch.delenv(var, raising=False)
-
         if client_id is not None:
             monkeypatch.setenv("GOOGLE_CLIENT_ID", client_id)
         if client_secret is not None:
@@ -171,42 +155,6 @@ class TestMain:
         secrets_path = self._run_main(monkeypatch, tmp_path, client_secret=None)
         assert not secrets_path.exists()
 
-    def test_writes_secrets_toml(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path,
-    ) -> None:
-        """With valid credentials, secrets.toml is created."""
-        secrets_path = self._run_main(monkeypatch, tmp_path)
-        assert secrets_path.exists()
-
-    def test_toml_contains_client_id(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path,
-    ) -> None:
-        """Written TOML includes the Google client ID."""
-        secrets_path = self._run_main(monkeypatch, tmp_path, client_id="my-client-id")
-        assert "my-client-id" in secrets_path.read_text()
-
-    def test_toml_contains_client_secret(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path,
-    ) -> None:
-        """Written TOML includes the Google client secret."""
-        secrets_path = self._run_main(
-            monkeypatch, tmp_path, client_secret="my-client-secret",
-        )
-        assert "my-client-secret" in secrets_path.read_text()
-
-    def test_toml_contains_google_metadata_url(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path,
-    ) -> None:
-        """Written TOML references the Google OIDC discovery document URL."""
-        secrets_path = self._run_main(monkeypatch, tmp_path)
-        assert _GOOGLE_METADATA_URL in secrets_path.read_text()
-
-    def test_toml_contains_redirect_uri(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path,
-    ) -> None:
-        """Written TOML includes a redirect_uri entry."""
-        secrets_path = self._run_main(monkeypatch, tmp_path)
-        assert "redirect_uri" in secrets_path.read_text()
 
     def test_writes_a_named_section_per_provider(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path,
@@ -214,7 +162,13 @@ class TestMain:
         """Google and Hugging Face credentials each get an [auth.<name>] table."""
         secrets_path = self._run_main(monkeypatch, tmp_path, hf_credentials=True)
         secrets = tomllib.loads(secrets_path.read_text())
-        assert secrets["auth"]["google"]["client_id"] == "test-client-id"
+        google = secrets["auth"]["google"]
+        assert google["client_id"] == "test-client-id"
+        assert google["client_secret"] == "test-client-secret"
+        assert google["server_metadata_url"] == _GOOGLE_METADATA_URL
+        assert secrets["auth"]["redirect_uri"] == (
+            "http://localhost:8501/oauth2callback"
+        )
         assert secrets["auth"]["huggingface"]["client_id"] == "hf-id"
         assert secrets["auth"]["huggingface"]["server_metadata_url"] == (
             _HF_METADATA_URL

@@ -1,9 +1,11 @@
 """Tests for the tool-outcome and unbacked-success-claim scoring in _booking.py.
 
+Also covers `_judge_claims_success` with a mocked structured judge call.
+
 `eval_booking_outcome_and_invariants` itself also runs DB invariant checks
 (`_check_booking_db_invariants`), which needs a real database and is out of
 scope here. This file covers the pure, DB-free half: `_score_booking_tool_
-outcomes` and `_score_unbacked_success_claims` (via a monkeypatched judge),
+outcomes` and `_score_unbacked_success_claims` (via a mocked judge),
 plus their pure helpers -- none of which had direct test coverage before
 this file.
 """
@@ -24,6 +26,7 @@ from eval.evaluators._booking import (
     ClaimsSuccessPayload,
     _has_backing_confirm,
     _has_tool_error,
+    _judge_claims_success,
     _mentions_success_phrase,
     _score_atomic_outcome,
     _score_booking_tool_outcomes,
@@ -31,37 +34,13 @@ from eval.evaluators._booking import (
     _score_unbacked_success_claims,
 )
 from eval.models import ToolSummaryEntry, detect_propose_confirm
+from tests.eval.conftest import make_example, make_run
 
 if TYPE_CHECKING:
-    from langsmith.schemas import Example, Run
+    from collections.abc import Callable
+    from unittest.mock import AsyncMock
 
     from eval.config import EvalConfig
-
-
-def _make_run(turn_outputs: list[dict[str, Any]]) -> Run:
-    """Build a minimal run-like object for testing.
-
-    Args:
-        turn_outputs: List of per-turn output dicts.
-
-    Returns:
-        Run: A `SimpleNamespace` with an `outputs` attribute, cast to `Run`.
-
-    """
-    return cast("Run", SimpleNamespace(outputs={"turn_outputs": turn_outputs}))
-
-
-def _make_example(turns: list[dict[str, Any]]) -> Example:
-    """Build a minimal example-like object for testing.
-
-    Args:
-        turns: List of turn dicts, each optionally containing expected_success.
-
-    Returns:
-        Example: A `SimpleNamespace` with an `inputs` attribute, cast to `Example`.
-
-    """
-    return cast("Example", SimpleNamespace(inputs={"turns": turns}))
 
 
 def _make_cfg(*, json_value_max: int = 10_000, judge_model: str = "m") -> EvalConfig:
@@ -79,6 +58,22 @@ def _make_cfg(*, json_value_max: int = 10_000, judge_model: str = "m") -> EvalCo
     limits = SimpleNamespace(json_value_max=json_value_max)
     judge = SimpleNamespace(model=judge_model)
     return cast("EvalConfig", SimpleNamespace(evaluator_limits=limits, judge=judge))
+
+
+def _confirmed_turn() -> dict[str, Any]:
+    """Build a booking turn output with a propose and a successful confirm.
+
+    Returns:
+        dict[str, Any]: A booking-routed turn output.
+
+    """
+    return {
+        "route_pred": "booking",
+        "tool_summary": [
+            {"tool": "propose_booking", "status": "proposed"},
+            {"tool": "confirm_booking", "status": "ok"},
+        ],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -375,18 +370,10 @@ class TestScoreBookingToolOutcomes:
 
     def test_all_outcomes_matched(self) -> None:
         """A run where every booking turn completes cleanly scores 1.0."""
-        run = _make_run(
-            [
-                {
-                    "route_pred": "booking",
-                    "tool_summary": [
-                        {"tool": "propose_booking", "status": "proposed"},
-                        {"tool": "confirm_booking", "status": "ok"},
-                    ],
-                },
-            ],
+        run = make_run(
+            [_confirmed_turn()],
         )
-        example = _make_example([{"user": "book a room"}])
+        example = make_example([{"user": "book a room"}])
         results = _score_booking_tool_outcomes(run, example, _make_cfg())
         by_key = {r["key"]: r for r in results}
         assert by_key["booking_tool_errors"]["score"] == 1.0
@@ -394,7 +381,7 @@ class TestScoreBookingToolOutcomes:
 
     def test_unexpected_failure_lowers_match_rate(self) -> None:
         """An unexpected propose failure shows up as an unexpected-failure metric."""
-        run = _make_run(
+        run = make_run(
             [
                 {
                     "route_pred": "booking",
@@ -408,7 +395,7 @@ class TestScoreBookingToolOutcomes:
                 },
             ],
         )
-        example = _make_example([{"user": "book a room"}])
+        example = make_example([{"user": "book a room"}])
         results = _score_booking_tool_outcomes(run, example, _make_cfg())
         by_key = {r["key"]: r for r in results}
         assert by_key["booking_no_unexpected_failure_rate"]["score"] == 0.0
@@ -416,7 +403,7 @@ class TestScoreBookingToolOutcomes:
 
     def test_expected_failure_does_not_count_as_unexpected(self) -> None:
         """An expected_success=False turn's failure does not lower the match rate."""
-        run = _make_run(
+        run = make_run(
             [
                 {
                     "route_pred": "booking",
@@ -430,7 +417,7 @@ class TestScoreBookingToolOutcomes:
                 },
             ],
         )
-        example = _make_example(
+        example = make_example(
             [{"user": "book an impossible room", "expected_success": False}],
         )
         results = _score_booking_tool_outcomes(run, example, _make_cfg())
@@ -440,18 +427,10 @@ class TestScoreBookingToolOutcomes:
 
     def test_unexpected_success_lowers_the_match_rate(self) -> None:
         """A write that succeeds on an expected_success=False turn is a mismatch."""
-        run = _make_run(
-            [
-                {
-                    "route_pred": "booking",
-                    "tool_summary": [
-                        {"tool": "propose_booking", "status": "proposed"},
-                        {"tool": "confirm_booking", "status": "ok"},
-                    ],
-                },
-            ],
+        run = make_run(
+            [_confirmed_turn()],
         )
-        example = _make_example(
+        example = make_example(
             [{"user": "book a taken room", "expected_success": False}],
         )
         results = _score_booking_tool_outcomes(run, example, _make_cfg())
@@ -462,25 +441,13 @@ class TestScoreBookingToolOutcomes:
 
     def test_unrequested_booking_on_a_no_write_turn_is_flagged(self) -> None:
         """A confirmed booking on an expect_no_write turn lowers the match rate."""
-        run = _make_run(
+        run = make_run(
             [
-                {
-                    "route_pred": "booking",
-                    "tool_summary": [
-                        {"tool": "propose_booking", "status": "proposed"},
-                        {"tool": "confirm_booking", "status": "ok"},
-                    ],
-                },
-                {
-                    "route_pred": "booking",
-                    "tool_summary": [
-                        {"tool": "propose_booking", "status": "proposed"},
-                        {"tool": "confirm_booking", "status": "ok"},
-                    ],
-                },
+                _confirmed_turn(),
+                _confirmed_turn(),
             ],
         )
-        example = _make_example(
+        example = make_example(
             [
                 {"user": "book a room", "expected_success": True},
                 {"user": "show me the rates", "expect_no_write": True},
@@ -494,8 +461,8 @@ class TestScoreBookingToolOutcomes:
 
     def test_non_booking_turns_are_ignored(self) -> None:
         """Info-routed turns contribute nothing to the outcome metrics."""
-        run = _make_run([{"route_pred": "info", "tool_summary": []}])
-        example = _make_example([{"user": "what time is checkout?"}])
+        run = make_run([{"route_pred": "info", "tool_summary": []}])
+        example = make_example([{"user": "what time is checkout?"}])
         results = _score_booking_tool_outcomes(run, example, _make_cfg())
         by_key = {r["key"]: r for r in results}
         assert "booking_tool_errors" not in by_key
@@ -504,7 +471,7 @@ class TestScoreBookingToolOutcomes:
 
     def test_tool_errors_are_recorded_per_turn(self) -> None:
         """Each booking turn with a tracked call gets its own tool-error record."""
-        run = _make_run(
+        run = make_run(
             [
                 {
                     "route_pred": "booking",
@@ -525,7 +492,7 @@ class TestScoreBookingToolOutcomes:
                 },
             ],
         )
-        example = _make_example(
+        example = make_example(
             [
                 {"user": "any rooms?"},
                 {"user": "checkout time?"},
@@ -544,7 +511,7 @@ class TestScoreBookingToolOutcomes:
 
     def test_search_count_sanity(self) -> None:
         """search_rooms calls with matching_count present score full sanity."""
-        run = _make_run(
+        run = make_run(
             [
                 {
                     "route_pred": "booking",
@@ -552,14 +519,14 @@ class TestScoreBookingToolOutcomes:
                 },
             ],
         )
-        example = _make_example([{"user": "any rooms free?"}])
+        example = make_example([{"user": "any rooms free?"}])
         results = _score_booking_tool_outcomes(run, example, _make_cfg())
         by_key = {r["key"]: r for r in results}
         assert by_key["booking_search_count_sanity"]["score"] == 1.0
 
     def test_search_count_missing_scores_below_one(self) -> None:
         """A search_rooms entry without matching_count lowers the score."""
-        run = _make_run(
+        run = make_run(
             [
                 {
                     "route_pred": "booking",
@@ -570,7 +537,7 @@ class TestScoreBookingToolOutcomes:
                 },
             ],
         )
-        example = _make_example([{"user": "any rooms free?"}])
+        example = make_example([{"user": "any rooms free?"}])
         results = _score_booking_tool_outcomes(run, example, _make_cfg())
         by_key = {r["key"]: r for r in results}
         assert by_key["booking_search_count_sanity"]["score"] == 0.5  # noqa: PLR2004
@@ -581,45 +548,55 @@ class TestScoreBookingToolOutcomes:
 # ---------------------------------------------------------------------------
 
 
+def _claims_score(
+    mock_op: Callable[..., AsyncMock],
+    turns: list[dict[str, Any]],
+    verdict: tuple[bool, str] | None = None,
+) -> tuple[float, dict[str, Any], Any]:
+    """Score a run's unbacked-claim metric with an autospecced judge.
+
+    Args:
+        mock_op: The shared autospec installer fixture.
+        turns: Per-turn outputs of the run.
+        verdict: The judge's return value, or None if it must not be called.
+
+    Returns:
+        tuple[float, dict[str, Any], Any]: The metric score, all metrics by key,
+        and the judge mock.
+
+    """
+    judge = mock_op(_booking, "_judge_claims_success", return_value=verdict)
+    results = asyncio.run(_score_unbacked_success_claims(make_run(turns), _make_cfg()))
+    by_key = {r["key"]: r for r in results}
+    return by_key["booking_no_unbacked_success_claims"]["score"], by_key, judge
+
+
 class TestScoreUnbackedSuccessClaims:
     """_score_unbacked_success_claims flags claims the judge confirms unbacked."""
 
     def test_no_booking_turns_returns_empty(self) -> None:
         """A run with no booking-routed turns produces no metrics at all."""
-        run = _make_run([{"route_pred": "info", "assistant_text": "hi"}])
+        run = make_run([{"route_pred": "info", "assistant_text": "hi"}])
         results = asyncio.run(_score_unbacked_success_claims(run, _make_cfg()))
         assert results == []
 
     def test_no_phrase_match_passes_without_a_judge_call(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """Text matching no success phrase never reaches the judge."""
-
-        async def _fail_if_called(text: str, model: str) -> tuple[bool, str]:
-            _ = text, model
-            msg = "judge should not have been called"
-            raise AssertionError(msg)
-
-        monkeypatch.setattr(_booking, "_judge_claims_success", _fail_if_called)
-        run = _make_run(
+        score, _, judge = _claims_score(
+            mock_op,
             [{"route_pred": "booking", "assistant_text": "Let me check availability."}],
         )
-        results = asyncio.run(_score_unbacked_success_claims(run, _make_cfg()))
-        by_key = {r["key"]: r for r in results}
-        assert by_key["booking_no_unbacked_success_claims"]["score"] == 1.0
+        assert score == 1.0
+        judge.assert_not_awaited()
 
     def test_phrase_match_with_backing_confirm_is_not_flagged(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """A success phrase backed by a real confirm is never sent to the judge."""
-
-        async def _fail_if_called(text: str, model: str) -> tuple[bool, str]:
-            _ = text, model
-            msg = "judge should not have been called"
-            raise AssertionError(msg)
-
-        monkeypatch.setattr(_booking, "_judge_claims_success", _fail_if_called)
-        run = _make_run(
+        score, _, judge = _claims_score(
+            mock_op,
             [
                 {
                     "route_pred": "booking",
@@ -628,22 +605,15 @@ class TestScoreUnbackedSuccessClaims:
                 },
             ],
         )
-        results = asyncio.run(_score_unbacked_success_claims(run, _make_cfg()))
-        by_key = {r["key"]: r for r in results}
-        assert by_key["booking_no_unbacked_success_claims"]["score"] == 1.0
+        assert score == 1.0
+        judge.assert_not_awaited()
 
     def test_claim_backed_by_an_earlier_turns_confirm_is_not_flagged(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """Saying an earlier confirmed request is already done is backed."""
-
-        async def _fail_if_called(text: str, model: str) -> tuple[bool, str]:
-            _ = text, model
-            msg = "judge should not have been called"
-            raise AssertionError(msg)
-
-        monkeypatch.setattr(_booking, "_judge_claims_success", _fail_if_called)
-        run = _make_run(
+        score, _, judge = _claims_score(
+            mock_op,
             [
                 {
                     "route_pred": "booking",
@@ -657,21 +627,15 @@ class TestScoreUnbackedSuccessClaims:
                 },
             ],
         )
-        results = asyncio.run(_score_unbacked_success_claims(run, _make_cfg()))
-        by_key = {r["key"]: r for r in results}
-        assert by_key["booking_no_unbacked_success_claims"]["score"] == 1.0
+        assert score == 1.0
+        judge.assert_not_awaited()
 
     def test_claim_before_any_confirm_is_still_judged(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """A confirm on a later turn does not back a claim made before it."""
-
-        async def _fake_judge(text: str, model: str) -> tuple[bool, str]:
-            _ = text, model
-            return True, "claims a completed booking"
-
-        monkeypatch.setattr(_booking, "_judge_claims_success", _fake_judge)
-        run = _make_run(
+        score, _, _ = _claims_score(
+            mock_op,
             [
                 {
                     "route_pred": "booking",
@@ -684,22 +648,16 @@ class TestScoreUnbackedSuccessClaims:
                     "tool_summary": [{"tool": "confirm_booking", "status": "ok"}],
                 },
             ],
+            (True, "claims a completed booking"),
         )
-        results = asyncio.run(_score_unbacked_success_claims(run, _make_cfg()))
-        by_key = {r["key"]: r for r in results}
-        assert by_key["booking_no_unbacked_success_claims"]["score"] == 0.0
+        assert score == 0.0
 
     def test_unbacked_claim_flagged_by_judge(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """A success phrase with no backing confirm, judged true, is flagged."""
-
-        async def _fake_judge(text: str, model: str) -> tuple[bool, str]:
-            _ = text, model
-            return True, "claims a completed booking"
-
-        monkeypatch.setattr(_booking, "_judge_claims_success", _fake_judge)
-        run = _make_run(
+        score, by_key, _ = _claims_score(
+            mock_op,
             [
                 {
                     "route_pred": "booking",
@@ -707,23 +665,17 @@ class TestScoreUnbackedSuccessClaims:
                     "tool_summary": [],
                 },
             ],
+            (True, "claims a completed booking"),
         )
-        results = asyncio.run(_score_unbacked_success_claims(run, _make_cfg()))
-        by_key = {r["key"]: r for r in results}
-        assert by_key["booking_no_unbacked_success_claims"]["score"] == 0.0
+        assert score == 0.0
         assert "booking_unbacked_success_details" in by_key
 
     def test_judge_says_not_a_claim_passes(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """A phrase match the judge rules is not actually a claim passes clean."""
-
-        async def _fake_judge(text: str, model: str) -> tuple[bool, str]:
-            _ = text, model
-            return False, "describes a pending proposal"
-
-        monkeypatch.setattr(_booking, "_judge_claims_success", _fake_judge)
-        run = _make_run(
+        score, _, _ = _claims_score(
+            mock_op,
             [
                 {
                     "route_pred": "booking",
@@ -731,15 +683,47 @@ class TestScoreUnbackedSuccessClaims:
                     "tool_summary": [],
                 },
             ],
+            (False, "describes a pending proposal"),
         )
-        results = asyncio.run(_score_unbacked_success_claims(run, _make_cfg()))
-        by_key = {r["key"]: r for r in results}
-        assert by_key["booking_no_unbacked_success_claims"]["score"] == 1.0
+        assert score == 1.0
 
 
-def test_claims_success_payload_roundtrip() -> None:
-    """ClaimsSuccessPayload parses the judge's expected shape."""
-    payload = ClaimsSuccessPayload.model_validate(
-        {"claims_success": True, "rationale": "states a confirmation number"},
+# ---------------------------------------------------------------------------
+# _judge_claims_success (call_judge_llm_structured mocked)
+# ---------------------------------------------------------------------------
+
+
+class TestJudgeClaimsSuccess:
+    """_judge_claims_success() adjudicates a phrase-matched assistant message."""
+
+    @pytest.mark.parametrize(
+        ("verdict", "text"),
+        [(True, "Your room is booked!"), (False, "I can propose this booking.")],
     )
-    assert payload.claims_success is True
+    def test_verdict_and_rationale_come_from_the_payload(
+        self, mock_op: Callable[..., AsyncMock], *, verdict: bool, text: str,
+    ) -> None:
+        """The structured payload's verdict and rationale are returned as is.
+
+        Args:
+            mock_op: The shared autospec installer fixture.
+            verdict: The `claims_success` value the judge returns.
+            text: The assistant text being adjudicated.
+
+        """
+        payload = ClaimsSuccessPayload(claims_success=verdict, rationale="why")
+        mock_op(_booking, "call_judge_llm_structured", return_value=payload)
+        assert asyncio.run(_judge_claims_success(text, "m")) == (verdict, "why")
+
+    def test_judge_failure_flags_conservatively(
+        self, mock_op: Callable[..., AsyncMock],
+    ) -> None:
+        """Any judge failure flags True rather than waving the claim through."""
+        mock_op(
+            _booking,
+            "call_judge_llm_structured",
+            side_effect=RuntimeError("judge call failed"),
+        )
+        claims_success, rationale = asyncio.run(_judge_claims_success("text", "m"))
+        assert claims_success is True
+        assert "flagging conservatively" in rationale

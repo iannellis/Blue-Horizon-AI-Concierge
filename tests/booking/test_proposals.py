@@ -1,15 +1,12 @@
 """Tests for `ProposalStore`, the human-in-the-loop proposal mechanism.
 
-These tests are DB-independent: `ProposalStore.create()`, `dismiss()`, and
-the pending-lookup/TTL/supersession machinery never touch the database, and
-`confirm()`'s dispatch to `write_ops` is exercised here with the
-`write_ops.commit_booking`/`cancel_booking`/`modify_booking` and
-`queries.find_booking_for_rooms` functions monkeypatched out, since their actual
-correctness against a live database is covered separately by
-`tests/booking/test_write_ops.py` (`db_integration`). What is under test here
-is the store's own contract: single confirm-use, ownership, supersession,
-invalidation-on-new-turn, TTL expiry, the pricing-mismatch refusal, and
-the reconciliation read that settles a lost commit ack (step 18).
+These tests are DB-independent: `confirm()`'s dispatch to `write_ops` and
+`queries.find_booking_for_rooms` is exercised with those functions replaced by
+autospecced mocks, since their correctness against a live database is covered
+by `tests/booking/test_write_ops.py` (`db_integration`). Under test is the
+store's own contract: single confirm-use, ownership, supersession,
+invalidation-on-new-turn, TTL expiry, the pricing-mismatch refusal, and the
+reconciliation read that settles a lost commit ack.
 """
 # ruff: noqa: S101
 
@@ -24,15 +21,17 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from blue_horizon.agents.booking import proposals as proposals_module
-from blue_horizon.agents.booking import write_ops
+from blue_horizon.agents.booking import queries, write_ops
 from blue_horizon.agents.booking.proposals import (
+    ConfirmOutcome,
     ProposalNotFoundError,
     ProposalOwnershipError,
     ProposalStore,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Coroutine
+    from unittest.mock import AsyncMock
 
     from psycopg_pool import AsyncConnectionPool
 
@@ -43,70 +42,54 @@ _OTHER_CUSTOMER_ID = 9
 _DEFAULT_TTL_S = 1800.0
 _PROPOSALS_LOGGER = "blue_horizon.agents.booking.proposals"
 _ROOM_NIGHT_LIMIT = write_ops.RoomNightLimit(max_room_nights=60, window_hours=24)
+_UNAVAILABLE = write_ops.BookingUnavailableError(
+    "Could not reach the database to complete this request.",
+)
 
-# confirm() forwards write_pool to a write_ops function monkeypatched out in
-# every test below, so its value is never actually inspected; typed as None
-# to keep call sites honest that no real pool is used.
+# confirm() only forwards the pool to mocked functions, so it is never used.
 _UNUSED_WRITE_POOL = cast("AsyncConnectionPool[Any]", None)
 
 
-class _FakeCommitResult:
-    """Stand-in for a `write_ops` result carrying only what `confirm()` reads.
-
-    Attributes:
-        booking_id: Booking the result refers to, read by the audit log line.
-        total_amount: Charged or new total, as a real result carries.
-        refunded_amount: Refund amount, as a real cancel result carries.
-
-    """
-
-    def __init__(
-        self,
-        *,
-        total_amount: Decimal | None = None,
-        refunded_amount: Decimal | None = None,
-        booking_id: int = 1,
-    ) -> None:
-        """Store whichever total field the calling test cares about.
-
-        Args:
-            total_amount: Value returned by `getattr(result, "total_amount")`.
-            refunded_amount: Value returned by `getattr(result, "refunded_amount")`.
-            booking_id: Value logged when the proposal is confirmed.
-
-        """
-        self.booking_id = booking_id
-        if total_amount is not None:
-            self.total_amount = total_amount
-        if refunded_amount is not None:
-            self.refunded_amount = refunded_amount
-
-
-async def _fake_find_booking_for_rooms_returns_none(
-    write_pool: AsyncConnectionPool[Any],
-    *,
-    customer_id: int,
-    rooms: Sequence[write_ops.RoomRequest],
-) -> _FakeCommitResult | None:
-    """Stand in for a reconciliation read that finds no matching booking.
-
-    The default fake for most `BookingUnavailableError` tests below: it
-    simulates the common case where nothing was actually committed, so
-    `confirm()` should behave exactly as it did before step 18 introduced
-    the reconciliation read.
+def _commit_result(*, booking_id: int = 1) -> write_ops.CommitResult:
+    """Build a real `CommitResult` for a mocked commit to return.
 
     Args:
-        write_pool: Unused; `confirm()` forwards its own `write_pool`
-            argument (`None` in these tests) without inspecting it.
-        customer_id: Unused; this fake always reports nothing found.
-        rooms: Unused; this fake always reports nothing found.
+        booking_id: Booking the result refers to.
 
     Returns:
-        None, unconditionally.
+        A `CommitResult` with no rooms and a 100.00 total.
 
     """
-    _ = write_pool, customer_id, rooms
-    return None
+    return write_ops.CommitResult(
+        booking_id=booking_id,
+        confirmation_number=f"BH{booking_id:06d}",
+        rooms=(),
+        total_amount=Decimal("100.00"),
+    )
+
+
+def _confirm(
+    store: ProposalStore,
+    proposal: proposals_module.Proposal,
+    *,
+    customer_id: int = _CUSTOMER_ID,
+) -> Coroutine[Any, Any, ConfirmOutcome]:
+    """Start `store.confirm()` for a proposal with the unused write pool.
+
+    Args:
+        store: Store holding the proposal.
+        proposal: Proposal to confirm.
+        customer_id: Guest attempting the confirm.
+
+    Returns:
+        The `confirm()` coroutine, for `asyncio.run`.
+
+    """
+    return store.confirm(
+        proposal_id=proposal.proposal_id,
+        customer_id=customer_id,
+        write_pool=_UNUSED_WRITE_POOL,
+    )
 
 
 def _make_store(
@@ -282,77 +265,32 @@ class TestConfirm:
     """`confirm()` -- single-use commit dispatch.
 
     No pytest-asyncio plugin is installed in this project, so each test wraps
-    its coroutine in `asyncio.run(...)`, matching the existing convention in
-    `tests/booking/test_db_utils.py` and `tests/orchestration/test_manager.py`.
+    its coroutine in `asyncio.run(...)`.
     """
 
     def test_confirm_book_dispatches_to_commit_booking(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """A `book` proposal's confirm calls `write_ops.commit_booking`."""
         store = _make_store(room_night_limit=_ROOM_NIGHT_LIMIT)
         proposal = _create_book_proposal(store, total="100.00")
-        fake_result = _FakeCommitResult(total_amount=Decimal("100.00"))
-        calls: list[dict[str, Any]] = []
+        result = _commit_result()
+        commit = mock_op(write_ops, "commit_booking", return_value=result)
 
-        async def fake_commit_booking(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal,
-            room_night_limit: write_ops.RoomNightLimit | None = None,
-        ) -> _FakeCommitResult:
-            """Record the call and return a fixed result.
+        outcome = asyncio.run(_confirm(store, proposal))
 
-            Args:
-                write_pool: Unused; `confirm()` forwards its own `write_pool`
-                    argument (`None` in these tests) without inspecting it.
-                customer_id: Forwarded by `confirm()`, recorded for assertion.
-                rooms: Forwarded by `confirm()`, recorded for assertion.
-                expected_total: Forwarded by `confirm()`, recorded for assertion.
-                room_night_limit: Forwarded by `confirm()`, recorded for assertion.
-
-            Returns:
-                The fixed `fake_result`.
-
-            """
-            _ = write_pool
-            calls.append(
-                {
-                    "customer_id": customer_id,
-                    "rooms": rooms,
-                    "expected_total": expected_total,
-                    "room_night_limit": room_night_limit,
-                },
-            )
-            return fake_result
-
-        monkeypatch.setattr(
-            proposals_module.write_ops, "commit_booking", fake_commit_booking,
-        )
-
-        outcome = asyncio.run(
-            store.confirm(
-                proposal_id=proposal.proposal_id,
-                customer_id=_CUSTOMER_ID,
-                write_pool=_UNUSED_WRITE_POOL,
-            ),
-        )
-
-        assert outcome.result is fake_result
+        assert outcome.result is result
         assert outcome.already_confirmed is False
-        assert calls == [
-            {
-                "customer_id": _CUSTOMER_ID,
-                "rooms": [],
-                "expected_total": Decimal("100.00"),
-                "room_night_limit": _ROOM_NIGHT_LIMIT,
-            },
-        ]
+        commit.assert_awaited_once_with(
+            _UNUSED_WRITE_POOL,
+            customer_id=_CUSTOMER_ID,
+            rooms=[],
+            expected_total=Decimal("100.00"),
+            room_night_limit=_ROOM_NIGHT_LIMIT,
+        )
 
     def test_confirm_cancel_dispatches_to_cancel_booking(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """A `cancel` proposal's confirm calls `write_ops.cancel_booking`."""
         store = _make_store()
@@ -363,72 +301,29 @@ class TestConfirm:
             summary={"rooms": [], "total": "50.00"},
             details=(123, None),
         )
-        fake_result = _FakeCommitResult(refunded_amount=Decimal("50.00"))
-        calls: list[dict[str, Any]] = []
-
-        async def fake_cancel_booking(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            booking_id: int,
-            rooms: Sequence[write_ops.CancelRoomInstruction] | None,
-            expected_total: Decimal,
-        ) -> _FakeCommitResult:
-            """Record the call and return a fixed result.
-
-            Args:
-                write_pool: Unused; `confirm()` forwards its own `write_pool`
-                    argument (`None` in these tests) without inspecting it.
-                customer_id: Forwarded by `confirm()`, recorded for assertion.
-                booking_id: Forwarded by `confirm()`, recorded for assertion.
-                rooms: Forwarded by `confirm()`, recorded for assertion.
-                expected_total: Forwarded by `confirm()`, recorded for assertion.
-
-            Returns:
-                The fixed `fake_result`.
-
-            """
-            _ = write_pool
-            calls.append(
-                {
-                    "customer_id": customer_id,
-                    "booking_id": booking_id,
-                    "rooms": rooms,
-                    "expected_total": expected_total,
-                },
-            )
-            return fake_result
-
-        monkeypatch.setattr(
-            proposals_module.write_ops, "cancel_booking", fake_cancel_booking,
+        result = write_ops.CancelResult(
+            booking_id=123, refunded_amount=Decimal("50.00"), fully_cancelled=True,
         )
+        cancel = mock_op(write_ops, "cancel_booking", return_value=result)
 
-        outcome = asyncio.run(
-            store.confirm(
-                proposal_id=proposal.proposal_id,
-                customer_id=_CUSTOMER_ID,
-                write_pool=_UNUSED_WRITE_POOL,
-            ),
+        outcome = asyncio.run(_confirm(store, proposal))
+
+        assert outcome.result is result
+        cancel.assert_awaited_once_with(
+            _UNUSED_WRITE_POOL,
+            customer_id=_CUSTOMER_ID,
+            booking_id=123,
+            rooms=None,
+            expected_total=Decimal("50.00"),
         )
-
-        assert outcome.result is fake_result
-        assert calls == [
-            {
-                "customer_id": _CUSTOMER_ID,
-                "booking_id": 123,
-                "rooms": None,
-                "expected_total": Decimal("50.00"),
-            },
-        ]
 
     def test_confirm_modify_dispatches_to_modify_booking(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """A `modify` proposal's confirm calls `write_ops.modify_booking`."""
         store = _make_store(room_night_limit=_ROOM_NIGHT_LIMIT)
-        # A bare string stands in for a ModifyRoomInstruction: confirm()'s
-        # dispatch only forwards `details` opaquely to the monkeypatched
-        # fake_modify_booking below, never inspecting its structure.
+        # A bare string stands in for a ModifyRoomInstruction: confirm()
+        # only forwards `details` opaquely, never inspecting its structure.
         changes = cast("list[write_ops.ModifyRoomInstruction]", ["fake-instruction"])
         proposal = store.create(
             thread_id=_THREAD_ID,
@@ -437,70 +332,25 @@ class TestConfirm:
             summary={"changes": [], "total": "75.00"},
             details=(456, changes),
         )
-        fake_result = _FakeCommitResult(total_amount=Decimal("75.00"))
-        calls: list[dict[str, Any]] = []
-
-        async def fake_modify_booking(  # noqa: PLR0913
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            booking_id: int,
-            changes: Sequence[write_ops.ModifyRoomInstruction],
-            expected_total: Decimal,
-            room_night_limit: write_ops.RoomNightLimit | None = None,
-        ) -> _FakeCommitResult:
-            """Record the call and return a fixed result.
-
-            Args:
-                write_pool: Unused; `confirm()` forwards its own `write_pool`
-                    argument (`None` in these tests) without inspecting it.
-                customer_id: Forwarded by `confirm()`, recorded for assertion.
-                booking_id: Forwarded by `confirm()`, recorded for assertion.
-                changes: Forwarded by `confirm()`, recorded for assertion.
-                expected_total: Forwarded by `confirm()`, recorded for assertion.
-                room_night_limit: Forwarded by `confirm()`, recorded for assertion.
-
-            Returns:
-                The fixed `fake_result`.
-
-            """
-            _ = write_pool
-            calls.append(
-                {
-                    "customer_id": customer_id,
-                    "booking_id": booking_id,
-                    "changes": changes,
-                    "expected_total": expected_total,
-                    "room_night_limit": room_night_limit,
-                },
-            )
-            return fake_result
-
-        monkeypatch.setattr(
-            proposals_module.write_ops, "modify_booking", fake_modify_booking,
+        result = write_ops.ModifyResult(
+            booking_id=456, rooms=(), total_amount=Decimal("75.00"),
         )
+        modify = mock_op(write_ops, "modify_booking", return_value=result)
 
-        outcome = asyncio.run(
-            store.confirm(
-                proposal_id=proposal.proposal_id,
-                customer_id=_CUSTOMER_ID,
-                write_pool=_UNUSED_WRITE_POOL,
-            ),
+        outcome = asyncio.run(_confirm(store, proposal))
+
+        assert outcome.result is result
+        modify.assert_awaited_once_with(
+            _UNUSED_WRITE_POOL,
+            customer_id=_CUSTOMER_ID,
+            booking_id=456,
+            changes=changes,
+            expected_total=Decimal("75.00"),
+            room_night_limit=_ROOM_NIGHT_LIMIT,
         )
-
-        assert outcome.result is fake_result
-        assert calls == [
-            {
-                "customer_id": _CUSTOMER_ID,
-                "booking_id": 456,
-                "changes": changes,
-                "expected_total": Decimal("75.00"),
-                "room_night_limit": _ROOM_NIGHT_LIMIT,
-            },
-        ]
 
     def test_second_confirm_replays_cached_result_without_recommitting(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """A double confirm of the same proposal is a no-op, not a double-write.
 
@@ -509,62 +359,20 @@ class TestConfirm:
         """
         store = _make_store()
         proposal = _create_book_proposal(store, total="100.00")
-        fake_result = _FakeCommitResult(total_amount=Decimal("100.00"))
-        call_count = 0
+        commit = mock_op(write_ops, "commit_booking", return_value=_commit_result())
 
-        async def fake_commit_booking(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal,
-            room_night_limit: write_ops.RoomNightLimit | None = None,
-        ) -> _FakeCommitResult:
-            """Count the call and return a fixed result.
+        async def confirm_twice() -> tuple[ConfirmOutcome, ConfirmOutcome]:
+            return await _confirm(store, proposal), await _confirm(store, proposal)
 
-            Args:
-                write_pool: Unused; `confirm()` forwards its own `write_pool`
-                    argument (`None` in these tests) without inspecting it.
-                customer_id: Unused; only the call count matters here.
-                rooms: Unused; only the call count matters here.
-                expected_total: Unused; the total the real write checks before COMMIT.
-                room_night_limit: Unused; the limit the real write applies.
-
-            Returns:
-                The fixed `fake_result`.
-
-            """
-            _ = write_pool, customer_id, rooms, expected_total, room_night_limit
-            nonlocal call_count
-            call_count += 1
-            return fake_result
-
-        monkeypatch.setattr(
-            proposals_module.write_ops, "commit_booking", fake_commit_booking,
-        )
-
-        async def _confirm_twice() -> tuple[Any, Any]:
-            first = await store.confirm(
-                proposal_id=proposal.proposal_id,
-                customer_id=_CUSTOMER_ID,
-                write_pool=_UNUSED_WRITE_POOL,
-            )
-            second = await store.confirm(
-                proposal_id=proposal.proposal_id,
-                customer_id=_CUSTOMER_ID,
-                write_pool=_UNUSED_WRITE_POOL,
-            )
-            return first, second
-
-        first, second = asyncio.run(_confirm_twice())
+        first, second = asyncio.run(confirm_twice())
 
         assert first.already_confirmed is False
         assert second.already_confirmed is True
         assert second.result is first.result
-        assert call_count == 1
+        commit.assert_awaited_once()
 
     def test_concurrent_confirms_write_once(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """Two confirms in flight at once write once; the second replays.
 
@@ -573,61 +381,26 @@ class TestConfirm:
         """
         store = _make_store()
         proposal = _create_book_proposal(store, total="100.00")
-        fake_result = _FakeCommitResult(total_amount=Decimal("100.00"))
-        call_count = 0
+        result = _commit_result()
 
-        async def fake_commit_booking(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal,
-            room_night_limit: write_ops.RoomNightLimit | None = None,
-        ) -> _FakeCommitResult:
-            """Count the call, yield to the other confirm, and return a result.
-
-            Args:
-                write_pool: Unused.
-                customer_id: Unused.
-                rooms: Unused.
-                expected_total: Unused.
-                room_night_limit: Unused.
-
-            Returns:
-                The fixed `fake_result`.
-
-            """
-            _ = write_pool, customer_id, rooms, expected_total, room_night_limit
-            nonlocal call_count
-            call_count += 1
+        async def commit_after_yield(*_args: object, **_kwargs: object) -> object:
             await asyncio.sleep(0)
-            return fake_result
+            return result
 
-        monkeypatch.setattr(
-            proposals_module.write_ops, "commit_booking", fake_commit_booking,
-        )
+        commit = mock_op(write_ops, "commit_booking", side_effect=commit_after_yield)
 
-        async def _confirm_concurrently() -> list[Any]:
+        async def confirm_concurrently() -> list[ConfirmOutcome]:
             return list(
-                await asyncio.gather(
-                    *(
-                        store.confirm(
-                            proposal_id=proposal.proposal_id,
-                            customer_id=_CUSTOMER_ID,
-                            write_pool=_UNUSED_WRITE_POOL,
-                        )
-                        for _ in range(2)
-                    ),
-                ),
+                await asyncio.gather(*(_confirm(store, proposal) for _ in range(2))),
             )
 
-        outcomes = asyncio.run(_confirm_concurrently())
+        outcomes = asyncio.run(confirm_concurrently())
 
-        assert call_count == 1
+        commit.assert_awaited_once()
         assert sorted(o.already_confirmed for o in outcomes) == [False, True]
 
     def test_booking_write_error_retires_proposal_and_second_confirm_404s(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """A deterministic refusal retires the proposal; a retry then 404s.
 
@@ -637,93 +410,41 @@ class TestConfirm:
         """
         store = _make_store()
         proposal = _create_book_proposal(store, total="100.00")
-
-        async def fake_commit_booking(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal,
-            room_night_limit: write_ops.RoomNightLimit | None = None,
-        ) -> _FakeCommitResult:
-            """Refuse unconditionally, simulating nights taken in the meantime."""
-            _ = write_pool, customer_id, rooms, expected_total, room_night_limit
-            msg = "Room 101 is not available for every night requested."
-            raise proposals_module.write_ops.BookingWriteError(msg)
-
-        monkeypatch.setattr(
-            proposals_module.write_ops, "commit_booking", fake_commit_booking,
+        mock_op(
+            write_ops,
+            "commit_booking",
+            side_effect=write_ops.BookingWriteError("Room 101 is not available."),
         )
 
-        with pytest.raises(proposals_module.write_ops.BookingWriteError):
-            asyncio.run(
-                store.confirm(
-                    proposal_id=proposal.proposal_id,
-                    customer_id=_CUSTOMER_ID,
-                    write_pool=_UNUSED_WRITE_POOL,
-                ),
-            )
+        with pytest.raises(write_ops.BookingWriteError):
+            asyncio.run(_confirm(store, proposal))
 
         assert store.get_pending_for_thread(_THREAD_ID) is None
         with pytest.raises(ProposalNotFoundError):
-            asyncio.run(
-                store.confirm(
-                    proposal_id=proposal.proposal_id,
-                    customer_id=_CUSTOMER_ID,
-                    write_pool=_UNUSED_WRITE_POOL,
-                ),
-            )
+            asyncio.run(_confirm(store, proposal))
 
     def test_booking_unavailable_error_leaves_proposal_pending_for_retry(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """A database-unreachable failure leaves the proposal pending.
 
         Unlike `BookingWriteError`, `BookingUnavailableError` means the
         write was never evaluated, so the guest must be able to press
-        Confirm again on the same proposal rather than seeing "That request
-        has expired." The reconciliation read (step 18) finds nothing here,
-        since nothing was actually committed, so it changes nothing about
-        this outcome.
+        Confirm again on the same proposal. The reconciliation read finds
+        nothing here, since nothing was committed.
         """
         store = _make_store()
         proposal = _create_book_proposal(store, total="100.00")
+        mock_op(write_ops, "commit_booking", side_effect=_UNAVAILABLE)
+        mock_op(queries, "find_booking_for_rooms", return_value=None)
 
-        async def fake_commit_booking(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal,
-            room_night_limit: write_ops.RoomNightLimit | None = None,
-        ) -> _FakeCommitResult:
-            """Simulate a dead pool on the first call only."""
-            _ = write_pool, customer_id, rooms, expected_total, room_night_limit
-            msg = "Could not reach the database to complete this request."
-            raise proposals_module.write_ops.BookingUnavailableError(msg)
-
-        monkeypatch.setattr(
-            proposals_module.write_ops, "commit_booking", fake_commit_booking,
-        )
-        monkeypatch.setattr(
-            proposals_module.queries,
-            "find_booking_for_rooms",
-            _fake_find_booking_for_rooms_returns_none,
-        )
-
-        with pytest.raises(proposals_module.write_ops.BookingUnavailableError):
-            asyncio.run(
-                store.confirm(
-                    proposal_id=proposal.proposal_id,
-                    customer_id=_CUSTOMER_ID,
-                    write_pool=_UNUSED_WRITE_POOL,
-                ),
-            )
+        with pytest.raises(write_ops.BookingUnavailableError):
+            asyncio.run(_confirm(store, proposal))
 
         assert store.get_pending_for_thread(_THREAD_ID) is proposal
 
     def test_reconciliation_finds_the_commit_and_reports_success(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """The lost-ack case: the commit landed, only the ack was lost.
 
@@ -731,139 +452,56 @@ class TestConfirm:
         died after COMMIT but before the ack returned), but
         `find_booking_for_rooms` then finds the guest's own booking. That
         must report success and cache it, not leave the guest thinking the
-        room was lost when they actually have it -- the exact contradiction
-        step 18 exists to close.
+        room was lost when they actually have it.
         """
         store = _make_store()
         proposal = _create_book_proposal(store, total="100.00")
-        reconciled_result = _FakeCommitResult(total_amount=Decimal("100.00"))
+        reconciled = _commit_result()
+        mock_op(write_ops, "commit_booking", side_effect=_UNAVAILABLE)
+        find = mock_op(queries, "find_booking_for_rooms", return_value=reconciled)
 
-        async def fake_commit_booking(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal,
-            room_night_limit: write_ops.RoomNightLimit | None = None,
-        ) -> _FakeCommitResult:
-            """Simulate the ack being lost after a commit that landed."""
-            _ = write_pool, customer_id, rooms, expected_total, room_night_limit
-            msg = "Could not reach the database to complete this request."
-            raise proposals_module.write_ops.BookingUnavailableError(msg)
-
-        find_calls: list[dict[str, Any]] = []
-
-        async def fake_find_booking_for_rooms(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-        ) -> _FakeCommitResult:
-            """Report the lost commit as found, recording the call."""
-            _ = write_pool
-            find_calls.append({"customer_id": customer_id, "rooms": rooms})
-            return reconciled_result
-
-        monkeypatch.setattr(
-            proposals_module.write_ops, "commit_booking", fake_commit_booking,
-        )
-        monkeypatch.setattr(
-            proposals_module.queries,
-            "find_booking_for_rooms",
-            fake_find_booking_for_rooms,
-        )
-
-        outcome = asyncio.run(
-            store.confirm(
-                proposal_id=proposal.proposal_id,
-                customer_id=_CUSTOMER_ID,
-                write_pool=_UNUSED_WRITE_POOL,
-            ),
-        )
+        outcome = asyncio.run(_confirm(store, proposal))
 
         assert outcome.already_confirmed is False
-        assert outcome.result is reconciled_result
-        assert find_calls == [{"customer_id": _CUSTOMER_ID, "rooms": []}]
+        assert outcome.result is reconciled
+        find.assert_awaited_once_with(
+            _UNUSED_WRITE_POOL, customer_id=_CUSTOMER_ID, rooms=[],
+        )
         # Retired and cached exactly as a normal successful commit would be,
         # so a second confirm replays it instead of re-attempting the write.
         assert store.get_pending_for_thread(_THREAD_ID) is None
-        replay = asyncio.run(
-            store.confirm(
-                proposal_id=proposal.proposal_id,
-                customer_id=_CUSTOMER_ID,
-                write_pool=_UNUSED_WRITE_POOL,
-            ),
-        )
+        replay = asyncio.run(_confirm(store, proposal))
         assert replay.already_confirmed is True
-        assert replay.result is reconciled_result
+        assert replay.result is reconciled
 
     def test_reconciliation_read_failure_leaves_proposal_pending(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """A reconciliation read that cannot reach the database is not a guess.
 
         The read itself failing must not be read as "the commit did not
-        land": that would turn one failure (the commit's) into a second,
-        different-shaped one (a false negative). The proposal stays pending
-        either way, exactly as if no reconciliation had been attempted.
+        land". The proposal stays pending either way, exactly as if no
+        reconciliation had been attempted.
         """
         store = _make_store()
         proposal = _create_book_proposal(store, total="100.00")
+        mock_op(write_ops, "commit_booking", side_effect=_UNAVAILABLE)
+        mock_op(queries, "find_booking_for_rooms", side_effect=_UNAVAILABLE)
 
-        async def fake_commit_booking(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal,
-            room_night_limit: write_ops.RoomNightLimit | None = None,
-        ) -> _FakeCommitResult:
-            """Simulate a dead pool."""
-            _ = write_pool, customer_id, rooms, expected_total, room_night_limit
-            msg = "Could not reach the database to complete this request."
-            raise proposals_module.write_ops.BookingUnavailableError(msg)
-
-        async def fake_find_booking_for_rooms(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-        ) -> _FakeCommitResult | None:
-            """Simulate the reconciliation read itself being unreachable."""
-            _ = write_pool, customer_id, rooms
-            msg = "Could not reach the database to complete this request."
-            raise proposals_module.write_ops.BookingUnavailableError(msg)
-
-        monkeypatch.setattr(
-            proposals_module.write_ops, "commit_booking", fake_commit_booking,
-        )
-        monkeypatch.setattr(
-            proposals_module.queries,
-            "find_booking_for_rooms",
-            fake_find_booking_for_rooms,
-        )
-
-        with pytest.raises(proposals_module.write_ops.BookingUnavailableError):
-            asyncio.run(
-                store.confirm(
-                    proposal_id=proposal.proposal_id,
-                    customer_id=_CUSTOMER_ID,
-                    write_pool=_UNUSED_WRITE_POOL,
-                ),
-            )
+        with pytest.raises(write_ops.BookingUnavailableError):
+            asyncio.run(_confirm(store, proposal))
 
         assert store.get_pending_for_thread(_THREAD_ID) is proposal
 
     def test_reconciliation_is_skipped_for_cancel_proposals(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """`cancel`/`modify` proposals never call `find_booking_for_rooms`.
 
-        `booking_rooms_no_overlap`'s uniqueness, the property that makes the
-        reconciliation read exact rather than heuristic, is specific to a
-        fresh `book`. `cancel` and `modify` already describe their own
-        outcome through `BookingWriteError` (already cancelled, unknown
-        `booking_room_id`), so step 18 scopes the read to `action == "book"`.
+        The uniqueness that makes the reconciliation read exact is specific
+        to a fresh `book`. `cancel` and `modify` already describe their own
+        outcome through `BookingWriteError`, so the read is scoped to
+        `action == "book"`.
         """
         store = _make_store()
         proposal = store.create(
@@ -873,119 +511,45 @@ class TestConfirm:
             summary={"rooms": [], "total": "50.00"},
             details=(123, None),
         )
+        mock_op(write_ops, "cancel_booking", side_effect=_UNAVAILABLE)
+        find = mock_op(queries, "find_booking_for_rooms", return_value=None)
 
-        async def fake_cancel_booking(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            booking_id: int,
-            rooms: Sequence[write_ops.CancelRoomInstruction] | None,
-            expected_total: Decimal,
-        ) -> _FakeCommitResult:
-            """Simulate a dead pool."""
-            _ = write_pool, customer_id, booking_id, rooms, expected_total
-            msg = "Could not reach the database to complete this request."
-            raise proposals_module.write_ops.BookingUnavailableError(msg)
+        with pytest.raises(write_ops.BookingUnavailableError):
+            asyncio.run(_confirm(store, proposal))
 
-        find_calls: list[object] = []
-
-        async def fake_find_booking_for_rooms(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-        ) -> _FakeCommitResult | None:
-            """Record whether it was called at all; must never be for cancel."""
-            _ = write_pool, customer_id, rooms
-            find_calls.append(None)
-            return None
-
-        monkeypatch.setattr(
-            proposals_module.write_ops, "cancel_booking", fake_cancel_booking,
-        )
-        monkeypatch.setattr(
-            proposals_module.queries,
-            "find_booking_for_rooms",
-            fake_find_booking_for_rooms,
-        )
-
-        with pytest.raises(proposals_module.write_ops.BookingUnavailableError):
-            asyncio.run(
-                store.confirm(
-                    proposal_id=proposal.proposal_id,
-                    customer_id=_CUSTOMER_ID,
-                    write_pool=_UNUSED_WRITE_POOL,
-                ),
-            )
-
-        assert find_calls == []
+        find.assert_not_awaited()
         assert store.get_pending_for_thread(_THREAD_ID) is proposal
 
     def test_retry_after_unavailable_error_succeeds_and_caches(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """A retry that lands after an unavailable failure commits and caches.
 
-        Re-attempting `_commit_proposal` on the retained-pending proposal is
-        what makes invariant 6 (double-booking is structurally impossible)
-        the thing keeping this retry safe: the second call re-prices under
+        Re-attempting on the retained-pending proposal is what makes
+        invariant 6 (double-booking is structurally impossible) the thing
+        keeping this retry safe: the second call re-prices under
         `FOR UPDATE` exactly as a first attempt would, it is never skipped.
         """
         store = _make_store()
         proposal = _create_book_proposal(store, total="100.00")
-        fake_result = _FakeCommitResult(total_amount=Decimal("100.00"))
-        call_count = 0
-
-        async def flaky_commit_booking(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal,
-            room_night_limit: write_ops.RoomNightLimit | None = None,
-        ) -> _FakeCommitResult:
-            """Fail with BookingUnavailableError once, then succeed."""
-            _ = write_pool, customer_id, rooms, expected_total, room_night_limit
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                msg = "Could not reach the database to complete this request."
-                raise proposals_module.write_ops.BookingUnavailableError(msg)
-            return fake_result
-
-        monkeypatch.setattr(
-            proposals_module.write_ops, "commit_booking", flaky_commit_booking,
+        result = _commit_result()
+        commit = mock_op(
+            write_ops, "commit_booking", side_effect=[_UNAVAILABLE, result],
         )
-        monkeypatch.setattr(
-            proposals_module.queries,
-            "find_booking_for_rooms",
-            _fake_find_booking_for_rooms_returns_none,
-        )
+        mock_op(queries, "find_booking_for_rooms", return_value=None)
 
-        with pytest.raises(proposals_module.write_ops.BookingUnavailableError):
-            asyncio.run(
-                store.confirm(
-                    proposal_id=proposal.proposal_id,
-                    customer_id=_CUSTOMER_ID,
-                    write_pool=_UNUSED_WRITE_POOL,
-                ),
-            )
+        with pytest.raises(write_ops.BookingUnavailableError):
+            asyncio.run(_confirm(store, proposal))
 
-        outcome = asyncio.run(
-            store.confirm(
-                proposal_id=proposal.proposal_id,
-                customer_id=_CUSTOMER_ID,
-                write_pool=_UNUSED_WRITE_POOL,
-            ),
-        )
+        outcome = asyncio.run(_confirm(store, proposal))
 
-        assert call_count == 2  # noqa: PLR2004
+        assert commit.await_count == 2  # noqa: PLR2004
         assert outcome.already_confirmed is False
-        assert outcome.result is fake_result
+        assert outcome.result is result
         assert store.get_pending_for_thread(_THREAD_ID) is None
 
     def test_retained_pending_proposal_dies_on_invalidate_thread(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """A new turn on the thread still kills a retry-pending proposal.
 
@@ -996,92 +560,34 @@ class TestConfirm:
         """
         store = _make_store()
         proposal = _create_book_proposal(store, total="100.00")
+        mock_op(write_ops, "commit_booking", side_effect=_UNAVAILABLE)
+        mock_op(queries, "find_booking_for_rooms", return_value=None)
 
-        async def fake_commit_booking(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal,
-            room_night_limit: write_ops.RoomNightLimit | None = None,
-        ) -> _FakeCommitResult:
-            """Simulate a dead pool."""
-            _ = write_pool, customer_id, rooms, expected_total, room_night_limit
-            msg = "Could not reach the database to complete this request."
-            raise proposals_module.write_ops.BookingUnavailableError(msg)
-
-        monkeypatch.setattr(
-            proposals_module.write_ops, "commit_booking", fake_commit_booking,
-        )
-        monkeypatch.setattr(
-            proposals_module.queries,
-            "find_booking_for_rooms",
-            _fake_find_booking_for_rooms_returns_none,
-        )
-
-        with pytest.raises(proposals_module.write_ops.BookingUnavailableError):
-            asyncio.run(
-                store.confirm(
-                    proposal_id=proposal.proposal_id,
-                    customer_id=_CUSTOMER_ID,
-                    write_pool=_UNUSED_WRITE_POOL,
-                ),
-            )
+        with pytest.raises(write_ops.BookingUnavailableError):
+            asyncio.run(_confirm(store, proposal))
 
         store.invalidate_thread(_THREAD_ID)
 
         assert store.get_pending_for_thread(_THREAD_ID) is None
         with pytest.raises(ProposalNotFoundError):
-            asyncio.run(
-                store.confirm(
-                    proposal_id=proposal.proposal_id,
-                    customer_id=_CUSTOMER_ID,
-                    write_pool=_UNUSED_WRITE_POOL,
-                ),
-            )
+            asyncio.run(_confirm(store, proposal))
 
     def test_retained_pending_proposal_still_expires_on_ttl(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """A retry-pending proposal is not exempt from the TTL purge.
 
         Only a *confirmed* proposal (present in `_results`) is exempt from
-        `_purge_expired` -- see its docstring. A proposal left pending after
+        `_purge_expired`. A proposal left pending after
         `BookingUnavailableError` was never confirmed, so it still expires.
         """
         store = _make_store(ttl_s=0.05)
         proposal = _create_book_proposal(store, total="100.00")
+        mock_op(write_ops, "commit_booking", side_effect=_UNAVAILABLE)
+        mock_op(queries, "find_booking_for_rooms", return_value=None)
 
-        async def fake_commit_booking(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal,
-            room_night_limit: write_ops.RoomNightLimit | None = None,
-        ) -> _FakeCommitResult:
-            """Simulate a dead pool."""
-            _ = write_pool, customer_id, rooms, expected_total, room_night_limit
-            msg = "Could not reach the database to complete this request."
-            raise proposals_module.write_ops.BookingUnavailableError(msg)
-
-        monkeypatch.setattr(
-            proposals_module.write_ops, "commit_booking", fake_commit_booking,
-        )
-        monkeypatch.setattr(
-            proposals_module.queries,
-            "find_booking_for_rooms",
-            _fake_find_booking_for_rooms_returns_none,
-        )
-
-        with pytest.raises(proposals_module.write_ops.BookingUnavailableError):
-            asyncio.run(
-                store.confirm(
-                    proposal_id=proposal.proposal_id,
-                    customer_id=_CUSTOMER_ID,
-                    write_pool=_UNUSED_WRITE_POOL,
-                ),
-            )
+        with pytest.raises(write_ops.BookingUnavailableError):
+            asyncio.run(_confirm(store, proposal))
 
         time.sleep(0.1)
 
@@ -1104,70 +610,24 @@ class TestConfirm:
         store = _make_store()
         proposal = _create_book_proposal(store, customer_id=_CUSTOMER_ID)
         with pytest.raises(ProposalOwnershipError):
-            asyncio.run(
-                store.confirm(
-                    proposal_id=proposal.proposal_id,
-                    customer_id=_OTHER_CUSTOMER_ID,
-                    write_pool=_UNUSED_WRITE_POOL,
-                ),
-            )
+            asyncio.run(_confirm(store, proposal, customer_id=_OTHER_CUSTOMER_ID))
 
     def test_confirm_wrong_customer_on_already_confirmed_proposal_raises(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self, mock_op: Callable[..., AsyncMock],
     ) -> None:
         """Ownership is re-checked on the cached-result replay path too."""
         store = _make_store()
-        proposal = _create_book_proposal(
-            store, customer_id=_CUSTOMER_ID, total="100.00",
-        )
+        proposal = _create_book_proposal(store, total="100.00")
+        mock_op(write_ops, "commit_booking", return_value=_commit_result())
 
-        async def fake_commit_booking(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal,
-            room_night_limit: write_ops.RoomNightLimit | None = None,
-        ) -> _FakeCommitResult:
-            """Return a fixed successful result, ignoring all arguments.
-
-            Args:
-                write_pool: Unused; `confirm()` forwards its own `write_pool`
-                    argument (`None` in these tests) without inspecting it.
-                customer_id: Unused; the test only cares about the result.
-                rooms: Unused; the test only cares about the result.
-                expected_total: Unused; the total the real write checks before COMMIT.
-                room_night_limit: Unused; the limit the real write applies.
-
-            Returns:
-                A fixed result matching the proposal's total.
-
-            """
-            _ = write_pool, customer_id, rooms, expected_total, room_night_limit
-            return _FakeCommitResult(total_amount=Decimal("100.00"))
-
-        monkeypatch.setattr(
-            proposals_module.write_ops, "commit_booking", fake_commit_booking,
-        )
-
-        async def _confirm_then_confirm_as_other() -> None:
-            await store.confirm(
-                proposal_id=proposal.proposal_id,
-                customer_id=_CUSTOMER_ID,
-                write_pool=_UNUSED_WRITE_POOL,
-            )
-            await store.confirm(
-                proposal_id=proposal.proposal_id,
-                customer_id=_OTHER_CUSTOMER_ID,
-                write_pool=_UNUSED_WRITE_POOL,
-            )
+        asyncio.run(_confirm(store, proposal))
 
         with pytest.raises(ProposalOwnershipError):
-            asyncio.run(_confirm_then_confirm_as_other())
+            asyncio.run(_confirm(store, proposal, customer_id=_OTHER_CUSTOMER_ID))
 
     def test_pricing_mismatch_retires_proposal_and_logs_an_error(
         self,
-        monkeypatch: pytest.MonkeyPatch,
+        mock_op: Callable[..., AsyncMock],
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         """A write refused for a pricing mismatch retires the proposal loudly.
@@ -1179,49 +639,19 @@ class TestConfirm:
         """
         store = _make_store()
         proposal = _create_book_proposal(store, total="100.00")
-
-        async def refuse_on_mismatch(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal,
-            room_night_limit: write_ops.RoomNightLimit | None = None,
-        ) -> _FakeCommitResult:
-            """Refuse as the real write does when its total disagrees.
-
-            Args:
-                write_pool: Unused; `confirm()` forwards its own `write_pool`
-                    argument (`None` in these tests) without inspecting it.
-                customer_id: Unused; the test only cares about the mismatch.
-                rooms: Unused; the test only cares about the mismatch.
-                expected_total: Unused; the test only cares about the mismatch.
-                room_night_limit: Unused; the limit the real write applies.
-
-            Raises:
-                PricingMismatchError: Unconditionally.
-
-            """
-            _ = write_pool, customer_id, rooms, expected_total, room_night_limit
-            raise proposals_module.write_ops.PricingMismatchError(
+        mock_op(
+            write_ops,
+            "commit_booking",
+            side_effect=write_ops.PricingMismatchError(
                 expected_total=Decimal("100.00"), computed_total=Decimal("999.00"),
-            )
-
-        monkeypatch.setattr(
-            proposals_module.write_ops, "commit_booking", refuse_on_mismatch,
+            ),
         )
 
         with (
             caplog.at_level(logging.INFO, logger=_PROPOSALS_LOGGER),
-            pytest.raises(proposals_module.write_ops.PricingMismatchError),
+            pytest.raises(write_ops.PricingMismatchError),
         ):
-            asyncio.run(
-                store.confirm(
-                    proposal_id=proposal.proposal_id,
-                    customer_id=_CUSTOMER_ID,
-                    write_pool=_UNUSED_WRITE_POOL,
-                ),
-            )
+            asyncio.run(_confirm(store, proposal))
 
         assert store.get_pending_for_thread(_THREAD_ID) is None
         records = [r for r in caplog.records if "pricing mismatch" in r.getMessage()]
@@ -1245,38 +675,16 @@ class TestAuditLogging:
 
     def test_confirm_logs_the_booking_it_wrote(
         self,
-        monkeypatch: pytest.MonkeyPatch,
+        mock_op: Callable[..., AsyncMock],
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         """A confirmed proposal's line names the booking the write produced."""
         store = _make_store()
         proposal = _create_book_proposal(store, total="100.00")
-        fake_result = _FakeCommitResult(total_amount=Decimal("100.00"), booking_id=42)
-
-        async def fake_commit_booking(
-            write_pool: AsyncConnectionPool[Any],
-            *,
-            customer_id: int,
-            rooms: Sequence[write_ops.RoomRequest],
-            expected_total: Decimal,
-            room_night_limit: write_ops.RoomNightLimit | None = None,
-        ) -> _FakeCommitResult:
-            """Return a fixed successful result, ignoring all arguments."""
-            _ = write_pool, customer_id, rooms, expected_total, room_night_limit
-            return fake_result
-
-        monkeypatch.setattr(
-            proposals_module.write_ops, "commit_booking", fake_commit_booking,
-        )
+        mock_op(write_ops, "commit_booking", return_value=_commit_result(booking_id=42))
 
         with caplog.at_level(logging.INFO, logger=_PROPOSALS_LOGGER):
-            asyncio.run(
-                store.confirm(
-                    proposal_id=proposal.proposal_id,
-                    customer_id=_CUSTOMER_ID,
-                    write_pool=_UNUSED_WRITE_POOL,
-                ),
-            )
+            asyncio.run(_confirm(store, proposal))
 
         message = _only_message(caplog, "Proposal confirmed")
         assert f"proposal_id={proposal.proposal_id}" in message

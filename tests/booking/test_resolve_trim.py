@@ -39,35 +39,23 @@ class TestResolveTrim:
             is None
         )
 
-    def test_front_trim(self) -> None:
-        """A later check-in releases the front of the stay."""
-        new_check_in = dt.date(2026, 9, 4)
-        instruction = CancelRoomInstruction(
-            booking_room_id=1, new_check_in=new_check_in,
+    @pytest.mark.parametrize(
+        ("edge", "new_date", "expected"),
+        [
+            ("new_check_in", dt.date(2026, 9, 4), (_CHECK_IN, dt.date(2026, 9, 4))),
+            ("new_check_out", dt.date(2026, 9, 7), (dt.date(2026, 9, 7), _CHECK_OUT)),
+        ],
+    )
+    def test_trim(
+        self, edge: str, new_date: dt.date, expected: tuple[dt.date, dt.date],
+    ) -> None:
+        """A later check-in releases the front; an earlier check-out the back."""
+        instruction = CancelRoomInstruction(booking_room_id=1, **{edge: new_date})
+        released = resolve_trim(instruction, check_in=_CHECK_IN, check_out=_CHECK_OUT)
+        kept = (
+            (new_date, _CHECK_OUT) if edge == "new_check_in" else (_CHECK_IN, new_date)
         )
-        assert resolve_trim(
-            instruction, check_in=_CHECK_IN, check_out=_CHECK_OUT,
-        ) == TrimRanges(
-            released_start=_CHECK_IN,
-            released_end=new_check_in,
-            remaining_in=new_check_in,
-            remaining_out=_CHECK_OUT,
-        )
-
-    def test_back_trim(self) -> None:
-        """An earlier check-out releases the back of the stay."""
-        new_check_out = dt.date(2026, 9, 7)
-        instruction = CancelRoomInstruction(
-            booking_room_id=1, new_check_out=new_check_out,
-        )
-        assert resolve_trim(
-            instruction, check_in=_CHECK_IN, check_out=_CHECK_OUT,
-        ) == TrimRanges(
-            released_start=new_check_out,
-            released_end=_CHECK_OUT,
-            remaining_in=_CHECK_IN,
-            remaining_out=new_check_out,
-        )
+        assert released == TrimRanges(*expected, *kept)
 
     def test_both_edges_changed_is_rejected(self) -> None:
         """Changing both edges at once would leave a mid-stay hole."""
@@ -112,8 +100,8 @@ class TestResolveTrim:
 class TestDropEchoedEdges:
     """drop_echoed_edges() unsets edges the model restated unchanged."""
 
-    def test_check_in_echo_leaves_back_trim(self) -> None:
-        """A restated check-in alongside a new check-out becomes a back trim."""
+    def test_check_in_echo_is_dropped(self) -> None:
+        """A restated check-in is unset; the new check-out stays."""
         new_check_out = dt.date(2026, 9, 7)
         instruction = drop_echoed_edges(
             CancelRoomInstruction(
@@ -122,17 +110,11 @@ class TestDropEchoedEdges:
             check_in=_CHECK_IN,
             check_out=_CHECK_OUT,
         )
-        assert resolve_trim(
-            instruction, check_in=_CHECK_IN, check_out=_CHECK_OUT,
-        ) == TrimRanges(
-            released_start=new_check_out,
-            released_end=_CHECK_OUT,
-            remaining_in=_CHECK_IN,
-            remaining_out=new_check_out,
-        )
+        assert instruction.new_check_in is None
+        assert instruction.new_check_out == new_check_out
 
-    def test_check_out_echo_leaves_front_trim(self) -> None:
-        """A restated check-out alongside a new check-in becomes a front trim."""
+    def test_check_out_echo_is_dropped(self) -> None:
+        """A restated check-out is unset; the new check-in stays."""
         new_check_in = dt.date(2026, 9, 4)
         instruction = drop_echoed_edges(
             CancelRoomInstruction(
@@ -141,17 +123,11 @@ class TestDropEchoedEdges:
             check_in=_CHECK_IN,
             check_out=_CHECK_OUT,
         )
-        assert resolve_trim(
-            instruction, check_in=_CHECK_IN, check_out=_CHECK_OUT,
-        ) == TrimRanges(
-            released_start=_CHECK_IN,
-            released_end=new_check_in,
-            remaining_in=new_check_in,
-            remaining_out=_CHECK_OUT,
-        )
+        assert instruction.new_check_in == new_check_in
+        assert instruction.new_check_out is None
 
-    def test_both_edges_echoed_cancels_whole_stay(self) -> None:
-        """Both edges restated unchanged is equivalent to no edges set."""
+    def test_both_edges_echoed_drops_both(self) -> None:
+        """Both edges restated unchanged leaves neither set."""
         instruction = drop_echoed_edges(
             CancelRoomInstruction(
                 booking_room_id=1, new_check_in=_CHECK_IN, new_check_out=_CHECK_OUT,
@@ -159,7 +135,5 @@ class TestDropEchoedEdges:
             check_in=_CHECK_IN,
             check_out=_CHECK_OUT,
         )
-        assert (
-            resolve_trim(instruction, check_in=_CHECK_IN, check_out=_CHECK_OUT)
-            is None
-        )
+        assert instruction.new_check_in is None
+        assert instruction.new_check_out is None

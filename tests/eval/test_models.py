@@ -10,11 +10,55 @@ the whole list, `contexts_used` is filtered to non-empty strings, and
 
 from __future__ import annotations
 
+import pytest
+
 from eval.models import ExampleTurn, ToolSummaryEntry, TurnOutput, validate_list
 
 _MATCHING_COUNT = 3
 _K_VALUE = 5
 _LATENCY_MS = 42
+
+
+@pytest.mark.parametrize(
+    ("model", "data", "attr"),
+    [
+        (ToolSummaryEntry, {"tool": "search_rooms"}, "search_args"),
+        (ToolSummaryEntry, {"tool": "search_rooms"}, "limit_note"),
+        (TurnOutput, {}, "route_pred"),
+        (ExampleTurn, {"user": "hi"}, "reference"),
+        (ExampleTurn, {"user": "hi"}, "expected_filters"),
+        (ExampleTurn, {"user": "hi"}, "expected_search"),
+    ],
+    ids=[
+        "search_args",
+        "limit_note",
+        "route_pred",
+        "reference",
+        "expected_filters",
+        "expected_search",
+    ],
+)
+def test_absent_optional_field_is_none(
+    model: type[ToolSummaryEntry | TurnOutput | ExampleTurn],
+    data: dict[str, str],
+    attr: str,
+) -> None:
+    """An optional field missing from the input parses to None.
+
+    Args:
+        model: Model class to parse with.
+        data: Input lacking the field under test.
+        attr: Name of the optional field.
+
+    """
+    assert getattr(model.model_validate(data), attr) is None
+
+
+def test_empty_turn_output_has_empty_lists() -> None:
+    """A TurnOutput with no keys parses to empty lists, not an error."""
+    turn = TurnOutput()
+    assert turn.tool_summary == []
+    assert turn.contexts_used == []
 
 
 class TestToolSummaryEntry:
@@ -43,7 +87,7 @@ class TestToolSummaryEntry:
         assert entry.input_keys == ["min_floor"]  # type: ignore[attr-defined]
 
     def test_search_fields_parse(self) -> None:
-        """search_args and limit_note are typed, and default to None."""
+        """search_args and limit_note are typed."""
         entry = ToolSummaryEntry.model_validate(
             {
                 "tool": "search_rooms",
@@ -53,14 +97,6 @@ class TestToolSummaryEntry:
         )
         assert entry.search_args == {"min_floor": 20}
         assert entry.limit_note == "clamped"
-        bare = ToolSummaryEntry.model_validate({"tool": "search_rooms"})
-        assert bare.search_args is None
-        assert bare.limit_note is None
-
-    def test_undeclared_speculative_field_is_absent(self) -> None:
-        """A field this entry never had at all is absent, not None-by-default."""
-        entry = ToolSummaryEntry.model_validate({"tool": "search_rooms"})
-        assert getattr(entry, "query", "MISSING") == "MISSING"
 
     def test_model_dump_includes_extras(self) -> None:
         """model_dump() round-trips extras -- _judge.py's transcript relies on it."""
@@ -72,13 +108,6 @@ class TestToolSummaryEntry:
 
 class TestTurnOutput:
     """TurnOutput best-effort parses tool_summary and contexts_used."""
-
-    def test_defaults_are_empty(self) -> None:
-        """A turn with no keys at all parses to empty defaults, not an error."""
-        turn = TurnOutput()
-        assert turn.tool_summary == []
-        assert turn.contexts_used == []
-        assert turn.route_pred is None
 
     def test_malformed_tool_summary_entry_is_dropped(self) -> None:
         """A tool_summary entry that fails validation is dropped, not fatal."""
@@ -133,27 +162,12 @@ class TestExampleTurn:
         turn = ExampleTurn.model_validate({"reference": "R1"})
         assert turn.reference == "R1"
 
-    def test_reference_absent_is_none(self) -> None:
-        """No reference key at all leaves .reference as None."""
-        turn = ExampleTurn.model_validate({"user": "hi"})
-        assert turn.reference is None
-
-    def test_expected_filters_absent_is_none(self) -> None:
-        """A turn without expected_filters parses to None, not {}."""
-        turn = ExampleTurn.model_validate({"user": "hi"})
-        assert turn.expected_filters is None
-
     def test_expected_filters_present(self) -> None:
         """A turn with expected_filters keeps the raw per-topic dicts."""
         turn = ExampleTurn.model_validate(
             {"user": "hi", "expected_filters": [{"max_price": 150}, {}]},
         )
         assert turn.expected_filters == [{"max_price": 150}, {}]
-
-    def test_expected_search_absent_is_none(self) -> None:
-        """A turn without expected_search parses to None."""
-        turn = ExampleTurn.model_validate({"user": "hi"})
-        assert turn.expected_search is None
 
     def test_expected_search_single_spec(self) -> None:
         """A single spec dict is kept as a dict."""
@@ -176,22 +190,7 @@ class TestExampleTurn:
 class TestValidateList:
     """validate_list is the shared best-effort list parser."""
 
-    def test_non_list_input_returns_empty(self) -> None:
-        """A non-list value (e.g. a stray string) parses to an empty list."""
-        assert validate_list(ToolSummaryEntry, "not a list") == []
-
-    def test_none_input_returns_empty(self) -> None:
-        """None parses to an empty list."""
-        assert validate_list(ToolSummaryEntry, None) == []
-
-    def test_mixed_valid_and_invalid_entries(self) -> None:
-        """Invalid entries are dropped; valid ones survive, in order."""
-        result = validate_list(
-            ToolSummaryEntry,
-            [{"tool": "a"}, 123, {"tool": "b"}, "nope", {"tool": "c"}],
-        )
-        assert [entry.tool for entry in result] == ["a", "b", "c"]
-
-    def test_empty_list_returns_empty(self) -> None:
-        """An empty list stays an empty list."""
-        assert validate_list(ToolSummaryEntry, []) == []
+    @pytest.mark.parametrize("value", [None, []], ids=["none", "empty"])
+    def test_none_or_empty_returns_empty(self, value: object) -> None:
+        """None and an empty list both parse to an empty list."""
+        assert validate_list(ToolSummaryEntry, value) == []

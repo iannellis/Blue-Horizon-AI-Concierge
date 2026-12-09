@@ -1,46 +1,10 @@
-"""Tests for `booking_rooms`'s constraint and trigger backstops against a real DB.
+"""Tests for `booking_rooms`'s overlap constraint and maintenance trigger.
 
-`booking_rooms` carries a GiST exclusion constraint (see
-`blue_horizon.load_data.booking_pgsql.setup_schema`'s `schema.sql`) that makes
-two rows for the same room with overlapping `[check_in, check_out)` spans
-impossible to insert or update into existence -- a double-booking is now a
-schema-level impossibility, not merely something detected after the fact. It
-also carries a `prevent_maintenance_booking` trigger (see
-`setup_maintenance_booking_guard`) refusing any insert or update that would
-cover a night `room_availability` marks `Maintenance`. This file is the
-permanent positive/negative-control regression test for both guarantees
-(the GiST one previously verified only once, ad hoc -- see the `398ee08`
-commit message).
+Rows are hand-inserted via raw SQL, bypassing `write_ops`, so the schema-level
+backstops (`booking_rooms_no_overlap`, `prevent_maintenance_booking`) are
+exercised directly.
 
-Before the constraint existed, the positive control here hand-inserted an
-overlapping pair and asserted `eval.db_invariants.find_overlapping_booking_rooms`
-flagged it after the fact (see history at
-https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/e67fb9b33279219a0d4b6b8fc8a85bbb92733dfa/tests/booking/test_db_invariants.py,
-exactly the follow-up that file's own docstring predicted would be needed).
-That is no longer possible to set up through a normal insert -- the second
-insert now fails outright -- so `TestBookingRoomsNoOverlapConstraint` covers
-three things instead: the constraint itself refuses an overlapping insert
-(`psycopg.errors.ExclusionViolation`); a legitimate back-to-back (same-day
-turnover) insert is not mistakenly refused, and `find_overlapping_booking_rooms`
-does not flag it either; and, since the constraint makes a real violation
-unreachable through a normal insert, `find_overlapping_booking_rooms`'s
-true-positive path is proven separately by temporarily dropping the
-constraint inside a transaction that is always rolled back, so it never
-survives the test. The constraint is deliberately not made `DEFERRABLE` to
-make that last check easier: that would let overlapping rows exist
-transiently mid-transaction in production too, weakening the guarantee the
-constraint exists to provide.
-
-Rows are inserted directly into `bookings`/`booking_rooms` via raw SQL,
-bypassing `blue_horizon.agents.booking.write_ops` entirely:
-`write_ops.commit_booking` already refuses to create an overlap, or to price
-a night under `Maintenance`, before ever reaching either backstop (see
-`TestCommitBooking` in `test_write_ops.py`), so exercising the backstops
-themselves requires getting a write attempted some other way.
-
-Marked `db_integration` and excluded from the default `pytest` run -- see
-`.github/workflows/ci.yml`'s `db-integration-tests` job, which resets the
-Development branch before running these.
+Marked `db_integration`; see `.github/workflows/ci.yml`.
 """
 # ruff: noqa: S101
 
@@ -59,6 +23,7 @@ from eval.db_invariants import find_overlapping_booking_rooms
 from tests.booking.conftest import (
     DUMMY_TOTAL_AMOUNT,
     cancel_hand_inserted_booking,
+    first_customer_ids,
     insert_booking_room,
     small_pool,
 )
@@ -74,53 +39,13 @@ pytestmark = pytest.mark.db_integration
 
 @pytest.fixture
 def root_db_url() -> str:
-    """Return `PGSQL_ROOT_DB_URL`, skipping the test if it is not set.
-
-    `bh_agent_rw` has no DDL privilege on `booking_rooms` (see
-    `regrant_booking_agent_role.sql`), so the one test here that needs to
-    drop and recreate the `booking_rooms_no_overlap` constraint connects as
-    the schema-owning root role instead. This must point at whatever branch
-    the rest of this test run targets (e.g. the same branch behind
-    `rw_db_url`) -- it is deliberately a different environment variable from
-    `PGSQL_ROOT_PARENT_DB_URL`, which `booking_pgsql.reload_sql_tables` reads
-    and which must never point at a branch a test run touches, since that
-    function drops and recreates every table it loads. `tests/conftest.py`
-    copies `PGSQL_ROOT_EVAL_DB_URL` onto this variable when present, the same
-    way it does for `rw_db_url`/`ro_db_url`, so a local run lands on the
-    Development branch instead of skipping or (worse) touching Production.
+    """Return `PGSQL_ROOT_DB_URL`, needed for the DDL `bh_agent_rw` lacks.
 
     Returns:
-        The root database URL.
+        The schema-owning role's database URL.
 
     """
-    url = os.environ.get("PGSQL_ROOT_DB_URL")
-    if not url:
-        pytest.skip("PGSQL_ROOT_DB_URL not set; skipping db_integration test.")
-    return url
-
-
-async def _first_customer_id(pool: AsyncConnectionPool[Any]) -> int:
-    """Fetch a seeded customer id to attribute hand-inserted bookings to.
-
-    Args:
-        pool: Read-write booking database pool.
-
-    Returns:
-        A `customer_id` value.
-
-    Raises:
-        RuntimeError: If no customers are seeded.
-
-    """
-    async with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(
-            "SELECT customer_id FROM customers ORDER BY customer_id LIMIT 1",
-        )
-        row = await cur.fetchone()
-    if row is None:
-        msg = "No seeded customers; cannot attribute a hand-inserted booking."
-        raise RuntimeError(msg)
-    return row["customer_id"]
+    return os.environ["PGSQL_ROOT_DB_URL"]
 
 
 async def _first_room_id(pool: AsyncConnectionPool[Any]) -> int:
@@ -234,7 +159,7 @@ class TestBookingRoomsNoOverlapConstraint:
 
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
-                customer_id = await _first_customer_id(pool)
+                (customer_id,) = await first_customer_ids(pool)
                 room_id = await _first_room_id(pool)
                 async with _hand_inserted_booking_room(
                     pool,
@@ -266,7 +191,7 @@ class TestBookingRoomsNoOverlapConstraint:
 
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
-                customer_id = await _first_customer_id(pool)
+                (customer_id,) = await first_customer_ids(pool)
                 room_id = await _first_room_id(pool)
                 async with (
                     _hand_inserted_booking_room(
@@ -316,7 +241,7 @@ class TestBookingRoomsNoOverlapConstraint:
 
         async def _run() -> None:
             async with small_pool(root_db_url) as pool, pool.connection() as conn:
-                customer_id = await _first_customer_id(pool)
+                (customer_id,) = await first_customer_ids(pool)
                 room_id = await _first_room_id(pool)
                 async with (
                     conn.transaction(force_rollback=True),
@@ -384,7 +309,7 @@ class TestMaintenanceBookingGuard:
 
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
-                customer_id = await _first_customer_id(pool)
+                (customer_id,) = await first_customer_ids(pool)
                 room_id, night = await _first_room_night_with_status(
                     pool, "Maintenance",
                 )
@@ -411,7 +336,7 @@ class TestMaintenanceBookingGuard:
 
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
-                customer_id = await _first_customer_id(pool)
+                (customer_id,) = await first_customer_ids(pool)
                 room_id, night = await _first_room_night_with_status(
                     pool, "Available",
                 )

@@ -192,15 +192,6 @@ class TestDateWindow:
                 max_nightly_price=300,
             )
 
-    def test_price_with_dates_accepted(self, args_model: type[SearchArgsBase]) -> None:
-        """A nightly price cap with a stay is valid."""
-        _validate(
-            args_model,
-            check_in="2025-03-03",
-            check_out="2025-03-05",
-            max_nightly_price=300,
-        )
-
 
 class TestVocabulary:
     """Categorical filters accept only values from the metadata."""

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Annotated, Any, TypedDict
+from typing import TYPE_CHECKING, Annotated, Any, Never, TypedDict
 from unittest.mock import MagicMock
 
 import pytest
@@ -88,8 +88,14 @@ class _RecordingExporter(LogRecordExporter):
         self.batches.append(list(batch))
         return LogRecordExportResult.SUCCESS
 
-    def shutdown(self) -> None:
-        """Do nothing; there is no connection to close."""
+    def shutdown(self, timeout_millis: float = 30000, **_kwargs: Never) -> None:
+        """Do nothing; there is no connection to close.
+
+        Args:
+            timeout_millis: Unused.
+            **_kwargs: Unused; matches the base signature.
+
+        """
 
     def force_flush(self, timeout_millis: int = 30000) -> bool:
         """Report success; nothing is buffered here.
@@ -137,20 +143,25 @@ def _context_fields() -> tuple[object, object]:
 
 
 def _shipping_logger(
-    exporter: _RecordingExporter, config: AxiomLoggingConfig = _AXIOM_CONFIG,
+    exporter: _RecordingExporter,
+    config: AxiomLoggingConfig = _AXIOM_CONFIG,
+    service_name: str = "blue-horizon-api",
 ) -> tuple[logging.Logger, logging_setup._ShippingHandler]:
     """Build a non-propagating logger whose only handler ships to `exporter`.
 
     Args:
         exporter: The fake the batch processor sends to.
         config: Batching settings for the processor.
+        service_name: The ``service.name`` stamped on every shipped record.
 
     Returns:
         tuple[logging.Logger, logging_setup._ShippingHandler]: The logger, and
         its handler, which the caller shuts down to flush.
 
     """
-    handler = logging_setup._build_shipping_handler(config, exporter)
+    handler = logging_setup._build_shipping_handler(
+        config, exporter, service_name=service_name,
+    )
     logger = logging.getLogger(_SHIPPED_LOGGER)
     logger.handlers[:] = [handler]
     logger.propagate = False
@@ -466,13 +477,7 @@ class TestShipping:
     def test_service_name_can_be_overridden(self) -> None:
         """Another process sharing this setup ships under its own name."""
         exporter = _RecordingExporter()
-        handler = logging_setup._build_shipping_handler(
-            _AXIOM_CONFIG, exporter, service_name="blue-horizon-mcp",
-        )
-        logger = logging.getLogger(_SHIPPED_LOGGER)
-        logger.handlers[:] = [handler]
-        logger.propagate = False
-        logger.setLevel(logging.INFO)
+        logger, handler = _shipping_logger(exporter, service_name="blue-horizon-mcp")
         logger.info("ready")
         handler.shutdown()
 

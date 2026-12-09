@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+import tomllib
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -35,7 +36,7 @@ from blue_horizon.agents.booking import (
 )
 from blue_horizon.agents.booking.factory import build_booking_agent
 from blue_horizon.agents.booking.search import build_search_args_model
-from blue_horizon.config import BookingSqlConfig
+from blue_horizon.config import BookingSqlConfig, app_config_source_text
 from tests.booking._search_fixtures import (
     DEFAULT_RESULTS,
     MAX_RESULTS,
@@ -69,40 +70,6 @@ _TOOLS_WITH_INJECTED_CONFIG = frozenset({
     "propose_cancellation",
     "propose_modification",
 })
-
-_BOOKING_CONFIG_DICT: dict[str, Any] = {
-    "llm": {
-        "model": "gpt-5-mini",
-        "reasoning_effort": "low",
-        "timeout_s": 20.0,
-        "max_retries": 2,
-        "max_output_tokens": 8000,
-    },
-    "prompts": {
-        "folder": "system_prompts",
-        "system_prompt_filename": "rooms_sql_prompt.txt",
-    },
-    "agent": {
-        "default_search_results": 4,
-        "max_search_results": 15,
-        "max_search_calls_per_turn": 4,
-        "max_model_calls_per_turn": 8,
-        "max_search_room_numbers": 10,
-    },
-    "db": {
-        "pool": {
-            "min_size": 0,
-            "max_size": 10,
-            "timeout_s": 10.0,
-            "max_idle_s": 240.0,
-            "reconnect_timeout_s": 30.0,
-        },
-        "retry": {"max_transient_retries": 1, "transient_retry_backoff_s": 0.15},
-    },
-    "proposals": {"ttl_s": 1800.0},
-    "limits": {"max_room_nights_per_guest": 60, "room_night_window_hours": 24},
-}
-
 
 class _StubBookingSqlResources:
     """Stand-in for `BookingSqlResources` that never opens a DB connection.
@@ -149,7 +116,9 @@ def booking_config() -> BookingSqlConfig:
         Parsed `BookingSqlConfig`.
 
     """
-    return BookingSqlConfig.model_validate(_BOOKING_CONFIG_DICT)
+    return BookingSqlConfig.model_validate(
+        tomllib.loads(app_config_source_text())["booking"],
+    )
 
 
 @pytest.fixture(autouse=True)

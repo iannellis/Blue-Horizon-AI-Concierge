@@ -19,11 +19,6 @@ class TestRequire:
         assert require(0, "Count") == 0
 
     def test_raises_runtime_error_on_none(self) -> None:
-        """None raises RuntimeError naming the resource and how to fix it."""
-        with pytest.raises(RuntimeError, match="System prompt"):
+        """None raises RuntimeError naming the resource and the startup_check fix."""
+        with pytest.raises(RuntimeError, match=r"System prompt.*await startup_check"):
             require(None, "System prompt")
-
-    def test_error_message_names_startup_check(self) -> None:
-        """The error message tells the caller how to initialize the resource."""
-        with pytest.raises(RuntimeError, match="await startup_check"):
-            require(None, "Read pool")

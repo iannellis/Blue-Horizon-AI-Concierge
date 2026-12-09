@@ -101,9 +101,8 @@ def _make_uninitialized_manager(
 ) -> OrchestrationManager:
     """Build a manager that drives the real ``_init_loop``.
 
-    Bypasses ``__init__`` (no real resources), but -- unlike
-    ``_make_manager`` -- sets up every field ``start()``/``_init_loop``
-    touch: ``_stop_event`` and a stubbed async
+    Starts from ``_make_manager(agent=None)``, then adds what
+    ``start()``/``_init_loop`` touch: ``_stop_event`` and a stubbed async
     ``startup_check()``. Backoff defaults to near-zero so a multi-attempt
     test does not sit through real exponential delays.
 
@@ -121,11 +120,7 @@ def _make_uninitialized_manager(
         An OrchestrationManager ready for ``await manager.start()``.
 
     """
-    manager = OrchestrationManager.__new__(OrchestrationManager)
-    manager._agent = None  # noqa: SLF001
-    manager._readiness = Readiness.STARTING  # noqa: SLF001
-    manager._llm_semaphore = asyncio.Semaphore(1)  # noqa: SLF001
-    manager._thread_customers = {}  # noqa: SLF001
+    manager = _make_manager(agent=None)
     manager._init_task = None  # noqa: SLF001
     manager._stop_event = asyncio.Event()  # noqa: SLF001
 
@@ -136,6 +131,20 @@ def _make_uninitialized_manager(
     mock_resources.config.orchestration.init_retry_max_s = init_retry_max_s
     manager._resources = mock_resources  # noqa: SLF001
     return manager
+
+
+@pytest.fixture
+def stub_agent_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Replace agent construction so ``_init_loop`` never builds a real graph.
+
+    Args:
+        monkeypatch: Pytest fixture used to patch the module attribute.
+
+    """
+    monkeypatch.setattr(
+        "blue_horizon.agents.orchestration.manager.build_orchestration_agent",
+        MagicMock(),
+    )
 
 
 async def _wait_until(condition: Callable[[], bool]) -> None:
@@ -254,7 +263,7 @@ def _mock_agent(
 
 
 # ---------------------------------------------------------------------------
-# ainvoke / ainvoke_stream — not-ready guard
+# ainvoke / ainvoke_stream - not-ready guard
 #
 # A not-ready manager used to paint over the gap with a fake `done` event
 # carrying the "unavailable" message -- delivered as HTTP 200, so it landed
@@ -280,26 +289,20 @@ class TestAinvokeRequiresReady:
 class TestAinvokeStreamRequiresReady:
     """`ainvoke_stream` raises rather than yielding a fake done event."""
 
-    def test_raises_when_agent_is_none(self) -> None:
-        """A not-ready manager raises instead of yielding any event."""
-        manager = _make_manager(agent=None)
-        with pytest.raises(RuntimeError, match="Orchestration agent"):
-            asyncio.run(_run_stream(manager))
-
-    def test_yields_no_events_before_raising(self) -> None:
-        """Draining the generator by hand confirms it is empty, not just short."""
+    def test_raises_before_yielding_any_event(self) -> None:
+        """A not-ready manager raises on the first pull, yielding no event."""
         manager = _make_manager(agent=None)
         gen = manager.ainvoke_stream(thread_id="t1", user_text="hi", customer_id=1)
 
         async def _first_item() -> dict[str, Any]:
             return await gen.__anext__()
 
-        with pytest.raises(RuntimeError):
+        with pytest.raises(RuntimeError, match="Orchestration agent"):
             asyncio.run(_first_item())
 
 
 # ---------------------------------------------------------------------------
-# ainvoke_stream — stage event emission and deduplication
+# ainvoke_stream - stage event emission and deduplication
 # ---------------------------------------------------------------------------
 
 
@@ -399,7 +402,7 @@ class TestAinvokeStreamStages:
 
 
 # ---------------------------------------------------------------------------
-# _init_loop — readiness classification
+# _init_loop - readiness classification
 #
 # Drives the real _init_loop against a stubbed startup_check(), which is
 # also, incidentally, the first coverage this loop has had at all: nothing
@@ -409,17 +412,12 @@ class TestAinvokeStreamStages:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("stub_agent_build")
 class TestInitLoopReadinessClassification:
     """`_init_loop` sets `readiness` from the exception `startup_check` raises."""
 
-    def test_configuration_error_sets_failed(
-        self, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def test_configuration_error_sets_failed(self) -> None:
         """A permanent misconfiguration is reported as FAILED, not STARTING."""
-        monkeypatch.setattr(
-            "blue_horizon.agents.orchestration.manager.build_orchestration_agent",
-            MagicMock(),
-        )
         manager = _make_uninitialized_manager(
             startup_check_side_effect=ConfigurationError("bad role"),
         )
@@ -434,14 +432,8 @@ class TestInitLoopReadinessClassification:
 
         asyncio.run(_run())
 
-    def test_operational_error_sets_starting(
-        self, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def test_operational_error_sets_starting(self) -> None:
         """A transient dependency outage is reported as STARTING, not FAILED."""
-        monkeypatch.setattr(
-            "blue_horizon.agents.orchestration.manager.build_orchestration_agent",
-            MagicMock(),
-        )
         manager = _make_uninitialized_manager(
             startup_check_side_effect=OperationalError("db unreachable"),
         )
@@ -460,18 +452,12 @@ class TestInitLoopReadinessClassification:
 
         asyncio.run(_run())
 
-    def test_unclassified_error_defaults_to_starting(
-        self, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def test_unclassified_error_defaults_to_starting(self) -> None:
         """An exception type this module does not recognise still degrades safely.
 
         A misclassification should degrade to bad copy (STARTING), never to
         a guest being told a possibly-transient failure will never recover.
         """
-        monkeypatch.setattr(
-            "blue_horizon.agents.orchestration.manager.build_orchestration_agent",
-            MagicMock(),
-        )
         manager = _make_uninitialized_manager(
             startup_check_side_effect=ValueError("unexpected bug"),
         )
@@ -486,9 +472,7 @@ class TestInitLoopReadinessClassification:
 
         asyncio.run(_run())
 
-    def test_failed_state_still_retries_and_can_recover(
-        self, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def test_failed_state_still_retries_and_can_recover(self) -> None:
         """FAILED does not stop the loop: a later success still reaches READY.
 
         The succeeding attempt is held until the test has observed FAILED.
@@ -496,10 +480,6 @@ class TestInitLoopReadinessClassification:
         and reach READY between two polls, and READY never reverts, so the
         wait for FAILED would time out.
         """
-        monkeypatch.setattr(
-            "blue_horizon.agents.orchestration.manager.build_orchestration_agent",
-            MagicMock(),
-        )
         failures = iter([ConfigurationError("bad role") for _ in range(2)])
         release_success = asyncio.Event()
 
@@ -532,17 +512,14 @@ class TestInitLoopReadinessClassification:
         asyncio.run(_run())
 
 
+@pytest.mark.usefixtures("stub_agent_build")
 class TestInitLoopLogging:
     """A dependency that stays down logs its traceback once, not every retry."""
 
     def test_repeated_failure_logs_traceback_only_once(
-        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+        self, caplog: pytest.LogCaptureFixture,
     ) -> None:
         """Identical consecutive failures carry `exc_info` on the first log only."""
-        monkeypatch.setattr(
-            "blue_horizon.agents.orchestration.manager.build_orchestration_agent",
-            MagicMock(),
-        )
         failures = 3
         manager = _make_uninitialized_manager(
             startup_check_side_effect=[
@@ -569,13 +546,9 @@ class TestInitLoopLogging:
         assert all(r.exc_info is None for r in records[1:])
 
     def test_changed_failure_logs_traceback_again(
-        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+        self, caplog: pytest.LogCaptureFixture,
     ) -> None:
         """A different failure is logged in full even right after another."""
-        monkeypatch.setattr(
-            "blue_horizon.agents.orchestration.manager.build_orchestration_agent",
-            MagicMock(),
-        )
         manager = _make_uninitialized_manager(
             startup_check_side_effect=[
                 OperationalError("db unreachable"),
@@ -600,6 +573,7 @@ class TestInitLoopLogging:
         assert [r.exc_info is not None for r in records] == [True, True]
 
 
+@pytest.mark.usefixtures("stub_agent_build")
 class TestInitLoopSimulatedSlowStartup:
     """Substitute for an archived Neon branch, which cannot be produced on demand.
 
@@ -608,14 +582,8 @@ class TestInitLoopSimulatedSlowStartup:
     behavior a slow unarchive would.
     """
 
-    def test_stays_starting_through_repeated_failures_then_recovers(
-        self, monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def test_stays_starting_through_repeated_failures_then_recovers(self) -> None:
         """Readiness stays STARTING across many failed attempts, then recovers."""
-        monkeypatch.setattr(
-            "blue_horizon.agents.orchestration.manager.build_orchestration_agent",
-            MagicMock(),
-        )
         attempts = 20
         manager = _make_uninitialized_manager(
             startup_check_side_effect=[

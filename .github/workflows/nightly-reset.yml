@@ -60,7 +60,7 @@ on:
   schedule:
     # 04:00 UTC daily - doesn't actually run at that time. Tends to be hours later,
     # so testing different times. Goal is to run in the middle of the night US time.
-    - cron: "0 4 * * *"
+    - cron: "37 3 * * *"
 
 jobs:
   nightly-reset:

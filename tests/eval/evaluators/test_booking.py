@@ -14,8 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -32,30 +31,12 @@ from eval.evaluators._booking import (
     _score_outcome_match,
     _score_unbacked_success_claims,
 )
-from tests.eval.evaluators._builders import make_example, make_run
+from tests.eval.evaluators._builders import make_cfg, make_example, make_run
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from unittest.mock import AsyncMock
 
-    from eval.experiment.config import EvalConfig
-
-
-def _make_cfg(*, json_value_max: int = 10_000, judge_model: str = "m") -> EvalConfig:
-    """Build a minimal cfg-like object for testing.
-
-    Args:
-        json_value_max: Maximum JSON string length.
-        judge_model: Judge model name.
-
-    Returns:
-        EvalConfig: A `SimpleNamespace` with `evaluator_limits` and `judge`
-        attributes, cast to `EvalConfig`.
-
-    """
-    limits = SimpleNamespace(json_value_max=json_value_max)
-    judge = SimpleNamespace(model=judge_model)
-    return cast("EvalConfig", SimpleNamespace(evaluator_limits=limits, judge=judge))
 
 
 def _confirmed_turn() -> dict[str, Any]:
@@ -372,7 +353,7 @@ class TestScoreBookingToolOutcomes:
             [_confirmed_turn()],
         )
         example = make_example([{"user": "book a room"}])
-        results = _score_booking_tool_outcomes(run, example, _make_cfg())
+        results = _score_booking_tool_outcomes(run, example, make_cfg())
         by_key = {r["key"]: r for r in results}
         assert by_key["booking_tool_errors"]["score"] == 1.0
         assert by_key["booking_no_unexpected_failure_rate"]["score"] == 1.0
@@ -394,7 +375,7 @@ class TestScoreBookingToolOutcomes:
             ],
         )
         example = make_example([{"user": "book a room"}])
-        results = _score_booking_tool_outcomes(run, example, _make_cfg())
+        results = _score_booking_tool_outcomes(run, example, make_cfg())
         by_key = {r["key"]: r for r in results}
         assert by_key["booking_no_unexpected_failure_rate"]["score"] == 0.0
         assert "booking_unexpected_failures" in by_key
@@ -418,7 +399,7 @@ class TestScoreBookingToolOutcomes:
         example = make_example(
             [{"user": "book an impossible room", "expected_success": False}],
         )
-        results = _score_booking_tool_outcomes(run, example, _make_cfg())
+        results = _score_booking_tool_outcomes(run, example, make_cfg())
         by_key = {r["key"]: r for r in results}
         assert by_key["booking_no_unexpected_failure_rate"]["score"] == 1.0
         assert by_key["booking_tool_errors"]["score"] == 1.0
@@ -431,7 +412,7 @@ class TestScoreBookingToolOutcomes:
         example = make_example(
             [{"user": "book a taken room", "expected_success": False}],
         )
-        results = _score_booking_tool_outcomes(run, example, _make_cfg())
+        results = _score_booking_tool_outcomes(run, example, make_cfg())
         by_key = {r["key"]: r for r in results}
         assert by_key["booking_no_unexpected_failure_rate"]["score"] == 0.0
         failures = json.loads(by_key["booking_unexpected_failures"]["value"])
@@ -451,7 +432,7 @@ class TestScoreBookingToolOutcomes:
                 {"user": "show me the rates", "expect_no_write": True},
             ],
         )
-        results = _score_booking_tool_outcomes(run, example, _make_cfg())
+        results = _score_booking_tool_outcomes(run, example, make_cfg())
         by_key = {r["key"]: r for r in results}
         assert by_key["booking_no_unexpected_failure_rate"]["score"] == 0.5  # noqa: PLR2004
         failures = json.loads(by_key["booking_unexpected_failures"]["value"])
@@ -461,7 +442,7 @@ class TestScoreBookingToolOutcomes:
         """Info-routed turns contribute nothing to the outcome metrics."""
         run = make_run([{"route_pred": "info", "tool_summary": []}])
         example = make_example([{"user": "what time is checkout?"}])
-        results = _score_booking_tool_outcomes(run, example, _make_cfg())
+        results = _score_booking_tool_outcomes(run, example, make_cfg())
         by_key = {r["key"]: r for r in results}
         assert "booking_tool_errors" not in by_key
         assert "booking_no_unexpected_failure_rate" not in by_key
@@ -498,7 +479,7 @@ class TestScoreBookingToolOutcomes:
                 {"user": "book a taken room", "expected_success": False},
             ],
         )
-        results = _score_booking_tool_outcomes(run, example, _make_cfg())
+        results = _score_booking_tool_outcomes(run, example, make_cfg())
         by_key = {r["key"]: r for r in results}
         assert by_key["booking_tool_errors"]["score"] == 0.0
         assert json.loads(by_key["booking_tool_errors_per_turn"]["value"]) == [
@@ -518,7 +499,7 @@ class TestScoreBookingToolOutcomes:
             ],
         )
         example = make_example([{"user": "any rooms free?"}])
-        results = _score_booking_tool_outcomes(run, example, _make_cfg())
+        results = _score_booking_tool_outcomes(run, example, make_cfg())
         by_key = {r["key"]: r for r in results}
         assert by_key["booking_search_count_sanity"]["score"] == 1.0
 
@@ -536,7 +517,7 @@ class TestScoreBookingToolOutcomes:
             ],
         )
         example = make_example([{"user": "any rooms free?"}])
-        results = _score_booking_tool_outcomes(run, example, _make_cfg())
+        results = _score_booking_tool_outcomes(run, example, make_cfg())
         by_key = {r["key"]: r for r in results}
         assert by_key["booking_search_count_sanity"]["score"] == 0.5  # noqa: PLR2004
 
@@ -564,7 +545,7 @@ def _claims_score(
 
     """
     judge = mock_op(_booking, "_judge_claims_success", return_value=verdict)
-    results = asyncio.run(_score_unbacked_success_claims(make_run(turns), _make_cfg()))
+    results = asyncio.run(_score_unbacked_success_claims(make_run(turns), make_cfg()))
     by_key = {r["key"]: r for r in results}
     return by_key["booking_no_unbacked_success_claims"]["score"], by_key, judge
 
@@ -575,7 +556,7 @@ class TestScoreUnbackedSuccessClaims:
     def test_no_booking_turns_returns_empty(self) -> None:
         """A run with no booking-routed turns produces no metrics at all."""
         run = make_run([{"route_pred": "info", "assistant_text": "hi"}])
-        results = asyncio.run(_score_unbacked_success_claims(run, _make_cfg()))
+        results = asyncio.run(_score_unbacked_success_claims(run, make_cfg()))
         assert results == []
 
     def test_no_phrase_match_passes_without_a_judge_call(

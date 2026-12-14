@@ -8,10 +8,11 @@ from __future__ import annotations
 import pytest
 
 from blue_horizon.agents.booking import queries
-from tests.agents.booking.conftest import first_customer_ids, small_pool
-from tests.agents.booking.test_write_ops import (
-    _committed,
-    _find_available_block,
+from tests.agents.booking._db import (
+    committed_booking,
+    find_available_block,
+    first_customer_ids,
+    small_pool,
 )
 from tests.selector_loop import run_on_selector_loop
 
@@ -56,8 +57,8 @@ class TestListBookings:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                request, expected_total = await _find_available_block(pool, nights=1)
-                async with _committed(
+                request, expected_total = await find_available_block(pool, nights=1)
+                async with committed_booking(
                     pool,
                     customer_id=customer_id,
                     rooms=[request],
@@ -87,8 +88,8 @@ class TestFindBookingForRooms:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                request, expected_total = await _find_available_block(pool, nights=2)
-                async with _committed(
+                request, expected_total = await find_available_block(pool, nights=2)
+                async with committed_booking(
                     pool,
                     customer_id=customer_id,
                     rooms=[request],
@@ -112,7 +113,7 @@ class TestFindBookingForRooms:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                request, _ = await _find_available_block(pool, nights=1)
+                request, _ = await find_available_block(pool, nights=1)
 
                 found = await queries.find_booking_for_rooms(
                     pool, customer_id=customer_id, rooms=[request],
@@ -130,8 +131,8 @@ class TestFindBookingForRooms:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 owner_id, other_id = await first_customer_ids(pool, 2)
-                request, total = await _find_available_block(pool, nights=1)
-                async with _committed(
+                request, total = await find_available_block(pool, nights=1)
+                async with committed_booking(
                     pool,
                     customer_id=owner_id,
                     rooms=[request],

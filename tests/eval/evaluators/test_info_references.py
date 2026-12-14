@@ -7,9 +7,6 @@ end-to-end eval_info_reference_subset() function via minimal mock objects.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-from typing import TYPE_CHECKING, cast
-
 import pytest
 
 from eval.core.models import TurnOutput
@@ -20,41 +17,11 @@ from eval.evaluators._info_references import (
     eval_info_reference_subset,
     split_reference_snippets,
 )
-from tests.eval.evaluators._builders import make_example, make_run
-
-if TYPE_CHECKING:
-    from eval.experiment.config import EvalConfig
+from tests.eval.evaluators._builders import make_cfg, make_example, make_run
 
 # ---------------------------------------------------------------------------
 # Helpers for constructing minimal mock objects
 # ---------------------------------------------------------------------------
-
-
-def _make_cfg(
-    *,
-    json_value_max: int = 10_000,
-    info_filter_failures_max: int = 50,
-    reference_chars: int = 2_000,
-) -> EvalConfig:
-    """Build a minimal cfg-like object.
-
-    Args:
-        json_value_max: Maximum JSON string length.
-        info_filter_failures_max: Maximum failure entries to keep.
-        reference_chars: Maximum reference string length.
-
-    Returns:
-        EvalConfig: A `SimpleNamespace` with `evaluator_limits` and `ragas`
-        attributes, cast to `EvalConfig` since `eval_info_reference_subset`
-        only ever reads those attributes off it.
-
-    """
-    limits = SimpleNamespace(
-        json_value_max=json_value_max,
-        info_filter_failures_max=info_filter_failures_max,
-    )
-    ragas = SimpleNamespace(reference_chars=reference_chars)
-    return cast("EvalConfig", SimpleNamespace(evaluator_limits=limits, ragas=ragas))
 
 
 @pytest.mark.parametrize(
@@ -191,7 +158,7 @@ class TestEvalInfoReferenceSubset:
         """Turns with no reference field produce the 'skipped' result."""
         run = make_run([{"contexts_used": ["some context"], "assistant_text": "ok"}])
         example = make_example([{"user": "What is the wifi?"}])
-        cfg = _make_cfg()
+        cfg = make_cfg()
         results = eval_info_reference_subset(run, example, cfg=cfg)
         keys = [r["key"] for r in results]
         assert "info_reference_subset_skipped" in keys
@@ -204,7 +171,7 @@ class TestEvalInfoReferenceSubset:
             "assistant_text": "yes",
         }])
         example = make_example([{"user": "pool hours?", "reference": snippet}])
-        cfg = _make_cfg()
+        cfg = make_cfg()
         results = eval_info_reference_subset(run, example, cfg=cfg)
         scores = {r["key"]: r.get("score") for r in results}
         assert scores.get("info_reference_subset_pass_rate") == 1.0
@@ -219,7 +186,7 @@ class TestEvalInfoReferenceSubset:
             "user": "gym hours?",
             "reference": "gym open 6am to midnight",
         }])
-        cfg = _make_cfg()
+        cfg = make_cfg()
         results = eval_info_reference_subset(run, example, cfg=cfg)
         scores = {r["key"]: r.get("score") for r in results}
         assert scores.get("info_reference_subset_pass_rate") == 0.0
@@ -236,7 +203,7 @@ class TestEvalInfoReferenceSubset:
             {"user": "pool?", "reference": snippet_found},
             {"user": "gym?", "reference": snippet_missing},
         ])
-        cfg = _make_cfg()
+        cfg = make_cfg()
         results = eval_info_reference_subset(run, example, cfg=cfg)
         scores = {r["key"]: r.get("score") for r in results}
         assert scores.get("info_reference_subset_pass_rate") == 0.5  # noqa: PLR2004
@@ -251,7 +218,7 @@ class TestEvalInfoReferenceSubset:
             "user": "pool and spa?",
             "reference": "pool open 9am | spa requires booking",
         }])
-        cfg = _make_cfg()
+        cfg = make_cfg()
         results = eval_info_reference_subset(run, example, cfg=cfg)
         scores = {r["key"]: r.get("score") for r in results}
         assert scores.get("info_reference_subset_pass_rate") == 0.0
@@ -267,7 +234,7 @@ class TestEvalInfoReferenceSubset:
             {"user": "wifi?", "reference": snippet},
             {"user": "wifi again?", "reference": snippet},
         ])
-        cfg = _make_cfg()
+        cfg = make_cfg()
         results = eval_info_reference_subset(run, example, cfg=cfg)
         scores = {r["key"]: r.get("score") for r in results}
         assert scores.get("info_reference_subset_turns") == 2.0  # noqa: PLR2004
@@ -283,7 +250,7 @@ class TestEvalInfoReferenceSubset:
             "reference": "Spa Services | Childcare",
             "reference_in_reply": True,
         }])
-        results = eval_info_reference_subset(run, example, cfg=_make_cfg())
+        results = eval_info_reference_subset(run, example, cfg=make_cfg())
         scores = {r["key"]: r.get("score") for r in results}
         assert scores.get("info_reference_subset_pass_rate") == 0.0
 
@@ -298,6 +265,6 @@ class TestEvalInfoReferenceSubset:
             "reference": "Spa Services | Childcare",
             "reference_in_reply": True,
         }])
-        results = eval_info_reference_subset(run, example, cfg=_make_cfg())
+        results = eval_info_reference_subset(run, example, cfg=make_cfg())
         scores = {r["key"]: r.get("score") for r in results}
         assert scores.get("info_reference_subset_pass_rate") == 1.0

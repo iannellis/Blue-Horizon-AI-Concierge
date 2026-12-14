@@ -8,7 +8,6 @@ and short timeouts. No model provider or Postgres is involved.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
@@ -16,7 +15,7 @@ from typing import TYPE_CHECKING, Any, cast
 import httpx2
 import openai
 import pytest
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langgraph.checkpoint.memory import MemorySaver
 from psycopg_pool import PoolTimeout
 
@@ -30,6 +29,7 @@ from blue_horizon.agents.orchestration.models import (
     RouteDecision,
     RoutePart,
 )
+from tests.agents._messages import search_result
 
 if TYPE_CHECKING:
     from langchain_core.runnables import RunnableConfig
@@ -289,22 +289,6 @@ def _contents(state: dict[str, Any]) -> list[object]:
     return [msg.content for msg in messages]
 
 
-def _search_result(error_kind: str) -> ToolMessage:
-    """Build a failed `search_rooms` tool result as the booking agent records it.
-
-    Args:
-        error_kind: The result's `error_kind`.
-
-    Returns:
-        ToolMessage: The tool result, its content encoded as JSON.
-
-    """
-    payload = {"status": "error", "error": "failed", "error_kind": error_kind}
-    return ToolMessage(
-        content=json.dumps(payload), name="search_rooms", tool_call_id="call-1",
-    )
-
-
 def _booking_unavailable() -> BookingUnavailableError:
     """Build the error a booking tool raises when its pool cannot connect.
 
@@ -526,7 +510,7 @@ class TestFailedTurn:
         router = _FakeRouter()
         router.step = "booking"
         sub_agent = _FakeSubAgent()
-        sub_agent.tool_results = [_search_result("unavailable")]
+        sub_agent.tool_results = [search_result("unavailable")]
         graph = _build_graph(router, sub_agent)
         state = _run_turn(graph, "Any suites free?")
         assert state["turn_error"] == "unavailable"
@@ -537,7 +521,7 @@ class TestFailedTurn:
         router = _FakeRouter()
         router.step = "booking"
         sub_agent = _FakeSubAgent()
-        sub_agent.tool_results = [_search_result("unexpected")]
+        sub_agent.tool_results = [search_result("unexpected")]
         graph = _build_graph(router, sub_agent)
         state = _run_turn(graph, "Any suites free?")
         assert state.get("turn_error") is None
@@ -557,7 +541,7 @@ class TestFailedTurn:
     def test_info_turn_is_not_checked_for_outages(self) -> None:
         """Only the booking dispatch node discards a reply on an outage."""
         sub_agent = _FakeSubAgent()
-        sub_agent.tool_results = [_search_result("unavailable")]
+        sub_agent.tool_results = [search_result("unavailable")]
         graph = _build_graph(_FakeRouter(), sub_agent)
         state = _run_turn(graph, "Any suites free?")
         assert state.get("turn_error") is None

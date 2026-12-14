@@ -1,6 +1,7 @@
 """Tests for eval/_utils.py helper functions.
 
-All functions are pure; no I/O or mocking required.
+All functions are pure; no I/O or mocking required. Also covers the secret
+redaction in `eval.core.utils`.
 """
 
 import json
@@ -12,9 +13,11 @@ import pytest
 from pydantic import BaseModel
 
 from eval.core.utils import (
+    _redact_secrets,
     coerce_float,
     json_safe,
     json_value,
+    preview,
     truncate,
 )
 
@@ -170,3 +173,42 @@ def test_json_value_without_max_len_keeps_everything() -> None:
     """Without max_len, a long payload round-trips whole."""
     long_str = "x" * 1000
     assert json.loads(json_value({"data": long_str})) == {"data": long_str}
+
+
+_KEY_VALUE = "AbCdEf0123456789xyz"
+
+
+def test_secret_env_var_value_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The value of a secret env var is removed, wherever it appears.
+
+    Args:
+        monkeypatch: Pytest fixture setting the secret.
+
+    """
+    monkeypatch.setenv("NEON_API_KEY", _KEY_VALUE)
+    redacted = _redact_secrets(f"api_key={_KEY_VALUE} done")
+    assert _KEY_VALUE not in redacted
+    assert "[REDACTED]" in redacted
+    assert _KEY_VALUE not in preview({"key": _KEY_VALUE})
+
+
+def test_secret_env_var_name_is_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Naming a variable leaks nothing, so the name itself is kept.
+
+    Args:
+        monkeypatch: Pytest fixture setting the secret.
+
+    """
+    monkeypatch.setenv("OPENAI_API_KEY", _KEY_VALUE)
+    assert _redact_secrets("set OPENAI_API_KEY first") == "set OPENAI_API_KEY first"
+
+
+def test_short_secret_value_is_not_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A too-short value would mangle ordinary text, so it is skipped.
+
+    Args:
+        monkeypatch: Pytest fixture setting the secret.
+
+    """
+    monkeypatch.setenv("AXIOM_API_KEY", "a")
+    assert _redact_secrets("a cat") == "a cat"

@@ -10,13 +10,12 @@ unlabeled cases, and the choice of the closest call in a failure record.
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from eval.evaluators._booking_search import _mismatches, eval_booking_expected_search
-from tests.eval.evaluators._builders import make_example, make_run
+from tests.eval.evaluators._builders import make_cfg, make_example, make_run
 
 if TYPE_CHECKING:
 
@@ -28,24 +27,6 @@ _SPEC: dict[str, Any] = {
     "check_in": "2025-03-03",
     "check_out": "2025-03-05",
 }
-
-
-def _make_cfg(*, search_filter_failures_max: int = 50) -> EvalConfig:
-    """Build a minimal cfg-like object for testing.
-
-    Args:
-        search_filter_failures_max: Maximum failure entries to keep.
-
-    Returns:
-        EvalConfig: A `SimpleNamespace` with an `evaluator_limits` attribute,
-        cast to `EvalConfig` since the evaluator only reads that attribute.
-
-    """
-    limits = SimpleNamespace(
-        search_filter_failures_max=search_filter_failures_max,
-        json_value_max=10_000,
-    )
-    return cast("EvalConfig", SimpleNamespace(evaluator_limits=limits))
 
 
 def _search_turn(*calls: dict[str, Any]) -> dict[str, Any]:
@@ -86,7 +67,7 @@ def _run_eval(
     results = eval_booking_expected_search(
         make_run(turn_outputs),
         make_example(turns),
-        cfg=cfg or _make_cfg(),
+        cfg=cfg or make_cfg(),
     )
     return {r["key"]: r for r in results}
 
@@ -253,7 +234,7 @@ class TestEvalBookingExpectedSearch:
         results = _run_eval(
             [_search_turn({}) for _ in turns],
             turns,
-            cfg=_make_cfg(search_filter_failures_max=1),
+            cfg=make_cfg(search_filter_failures_max=1),
         )
         failures = json.loads(results["booking_expected_search_failures"]["value"])
         assert len(failures) == 1

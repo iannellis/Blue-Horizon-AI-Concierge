@@ -8,39 +8,14 @@ entry's ``parsed_query["items"]``, each item's own catalog filters.
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from eval.evaluators._info_filters import eval_info_expected_filters
-from tests.eval.evaluators._builders import make_example, make_run
+from tests.eval.evaluators._builders import make_cfg, make_example, make_run
 
 if TYPE_CHECKING:
 
     from eval.experiment.config import EvalConfig
-
-def _make_cfg(
-    *,
-    info_filter_failures_max: int = 50,
-    json_value_max: int = 10_000,
-) -> EvalConfig:
-    """Build a minimal cfg-like object for testing.
-
-    Args:
-        info_filter_failures_max: Maximum failure entries to keep.
-        json_value_max: Maximum JSON string length.
-
-    Returns:
-        EvalConfig: A `SimpleNamespace` with an `evaluator_limits` attribute,
-        cast to `EvalConfig` since `eval_info_expected_filters` only ever
-        reads that attribute.
-
-    """
-    limits = SimpleNamespace(
-        info_filter_failures_max=info_filter_failures_max,
-        json_value_max=json_value_max,
-    )
-    return cast("EvalConfig", SimpleNamespace(evaluator_limits=limits))
-
 
 def _parser_entry(*items: dict[str, Any]) -> dict[str, Any]:
     """Build a parser tool-summary entry as EvalCaptureCallback writes it.
@@ -79,7 +54,7 @@ def _scores(
     Args:
         turn_outputs: Per-turn run outputs.
         turns: Per-turn dataset inputs.
-        cfg: Optional config; defaults to `_make_cfg()`.
+        cfg: Optional config; defaults to `make_cfg()`.
 
     Returns:
         Mapping from metric key to the result's score, or value when it has
@@ -89,7 +64,7 @@ def _scores(
     results = eval_info_expected_filters(
         make_run(turn_outputs),
         make_example(turns),
-        cfg=cfg or _make_cfg(),
+        cfg=cfg or make_cfg(),
     )
     return {r["key"]: r.get("score", r.get("value")) for r in results}
 
@@ -236,6 +211,6 @@ class TestEvalInfoExpectedFilters:
                 {"user": "spa?", "expected_filters": [{"max_price": 1}]}
                 for _ in range(3)
             ],
-            cfg=_make_cfg(info_filter_failures_max=1),
+            cfg=make_cfg(info_filter_failures_max=1),
         )
         assert len(json.loads(scores["info_expected_filters_failures"])) == 1

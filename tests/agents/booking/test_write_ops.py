@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -18,8 +17,11 @@ import pytest
 from psycopg.rows import dict_row
 
 from blue_horizon.agents.booking import queries, write_ops
-from tests.agents.booking.conftest import (
+from tests.agents.booking._db import (
     cancel_hand_inserted_booking,
+    cancel_whole_booking,
+    committed_booking,
+    find_available_block,
     first_customer_ids,
     insert_booking_room,
     small_pool,
@@ -27,112 +29,10 @@ from tests.agents.booking.conftest import (
 from tests.selector_loop import run_on_selector_loop
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
 
     from psycopg_pool import AsyncConnectionPool
 
 pytestmark = pytest.mark.db_integration
-
-
-_SEARCH_CANDIDATE_ROOMS = 60
-# The seeded `room_availability` dataset spans a fixed, roughly year-long
-# window that is not anchored to the real-world current date, so searches
-# scan the whole span rather than starting from `dt.date.today()`.
-_SEARCH_WINDOW_DAYS = 366
-
-
-async def _find_available_block(
-    pool: AsyncConnectionPool[Any],
-    *,
-    nights: int,
-    not_before: dt.date | None = None,
-) -> tuple[write_ops.RoomRequest, Decimal]:
-    """Find a room and a contiguous block of currently-bookable nights.
-
-    Args:
-        pool: Read-write booking database pool.
-        nights: Number of consecutive nights required.
-        not_before: Earliest acceptable check-in date. Defaults to the
-            earliest date in `room_availability`.
-
-    Returns:
-        tuple: A `RoomRequest` for the found block, and the total price of
-        those nights at the time of the search.
-
-    Raises:
-        RuntimeError: If no qualifying block is found among the candidates
-        searched, meaning the shared branch is unusually fully booked.
-
-    """
-    async with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        if not_before is None:
-            await cur.execute("SELECT MIN(date) AS earliest FROM room_availability")
-            not_before = (await cur.fetchone())["earliest"]
-
-        await cur.execute(
-            "SELECT room_id, room_number FROM rooms ORDER BY room_number LIMIT %s",
-            (_SEARCH_CANDIDATE_ROOMS,),
-        )
-        candidates = await cur.fetchall()
-
-        for candidate in candidates:
-            await cur.execute(
-                """
-                SELECT date, status, price FROM room_availability
-                WHERE room_id = %s AND date >= %s
-                ORDER BY date LIMIT %s
-                """,
-                (candidate["room_id"], not_before, _SEARCH_WINDOW_DAYS),
-            )
-            rows = await cur.fetchall()
-            block = _first_contiguous_free_block(rows, nights=nights)
-            if block is not None:
-                check_in, check_out, total = block
-                return (
-                    write_ops.RoomRequest(
-                        room_id=candidate["room_id"],
-                        room_number=candidate["room_number"],
-                        check_in=check_in,
-                        check_out=check_out,
-                    ),
-                    total,
-                )
-
-    msg = (
-        f"No {nights}-night available block found among the first "
-        f"{_SEARCH_CANDIDATE_ROOMS} rooms; the shared branch may need a reset."
-    )
-    raise RuntimeError(msg)
-
-
-def _first_contiguous_free_block(
-    rows: list[dict[str, Any]], *, nights: int,
-) -> tuple[dt.date, dt.date, Decimal] | None:
-    """Find the first run of `nights` consecutive, bookable rows.
-
-    Args:
-        rows: Availability rows for one room, ordered by date.
-        nights: Run length required.
-
-    Returns:
-        `(check_in, check_out, total_price)` for the first qualifying run,
-        or `None` if no run of that length is bookable.
-
-    """
-    run: list[dict[str, Any]] = []
-    for row in rows:
-        is_bookable = row["status"] == "Available" and row["price"] is not None
-        continues_run = run and row["date"] == run[-1]["date"] + dt.timedelta(days=1)
-        if is_bookable and (not run or continues_run):
-            run.append(row)
-        elif is_bookable:
-            run = [row]
-        else:
-            run = []
-        if len(run) == nights:
-            total = sum((r["price"] for r in run), Decimal("0.00"))
-            return run[0]["date"], run[-1]["date"] + dt.timedelta(days=1), total
-    return None
 
 
 async def _total_for(
@@ -151,66 +51,6 @@ async def _total_for(
     priced = await write_ops.price_rooms(pool, rooms)
     return sum((stay.total_amount for stay in priced), Decimal("0.00"))
 
-
-@asynccontextmanager
-async def _committed(
-    pool: AsyncConnectionPool[Any],
-    *,
-    customer_id: int,
-    rooms: list[write_ops.RoomRequest],
-    expected_total: Decimal,
-    room_night_limit: write_ops.RoomNightLimit | None = None,
-) -> AsyncIterator[write_ops.CommitResult]:
-    """Commit a booking, yield its receipt, and cancel it on exit even on error.
-
-    Args:
-        pool: Read-write booking database pool.
-        customer_id: Guest booking the rooms.
-        rooms: Room, date-range requests to book.
-        expected_total: Total the commit must match.
-        room_night_limit: Optional per-guest limit the commit enforces.
-
-    Yields:
-        write_ops.CommitResult: The commit's receipt.
-
-    """
-    result = await write_ops.commit_booking(
-        pool,
-        customer_id=customer_id,
-        rooms=rooms,
-        expected_total=expected_total,
-        room_night_limit=room_night_limit,
-    )
-    try:
-        yield result
-    finally:
-        await _cancel_whole_booking(
-            pool, customer_id=customer_id, booking_id=result.booking_id,
-        )
-
-
-async def _cancel_whole_booking(
-    pool: AsyncConnectionPool[Any], *, customer_id: int, booking_id: int,
-) -> write_ops.CancelResult:
-    """Cancel every remaining room-stay, expecting the booking's current total.
-
-    Args:
-        pool: Read-write booking database pool.
-        customer_id: Owner of the booking.
-        booking_id: Booking to cancel.
-
-    Returns:
-        write_ops.CancelResult: The cancellation's result.
-
-    """
-    bookings = await queries.list_bookings(pool, customer_id=customer_id)
-    held = next(b for b in bookings if b.booking_id == booking_id)
-    return await write_ops.cancel_booking(
-        pool,
-        customer_id=customer_id,
-        booking_id=booking_id,
-        expected_total=held.total_amount,
-    )
 
 
 async def _first_booking_room_id(
@@ -322,9 +162,9 @@ class TestCommitBooking:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                request, expected_total = await _find_available_block(pool, nights=2)
+                request, expected_total = await find_available_block(pool, nights=2)
 
-                async with _committed(
+                async with committed_booking(
                     pool,
                     customer_id=customer_id,
                     rooms=[request],
@@ -348,7 +188,7 @@ class TestCommitBooking:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 first_customer, second_customer = await first_customer_ids(pool, 2)
-                request, total = await _find_available_block(pool, nights=1)
+                request, total = await find_available_block(pool, nights=1)
 
                 async def _active_count(customer_id: int) -> int:
                     bookings = await queries.list_bookings(
@@ -359,7 +199,7 @@ class TestCommitBooking:
                 first_before = await _active_count(first_customer)
                 second_before = await _active_count(second_customer)
 
-                async with _committed(
+                async with committed_booking(
                     pool,
                     customer_id=first_customer,
                     rooms=[request],
@@ -383,16 +223,16 @@ class TestCommitBooking:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                good_request, good_total = await _find_available_block(
+                good_request, good_total = await find_available_block(
                     pool, nights=1,
                 )
-                bad_request, bad_total = await _find_available_block(
+                bad_request, bad_total = await find_available_block(
                     pool,
                     nights=1,
                     not_before=good_request.check_in + dt.timedelta(days=1),
                 )
                 # Book the bad night first so the multi-room commit sees it taken.
-                async with _committed(
+                async with committed_booking(
                     pool,
                     customer_id=customer_id,
                     rooms=[bad_request],
@@ -423,7 +263,7 @@ class TestCommitBooking:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                request, total = await _find_available_block(pool, nights=1)
+                request, total = await find_available_block(pool, nights=1)
                 before = await queries.list_bookings(pool, customer_id=customer_id)
 
                 with pytest.raises(write_ops.PricingMismatchError) as caught:
@@ -458,8 +298,8 @@ class TestCancelBooking:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                request, total = await _find_available_block(pool, nights=1)
-                async with _committed(
+                request, total = await find_available_block(pool, nights=1)
+                async with committed_booking(
                     pool,
                     customer_id=customer_id,
                     rooms=[request],
@@ -487,7 +327,7 @@ class TestCancelBooking:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                request, expected_total = await _find_available_block(pool, nights=2)
+                request, expected_total = await find_available_block(pool, nights=2)
                 committed = await write_ops.commit_booking(
                     pool,
                     customer_id=customer_id,
@@ -495,7 +335,7 @@ class TestCancelBooking:
                     expected_total=expected_total,
                 )
 
-                result = await _cancel_whole_booking(
+                result = await cancel_whole_booking(
                     pool, customer_id=customer_id, booking_id=committed.booking_id,
                 )
 
@@ -515,8 +355,8 @@ class TestCancelBooking:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                request, total = await _find_available_block(pool, nights=4)
-                async with _committed(
+                request, total = await find_available_block(pool, nights=4)
+                async with committed_booking(
                     pool,
                     customer_id=customer_id,
                     rooms=[request],
@@ -547,8 +387,8 @@ class TestCancelBooking:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                request, total = await _find_available_block(pool, nights=3)
-                async with _committed(
+                request, total = await find_available_block(pool, nights=3)
+                async with committed_booking(
                     pool,
                     customer_id=customer_id,
                     rooms=[request],
@@ -596,8 +436,8 @@ class TestCancelBooking:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                request, total = await _find_available_block(pool, nights=3)
-                async with _committed(
+                request, total = await find_available_block(pool, nights=3)
+                async with committed_booking(
                     pool,
                     customer_id=customer_id,
                     rooms=[request],
@@ -644,8 +484,8 @@ class TestCancelBooking:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 owner_id, other_id = await first_customer_ids(pool, 2)
-                request, total = await _find_available_block(pool, nights=1)
-                async with _committed(
+                request, total = await find_available_block(pool, nights=1)
+                async with committed_booking(
                     pool,
                     customer_id=owner_id,
                     rooms=[request],
@@ -689,13 +529,13 @@ class TestModifyBooking:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                old_request, old_total = await _find_available_block(pool, nights=2)
-                new_request, new_total = await _find_available_block(
+                old_request, old_total = await find_available_block(pool, nights=2)
+                new_request, new_total = await find_available_block(
                     pool,
                     nights=2,
                     not_before=old_request.check_out + dt.timedelta(days=30),
                 )
-                async with _committed(
+                async with committed_booking(
                     pool,
                     customer_id=customer_id,
                     rooms=[old_request],
@@ -742,7 +582,7 @@ class TestPriceModificationRoom:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                original, _ = await _find_available_block(pool, nights=4)
+                original, _ = await find_available_block(pool, nights=4)
                 # Book only the first half so the extension has free nights.
                 held = write_ops.RoomRequest(
                     room_id=original.room_id,
@@ -750,7 +590,7 @@ class TestPriceModificationRoom:
                     check_in=original.check_in,
                     check_out=original.check_in + dt.timedelta(days=2),
                 )
-                async with _committed(
+                async with committed_booking(
                     pool,
                     customer_id=customer_id,
                     rooms=[held],
@@ -776,7 +616,7 @@ class TestPriceModificationRoom:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 first_customer, second_customer = await first_customer_ids(pool, 2)
-                original, _ = await _find_available_block(pool, nights=4)
+                original, _ = await find_available_block(pool, nights=4)
                 held = write_ops.RoomRequest(
                     room_id=original.room_id,
                     room_number=original.room_number,
@@ -791,13 +631,13 @@ class TestPriceModificationRoom:
                     check_out=original.check_out,
                 )
                 async with (
-                    _committed(
+                    committed_booking(
                         pool,
                         customer_id=first_customer,
                         rooms=[held],
                         expected_total=await _total_for(pool, [held]),
                     ),
-                    _committed(
+                    committed_booking(
                         pool,
                         customer_id=second_customer,
                         rooms=[blocker],
@@ -830,7 +670,7 @@ class TestCommitBookingConstraintTranslation:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 first_customer, second_customer = await first_customer_ids(pool, 2)
-                request, total = await _find_available_block(pool, nights=1)
+                request, total = await find_available_block(pool, nights=1)
 
                 # Record the night in `booking_rooms` only, leaving
                 # `room_availability` saying it is free.
@@ -900,7 +740,7 @@ class TestRoomNightLimit:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                request, total = await _find_available_block(pool, nights=2)
+                request, total = await find_available_block(pool, nights=2)
                 limit = await self._limit_with_headroom(pool, customer_id, 1)
 
                 with pytest.raises(write_ops.BookingLimitError):
@@ -935,17 +775,17 @@ class TestRoomNightLimit:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                first_request, first_total = await _find_available_block(
+                first_request, first_total = await find_available_block(
                     pool, nights=2,
                 )
-                second_request, second_total = await _find_available_block(
+                second_request, second_total = await find_available_block(
                     pool,
                     nights=2,
                     not_before=first_request.check_out + dt.timedelta(days=30),
                 )
                 limit = await self._limit_with_headroom(pool, customer_id, 3)
 
-                async with _committed(
+                async with committed_booking(
                     pool,
                     customer_id=customer_id,
                     rooms=[first_request],
@@ -969,10 +809,10 @@ class TestRoomNightLimit:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                first_request, first_total = await _find_available_block(
+                first_request, first_total = await find_available_block(
                     pool, nights=2,
                 )
-                second_request, second_total = await _find_available_block(
+                second_request, second_total = await find_available_block(
                     pool,
                     nights=2,
                     not_before=first_request.check_out + dt.timedelta(days=30),
@@ -1007,7 +847,7 @@ class TestRoomNightLimit:
                     assert len(refused) == 1
                 finally:
                     for result in committed:
-                        await _cancel_whole_booking(
+                        await cancel_whole_booking(
                             pool, customer_id=customer_id, booking_id=result.booking_id,
                         )
 
@@ -1021,20 +861,20 @@ class TestRoomNightLimit:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 (customer_id,) = await first_customer_ids(pool)
-                old_request, old_total = await _find_available_block(pool, nights=2)
-                same_length, same_total = await _find_available_block(
+                old_request, old_total = await find_available_block(pool, nights=2)
+                same_length, same_total = await find_available_block(
                     pool,
                     nights=2,
                     not_before=old_request.check_out + dt.timedelta(days=30),
                 )
-                longer, longer_total = await _find_available_block(
+                longer, longer_total = await find_available_block(
                     pool,
                     nights=3,
                     not_before=same_length.check_out + dt.timedelta(days=30),
                 )
                 limit = await self._limit_with_headroom(pool, customer_id, 2)
 
-                async with _committed(
+                async with committed_booking(
                     pool,
                     customer_id=customer_id,
                     rooms=[old_request],
@@ -1087,8 +927,8 @@ class TestLockOrder:
             async with small_pool(rw_db_url) as pool:
                 first_guest, second_guest = await first_customer_ids(pool, 2)
                 for _ in range(self._ROUNDS):
-                    room_a, total_a = await _find_available_block(pool, nights=1)
-                    room_b, total_b = await _find_available_block(
+                    room_a, total_a = await find_available_block(pool, nights=1)
+                    room_b, total_b = await find_available_block(
                         pool,
                         nights=1,
                         not_before=room_a.check_out + dt.timedelta(days=1),
@@ -1118,7 +958,7 @@ class TestLockOrder:
                             (first_guest, second_guest), outcomes, strict=True,
                         ):
                             if isinstance(outcome, write_ops.CommitResult):
-                                await _cancel_whole_booking(
+                                await cancel_whole_booking(
                                     pool,
                                     customer_id=guest,
                                     booking_id=outcome.booking_id,
@@ -1136,20 +976,20 @@ class TestLockOrder:
         async def _run() -> None:
             async with small_pool(rw_db_url) as pool:
                 first_guest, second_guest = await first_customer_ids(pool, 2)
-                room_a, total_a = await _find_available_block(pool, nights=1)
-                room_b, total_b = await _find_available_block(
+                room_a, total_a = await find_available_block(pool, nights=1)
+                room_b, total_b = await find_available_block(
                     pool,
                     nights=1,
                     not_before=room_a.check_out + dt.timedelta(days=1),
                 )
                 async with (
-                    _committed(
+                    committed_booking(
                         pool,
                         customer_id=first_guest,
                         rooms=[room_a],
                         expected_total=total_a,
                     ) as first,
-                    _committed(
+                    committed_booking(
                         pool,
                         customer_id=second_guest,
                         rooms=[room_b],

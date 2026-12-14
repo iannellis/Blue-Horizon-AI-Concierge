@@ -13,24 +13,7 @@ import json
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from blue_horizon.agents.booking.factory import database_unavailable_this_turn
-
-
-def _search_result(error_kind: str | None) -> ToolMessage:
-    """Build a `search_rooms` tool message as the agent's tool node records it.
-
-    Args:
-        error_kind: The result's `error_kind`, or None for a successful query.
-
-    Returns:
-        ToolMessage: The tool result, its content encoded as JSON.
-
-    """
-    payload: dict[str, object] = {"status": "ok", "rows": [], "rowcount": 0}
-    if error_kind is not None:
-        payload = {"status": "error", "error": "failed", "error_kind": error_kind}
-    return ToolMessage(
-        content=json.dumps(payload), name="search_rooms", tool_call_id="call-1",
-    )
+from tests.agents._messages import search_result
 
 
 class TestDatabaseUnavailableThisTurn:
@@ -40,7 +23,7 @@ class TestDatabaseUnavailableThisTurn:
         """An unreachable database this turn is detected."""
         messages = [
             HumanMessage(content="Any suites free?"),
-            _search_result("unavailable"),
+            search_result("unavailable"),
             AIMessage(content="Please try again shortly."),
         ]
         assert database_unavailable_this_turn(messages)
@@ -49,8 +32,8 @@ class TestDatabaseUnavailableThisTurn:
         """A query error the model can rewrite is not reported as an outage."""
         messages = [
             HumanMessage(content="Any suites free?"),
-            _search_result("unexpected"),
-            _search_result(None),
+            search_result("unexpected"),
+            search_result(None),
             AIMessage(content="Suite 901 is free."),
         ]
         assert not database_unavailable_this_turn(messages)
@@ -59,10 +42,10 @@ class TestDatabaseUnavailableThisTurn:
         """An outage before the latest guest message belongs to an earlier turn."""
         messages = [
             HumanMessage(content="Any suites free?"),
-            _search_result("unavailable"),
+            search_result("unavailable"),
             AIMessage(content="Unavailable."),
             HumanMessage(content="How about now?"),
-            _search_result(None),
+            search_result(None),
             AIMessage(content="Suite 901 is free."),
         ]
         assert not database_unavailable_this_turn(messages)

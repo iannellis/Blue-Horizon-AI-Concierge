@@ -22,7 +22,7 @@ import pytest
 from psycopg.rows import dict_row
 
 from blue_horizon.agents.booking import queries, serialization, write_ops
-from tests.agents.booking.conftest import first_customer_ids, small_pool
+from tests.agents.booking._db import first_customer_ids, small_pool
 from tests.selector_loop import SELECTOR_LOOP, run_on_selector_loop
 
 if TYPE_CHECKING:

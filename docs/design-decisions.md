@@ -1903,3 +1903,23 @@ dispatch the stress test and the full eval, which spend real API money. A Worker
 encrypted and cannot be read back, while a hosted cron service stores the token as a
 plain request header. The healthcheck ping still catches the trigger stopping, now from an
 expired token or a removed Worker rather than GitHub's 60-day inactivity rule.
+
+### The year rule names the window instead of a month-day cutoff
+
+Rendering the year rule from the window
+([above](#the-out-of-range-refusal-names-the-dates-to-retry)) had turned it into "a
+check-in or a single night from January 4 onward is in 2025, and one before January 4 is
+in 2026", followed by a worked check-out example. Read quickly, it puts both years next
+to a February date, and the agent kept searching February dates in 2026 first. The tool's
+named-dates retry always recovered, but each slip cost a call and a `booking_tool_errors`
+point: three of the 255 cases in a full run on 2026-12-14.
+
+**The rule now says a date without a year means its one occurrence between the first and
+last night,** keeps "never ask which year", and says a check-out without a year is the
+first such date after the check-in. It is close to the wording replaced when the
+clarifying question was forbidden, which had failed by asking, not by picking the wrong
+year. Five alternating runs of each wording over the 13 `missing_year` cases plus
+`case_0225` (70 cases each) gave 8 wrong-year first tries with the old wording and 0 with
+the new (one-sided Fisher p = 0.003). Neither wording asked which year, missed an
+expected outcome, or misrouted a turn, and the explicit 2027 request in `case_0242` was
+refused every time under both.

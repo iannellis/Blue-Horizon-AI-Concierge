@@ -29,7 +29,7 @@ from eval.experiment.results.latency import (
 from eval.experiment.results.rows import iter_result_rows
 
 _DEFAULT_BASELINE = (
-    Path(__file__).parent / "baselines" / "hotel_agent_eval_smoke_baseline.json"
+    Path(__file__).parents[1] / "baselines" / "hotel_agent_eval_smoke_baseline.json"
 )
 
 

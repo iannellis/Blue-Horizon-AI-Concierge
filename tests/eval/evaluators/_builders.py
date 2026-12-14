@@ -42,24 +42,20 @@ def make_example(turns: list[dict[str, Any]]) -> Example:
     return cast("Example", SimpleNamespace(inputs={"turns": turns}))
 
 
-def make_cfg(  # noqa: PLR0913
+def make_cfg(
     *,
-    json_value_max: int = 10_000,
     tripwire_hits_max: int = 100,
     info_filter_failures_max: int = 50,
     search_filter_failures_max: int = 50,
-    reference_chars: int = 2_000,
-    judge_model: str = "m",
 ) -> EvalConfig:
     """Build a minimal cfg-like object holding the fields the evaluators read.
 
+    Only the caps a test lowers to exercise truncation are parameters.
+
     Args:
-        json_value_max: Maximum JSON string length.
         tripwire_hits_max: Maximum number of tripwire hits to capture.
         info_filter_failures_max: Maximum info filter failure entries to keep.
         search_filter_failures_max: Maximum search filter failure entries to keep.
-        reference_chars: Maximum reference string length.
-        judge_model: Judge model name.
 
     Returns:
         EvalConfig: A `SimpleNamespace` with `evaluator_limits`, `ragas` and
@@ -68,13 +64,13 @@ def make_cfg(  # noqa: PLR0913
 
     """
     limits = SimpleNamespace(
-        json_value_max=json_value_max,
+        json_value_max=10_000,
         tripwire_hits_max=tripwire_hits_max,
         info_filter_failures_max=info_filter_failures_max,
         search_filter_failures_max=search_filter_failures_max,
     )
-    ragas = SimpleNamespace(reference_chars=reference_chars)
-    judge = SimpleNamespace(model=judge_model)
+    ragas = SimpleNamespace(reference_chars=2_000)
+    judge = SimpleNamespace(model="m")
     return cast(
         "EvalConfig",
         SimpleNamespace(evaluator_limits=limits, ragas=ragas, judge=judge),

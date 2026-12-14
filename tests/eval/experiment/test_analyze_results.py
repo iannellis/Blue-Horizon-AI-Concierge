@@ -57,7 +57,7 @@ class TestDetectProblems:
         assert analyze_results.detect_problems(metrics) == []
 
     def test_judge_quality_below_four_is_flagged(self) -> None:
-        """Quality under 4.0 is flagged; exactly 4.0 is not."""
+        """Quality under 4.0 is flagged."""
         low = {"judge_consumer_quality": _score(3.9)}
 
         assert analyze_results.detect_problems(low) == [

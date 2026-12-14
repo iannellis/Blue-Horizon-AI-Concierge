@@ -29,7 +29,6 @@ from tests.agents.booking._db import (
 from tests.selector_loop import run_on_selector_loop
 
 if TYPE_CHECKING:
-
     from psycopg_pool import AsyncConnectionPool
 
 pytestmark = pytest.mark.db_integration

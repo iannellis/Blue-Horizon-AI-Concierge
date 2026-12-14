@@ -214,7 +214,7 @@ regardless of what the agent did. The check could never have gone red.
 
 The rewritten check was trusted only after being confirmed to go red against a
 hand-inserted overlapping pair. That verification is now a permanent regression test in
-[`tests/booking/test_db_invariants.py`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/tests/booking/test_db_invariants.py),
+[`tests/agents/booking/test_db_invariants.py`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/tests/agents/booking/test_db_invariants.py),
 which today tests the constraint's own refusal directly, since a hand-inserted
 overlapping pair can no longer even be inserted. See
 [the pre-constraint version](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/e67fb9b33279219a0d4b6b8fc8a85bbb92733dfa/tests/booking/test_db_invariants.py)

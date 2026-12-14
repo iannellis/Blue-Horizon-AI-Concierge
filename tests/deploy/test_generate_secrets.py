@@ -5,7 +5,7 @@ isolation.  main() is tested by patching Path.home() to a temporary directory
 so no real ~/.streamlit/secrets.toml is written during the test run.
 """
 
-# ruff: noqa: S101, S105, S107
+# ruff: noqa: S105, S107
 
 import hashlib
 import pathlib

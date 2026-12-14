@@ -5,7 +5,7 @@ into the asyncio tasks a LangGraph turn runs in, `configure_logging`'s
 idempotence, and the Axiom shipping path. None of this touches the network:
 the OTLP exporter is replaced by a fake that records what it is sent.
 """
-# ruff: noqa: S101, SLF001
+# ruff: noqa: SLF001
 
 from __future__ import annotations
 

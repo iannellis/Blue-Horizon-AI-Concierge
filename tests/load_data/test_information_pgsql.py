@@ -4,9 +4,8 @@ These tests stay pure with respect to PostgreSQL and embeddings. They cover
 schema validation, record building, and the embedded text layout.
 """
 
-# ruff: noqa: S101
 
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pandas as pd
 import pytest
@@ -23,6 +22,9 @@ from blue_horizon.load_data.information_pgsql import (
     get_faq_docs,
     load_dataframe,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def _amenities_row(**overrides: object) -> dict[str, list[object]]:

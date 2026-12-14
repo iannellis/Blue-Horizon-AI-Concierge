@@ -1,12 +1,14 @@
 """Tests for blue_horizon/agents/_llm.py."""
 
-# ruff: noqa: S101
+from typing import TYPE_CHECKING
 
-import pytest
 from langchain_core.messages import HumanMessage
 
 from blue_horizon.agents._llm import build_chat_model
 from blue_horizon.config import LlmConfig
+
+if TYPE_CHECKING:
+    import pytest
 
 _MAX_OUTPUT_TOKENS = 8000
 

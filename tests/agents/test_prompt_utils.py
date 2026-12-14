@@ -1,7 +1,5 @@
 """Tests for blue_horizon/agents/prompt_utils.py."""
 
-# ruff: noqa: S101
-
 from blue_horizon.agents.prompt_utils import prompt_resource_path
 
 

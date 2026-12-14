@@ -1,6 +1,6 @@
 """The MCP server's own wiring, against a real database.
 
-The search, its retry, and the read-only probe are tested in `tests/booking/`.
+The search, its retry, and the read-only probe are tested in `tests/agents/booking/`.
 These tests cover what only `mcp_server/mcp_booking.py` decides: that it
 exposes `search_rooms` and nothing else, that the room count caps a request,
 that a failed search returns the server's own message, and that startup
@@ -11,8 +11,6 @@ imported inside a fixture rather than at the top of this file: a skipped run
 then never touches the database. Run with the `_EVAL` variables set so
 `tests/conftest.py` points it at the Development branch, never Production.
 """
-
-# ruff: noqa: S101
 
 from __future__ import annotations
 

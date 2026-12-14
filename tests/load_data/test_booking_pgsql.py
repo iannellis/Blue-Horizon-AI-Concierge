@@ -1,7 +1,5 @@
 """Tests for the booking PostgreSQL loader helpers."""
 
-# ruff: noqa: S101
-
 from __future__ import annotations
 
 import datetime as dt

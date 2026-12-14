@@ -605,7 +605,7 @@ class AppConfig(BaseSettings):
             never run the root-DB data loaders). Deliberately not named
             ``PGSQL_ROOT_DB_URL``: that name is reserved for whatever branch
             a `db_integration` test run targets (see
-            `tests/booking/test_db_invariants.py`'s `root_db_url` fixture),
+            `tests/agents/booking/test_db_invariants.py`'s `root_db_url` fixture),
             which must never be the Parent branch.
         pgsql_rw_db_url: PostgreSQL connection URL from environment
             (``PGSQL_RW_DB_URL``) for branch DB, authenticated as the

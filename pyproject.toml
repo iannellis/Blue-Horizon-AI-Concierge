@@ -87,6 +87,10 @@ ignore = [
     "D213",
 ]
 
+[tool.ruff.lint.per-file-ignores]
+# pytest rewrites asserts; they are how tests check.
+"tests/**" = ["S101"]
+
 [tool.pytest.ini_options]
 markers = [
     "db_integration: needs a real Postgres reachable via PGSQL_RW_DB_URL/PGSQL_RO_DB_URL with the bh_agent_rw/bh_agent_ro roles granted (see blue_horizon/load_data/regrant_booking_agent_role.sql); tests/api/test_app.py additionally needs OPENAI_API_KEY to start the real app. Excluded from the default run; see .github/workflows/ci.yml's db-integration-tests job.",

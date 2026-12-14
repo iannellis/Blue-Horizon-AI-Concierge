@@ -326,7 +326,7 @@ def is_transient_conn_error(exc: BaseException) -> bool:
     project's per-checkout `pool.timeout_s`), so the checkout's own
     wait simply times out and raises `PoolTimeout` first. Confirmed
     empirically against `psycopg_pool` 3.3.1 in
-    `tests/booking/test_resources.py`; unconditionally treating
+    `tests/agents/booking/test_resources.py`; unconditionally treating
     `PoolTimeout` as transient below therefore already covers the
     wake-up case, and no connect-side message pattern needs adding here.
 

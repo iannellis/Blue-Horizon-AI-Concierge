@@ -1,0 +1,255 @@
+"""Tests for `BookingSqlResources.search_rooms` retry and error classification.
+
+The read pool is a fake replaying scripted outcomes, except the final class,
+which drives a real `AsyncConnectionPool` that can never connect.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from unittest.mock import MagicMock
+
+import psycopg
+import pytest
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
+
+from blue_horizon.agents.booking.resources import BookingSqlResources
+from blue_horizon.agents.booking.search import build_search_args_model
+from blue_horizon.config import DbRetryConfig, load_app_config
+from tests.agents.booking._fake_pools import (
+    empty_result_connection_cm,
+    failing_connection_cm,
+)
+from tests.agents.booking._search_fixtures import (
+    DEFAULT_RESULTS,
+    MAX_RESULTS,
+    MAX_ROOM_NUMBERS,
+    make_rooms_metadata,
+)
+
+_PACKAGED = load_app_config().booking
+# Fast retries, so the exhaustion tests do not sleep.
+_BOOKING_CONFIG = _PACKAGED.model_copy(update={"db": _PACKAGED.db.model_copy(update={
+    "retry": DbRetryConfig(max_transient_retries=2, transient_retry_backoff_s=0.001),
+})})
+
+_RESOURCES_LOGGER = "blue_horizon.agents.booking.search_runner"
+_SEARCH_ARGS = build_search_args_model(
+    make_rooms_metadata(),
+    max_room_numbers=MAX_ROOM_NUMBERS,
+    default_results=DEFAULT_RESULTS,
+    max_results=MAX_RESULTS,
+).model_validate({"view_types": ["Ocean View"]})
+
+
+def _make_resources() -> BookingSqlResources:
+    """Build a `BookingSqlResources` with no DB access performed yet.
+
+    `__init__` only stores config and resolves the prompt resource path (pure
+    string joining, no filesystem access), so this is safe to call directly
+    in a unit test. The pool is attached separately by each test.
+
+    Returns:
+        A `BookingSqlResources` instance with `pool` still `None`.
+
+    """
+    return BookingSqlResources(
+        config=_BOOKING_CONFIG,
+        pgsql_ro_db_url="postgresql://example/ro",
+        pgsql_rw_db_url="postgresql://example/rw",
+    )
+
+
+def _fake_pool_with_outcomes(outcomes: list[BaseException | None]) -> MagicMock:
+    """Build a fake read pool whose successive `.connection()` calls replay outcomes.
+
+    Args:
+        outcomes: One entry per expected `search_rooms` attempt, consumed in
+            order. `None` means the attempt succeeds with zero rows; an
+            exception instance means that attempt's checkout raises it.
+
+    Returns:
+        A mock pool. Its `connection` mock's `call_count` is the number of
+        checkout attempts actually made, for asserting retry counts.
+
+    """
+    remaining = list(outcomes)
+
+    def _connection(*, timeout: float) -> MagicMock:  # noqa: ARG001
+        outcome = remaining.pop(0)
+        if outcome is None:
+            return empty_result_connection_cm()
+        return failing_connection_cm(outcome)
+
+    pool = MagicMock()
+    pool.connection = MagicMock(side_effect=_connection)
+    return pool
+
+
+# ---------------------------------------------------------------------------
+# Transient connection errors: retried, then classified "unavailable"
+# ---------------------------------------------------------------------------
+
+
+class TestSearchRoomsTransientRetry:
+    """Transient connection errors are retried up to `max_transient_retries`."""
+
+    @pytest.mark.parametrize("failures_before_success", [0, 1, 2])
+    def test_succeeds_after_n_transient_failures(
+        self, failures_before_success: int,
+    ) -> None:
+        """A transient failure on attempts before the last one is absorbed."""
+        outcomes: list[BaseException | None] = [
+            PoolTimeout("couldn't get a connection in time"),
+        ] * failures_before_success
+        outcomes.append(None)
+        resources = _make_resources()
+        resources.pool = _fake_pool_with_outcomes(outcomes)
+
+        result = asyncio.run(resources.search_rooms(_SEARCH_ARGS))
+
+        assert result == {"status": "ok", "matching_count": 0, "rooms": []}
+        assert resources.pool.connection.call_count == failures_before_success + 1
+
+    def test_retries_exhausted_reports_unavailable(self) -> None:
+        """Failing transiently on every attempt exhausts retries as "unavailable"."""
+        max_retries = _BOOKING_CONFIG.db.retry.max_transient_retries
+        outcomes: list[BaseException | None] = [
+            PoolTimeout("couldn't get a connection in time"),
+        ] * (max_retries + 1)
+        resources = _make_resources()
+        resources.pool = _fake_pool_with_outcomes(outcomes)
+
+        result = asyncio.run(resources.search_rooms(_SEARCH_ARGS))
+
+        assert result["status"] == "error"
+        assert result["error_kind"] == "unavailable"
+        assert result["error"].startswith("DATABASE_UNAVAILABLE:")
+        assert resources.pool.connection.call_count == max_retries + 1
+
+    def test_retries_exhausted_logs_one_line_without_traceback(
+        self, caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """An unreachable database logs one warning naming the error, no traceback."""
+        max_retries = _BOOKING_CONFIG.db.retry.max_transient_retries
+        outcomes: list[BaseException | None] = [
+            PoolTimeout("couldn't get a connection in time"),
+        ] * (max_retries + 1)
+        resources = _make_resources()
+        resources.pool = _fake_pool_with_outcomes(outcomes)
+
+        with caplog.at_level(logging.WARNING, logger=_RESOURCES_LOGGER):
+            asyncio.run(resources.search_rooms(_SEARCH_ARGS))
+
+        [record] = [
+            r for r in caplog.records if "after retries" in r.getMessage()
+        ]
+        assert "couldn't get a connection in time" in record.getMessage()
+        assert record.exc_info is None
+        assert isinstance(record.__dict__["duration_ms"], int)
+
+    @pytest.mark.parametrize(
+        ("outcome", "prefix"),
+        [
+            (None, "search_rooms ok"),
+            (
+                psycopg.errors.SyntaxError("syntax error at or near ..."),
+                "search_rooms unexpected",
+            ),
+        ],
+    )
+    def test_statement_that_reached_the_pool_logs_its_duration(
+        self,
+        caplog: pytest.LogCaptureFixture,
+        outcome: BaseException | None,
+        prefix: str,
+    ) -> None:
+        """A search's line carries its duration, as text and as an attribute."""
+        resources = _make_resources()
+        resources.pool = _fake_pool_with_outcomes([outcome])
+
+        with caplog.at_level(logging.INFO, logger=_RESOURCES_LOGGER):
+            asyncio.run(resources.search_rooms(_SEARCH_ARGS))
+
+        [record] = [r for r in caplog.records if r.getMessage().startswith(prefix)]
+        duration_ms = record.__dict__["duration_ms"]
+        assert isinstance(duration_ms, int)
+        assert f"duration_ms={duration_ms}" in record.getMessage()
+
+    def test_database_error_is_unexpected_and_not_retried(self) -> None:
+        """Fixed SQL failing is a bug: one attempt, `unexpected`, no SQL text."""
+        resources = _make_resources()
+        resources.pool = _fake_pool_with_outcomes(
+            [psycopg.errors.UndefinedColumn('column "nope" does not exist')],
+        )
+
+        result = asyncio.run(resources.search_rooms(_SEARCH_ARGS))
+
+        assert result["status"] == "error"
+        assert result["error_kind"] == "unexpected"
+        assert "nope" not in result["error"]
+        assert resources.pool.connection.call_count == 1
+
+
+# ---------------------------------------------------------------------------
+# Cold-start pin: a connect failure surfaces as PoolTimeout, not raw
+# ---------------------------------------------------------------------------
+
+
+class _NeverConnects:
+    """A psycopg-connection-shaped class whose `connect()` always fails.
+
+    Stands in for a Neon compute that has not resumed yet: every attempt to
+    *establish* a connection fails, as opposed to a connection dying after it
+    was already open.
+    """
+
+    @classmethod
+    async def connect(cls, conninfo: str, **kwargs: object) -> object:  # noqa: ARG003
+        """Raise, simulating a compute that refuses every new connection.
+
+        Args:
+            conninfo: Ignored.
+            kwargs: Ignored.
+
+        Raises:
+            ConnectionRefusedError: Unconditionally.
+
+        """
+        msg = "simulated: compute not reachable yet"
+        raise ConnectionRefusedError(msg)
+
+
+class TestConnectFailureSurfacesAsPoolTimeout:
+    """A pool that can never connect raises `PoolTimeout` at checkout.
+
+    `is_transient_conn_error` relies on this to cover the Neon wake-up case.
+    """
+
+    def test_checkout_raises_pool_timeout_not_the_raw_connect_error(self) -> None:
+        """The checkout sees `PoolTimeout`, never the raw connect error."""
+
+        async def _checkout_once() -> None:
+            pool = AsyncConnectionPool(
+                conninfo="postgresql://example/ro",
+                min_size=0,
+                max_size=1,
+                timeout=0.3,
+                max_idle=240.0,
+                check=None,
+                open=False,
+                # _NeverConnects duck-types AsyncConnection's `.connect()`
+                # classmethod at runtime; it isn't a real subclass, which is
+                # the only thing pyright objects to here.
+                connection_class=_NeverConnects,  # pyright: ignore[reportArgumentType]
+            )
+            await pool.open()
+            try:
+                async with pool.connection(timeout=0.3):
+                    pass
+            finally:
+                await pool.close()
+
+        with pytest.raises(PoolTimeout):
+            asyncio.run(_checkout_once())

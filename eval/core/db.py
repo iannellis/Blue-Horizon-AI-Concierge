@@ -30,7 +30,7 @@ only ever find a match if the constraint were dropped, disabled, or
 bypassed by something other than a normal INSERT/UPDATE (e.g. a future
 schema change, or historical rows loaded before the constraint existed).
 Its true-positive path is accordingly no longer exercisable through normal
-agent usage. See `tests/booking/test_db_invariants.py`, which tests the
+agent usage. See `tests/agents/booking/test_db_invariants.py`, which tests the
 constraint's own refusal directly, and separately proves the query would
 still catch a violation by temporarily dropping the constraint inside a
 rolled-back transaction.

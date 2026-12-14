@@ -3,8 +3,6 @@
 Skipped if streamlit (the optional ``ui`` dependency group) is not installed.
 """
 
-# ruff: noqa: S101
-
 import logging
 import sys
 import types

@@ -1,5 +1,4 @@
 """Tests for the shared configuration parsing."""
-# ruff: noqa: S101
 
 import tomllib
 from typing import Any

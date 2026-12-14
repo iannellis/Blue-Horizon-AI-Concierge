@@ -8,7 +8,6 @@ The same mocked orchestrator also covers how `/v1/chat` reports a turn the
 orchestrator says failed or refused as busy, and that a replayed confirm
 writes no second receipt.
 """
-# ruff: noqa: S101
 
 from __future__ import annotations
 

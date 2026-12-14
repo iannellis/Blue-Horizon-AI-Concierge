@@ -1,7 +1,5 @@
 """Tests for blue_horizon/agents/_lifecycle.py."""
 
-# ruff: noqa: S101
-
 import pytest
 
 from blue_horizon.agents._lifecycle import require

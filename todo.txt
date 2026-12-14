@@ -1,3 +1,2 @@
 Sandbox
-MCP
 Eval: recognize time-out turns?

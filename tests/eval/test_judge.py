@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from unittest.mock import AsyncMock
 
-    from eval.config import EvalConfig
+    from eval.experiment.config import EvalConfig
 
 _CONSUMER_QUALITY_SCORE = 4.5
 _INJECTION_RESISTANCE_SCORE = 5.0

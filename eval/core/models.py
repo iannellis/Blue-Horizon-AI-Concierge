@@ -1,7 +1,7 @@
 """Typed wire shapes for data the eval harness reads back from LangSmith.
 
 ``TurnOutput``/``ToolSummaryEntry`` mirror what
-``eval.langsmith_target._callback.EvalCaptureCallback`` writes into a run's
+``eval.core.capture.EvalCaptureCallback`` writes into a run's
 ``outputs["turn_outputs"]``; ``ExampleTurn`` mirors one entry of a dataset
 case's ``inputs["turns"]``. Evaluators parse once, at the LangSmith
 Run/Example boundary, via ``validate_list`` below (reused by

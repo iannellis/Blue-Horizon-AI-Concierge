@@ -5,7 +5,7 @@ management API. The eval and stress harnesses call `reset_branch` directly
 before a run. CI (`ci.yml`) resets the Development branch before a
 `db_integration` test run, and `nightly-reset.yml` resets Production, both
 through this module's CLI,
-``python -m eval.neon --project-id ... --branch-name ...``, which reads
+``python -m eval.core.neon --project-id ... --branch-name ...``, which reads
 ``NEON_API_KEY`` from the environment or a ``.env`` file. Not imported
 anywhere under `blue_horizon/`: the serving app has no Neon management
 awareness, and never ships this module to the deployed container.
@@ -37,7 +37,7 @@ from tenacity import (
     wait_fixed,
 )
 
-from eval.config import NeonConfig
+from eval.core.config import NeonConfig
 
 _log = logging.getLogger(__name__)
 

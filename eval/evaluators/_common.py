@@ -2,18 +2,35 @@
 
 from __future__ import annotations
 
+import logging
 from functools import cache
 from typing import TYPE_CHECKING, cast
 
+from google.genai import errors as genai_errors
 from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel
+from tenacity import (
+    AsyncRetrying,
+    before_sleep_log,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_random_exponential,
+)
 
-from eval._utils import truncate
-from eval.models import ExampleTurn, TurnOutput, validate_list
+from eval.core.models import ExampleTurn, TurnOutput, validate_list
+from eval.core.utils import truncate
 
 if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
     from langsmith.schemas import Example, Run
+
+    from eval.experiment.config import RagasConfig
+
+logger = logging.getLogger(__name__)
+
+# Gemini status codes worth another attempt: rate limiting and server-side
+# failures. Anything else (a bad request, a denied key) fails the same way twice.
+_TRANSIENT_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
 
 def iter_turn_outputs(run: Run) -> list[TurnOutput]:
@@ -25,7 +42,7 @@ def iter_turn_outputs(run: Run) -> list[TurnOutput]:
     Returns:
         List of parsed turn outputs (empty if missing or invalid; a
         malformed entry is dropped individually rather than failing the
-        whole run -- see `eval.models.validate_list`).
+        whole run -- see `eval.core.models.validate_list`).
 
     """
     outputs = run.outputs or {}
@@ -143,3 +160,57 @@ def _get_judge_llm(model: str) -> BaseChatModel:
         model=model,
         temperature=0,
     )
+
+
+def build_gemini_retrying(ragas_cfg: RagasConfig) -> AsyncRetrying:
+    """Build the retry policy applied to every Ragas metric call.
+
+    The wait is randomized so that the concurrent cases that were all refused
+    by the same Gemini overload do not retry in lockstep and trip it again.
+
+    Args:
+        ragas_cfg: Ragas configuration with the retry settings.
+
+    Returns:
+        A template policy. Callers use a copy per call, since one
+        ``AsyncRetrying`` holds the state of the call it is running.
+
+    """
+    return AsyncRetrying(
+        retry=retry_if_exception(_is_transient_gemini_error),
+        stop=stop_after_attempt(ragas_cfg.retry_attempts),
+        wait=wait_random_exponential(
+            multiplier=ragas_cfg.retry_backoff_s,
+            max=ragas_cfg.retry_backoff_max_s,
+        ),
+        before_sleep=before_sleep_log(logger, logging.WARNING),
+        reraise=True,
+    )
+
+
+def _is_transient_gemini_error(exc: BaseException) -> bool:
+    """Report whether an exception chain contains a retryable Gemini error.
+
+    Instructor wraps the SDK's error in its own retry exception, so the chain
+    is walked through ``__cause__`` and ``__context__`` rather than checking
+    only the outermost exception.
+
+    Args:
+        exc: The exception raised by a metric call.
+
+    Returns:
+        True when some exception in the chain is a Gemini ``APIError`` whose
+        status code is in ``_TRANSIENT_STATUS_CODES``.
+
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if (
+            isinstance(current, genai_errors.APIError)
+            and current.code in _TRANSIENT_STATUS_CODES
+        ):
+            return True
+        current = current.__cause__ or current.__context__
+    return False

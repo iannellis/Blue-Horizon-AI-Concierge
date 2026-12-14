@@ -20,11 +20,13 @@ from ragas.metrics.collections.context_precision.util import (
     ContextPrecisionOutput,
 )
 
-from eval.config import RagasConfig
+from eval.core.models import ExampleTurn, TurnOutput
+from eval.evaluators._common import (
+    _is_transient_gemini_error,
+    build_gemini_retrying,
+)
 from eval.evaluators._rag import (
     GeminiEmbedding,
-    _build_retrying,
-    _is_transient_gemini_error,
     _metric_result_to_float,
     _rag_is_eligible_turn,
     _rag_mean_or_comment,
@@ -32,7 +34,7 @@ from eval.evaluators._rag import (
     _rag_score_turn,
 )
 from eval.evaluators._rag_prompts import PartialCoverageContextPrecisionPrompt
-from eval.models import ExampleTurn, TurnOutput
+from eval.experiment.config import RagasConfig
 
 if TYPE_CHECKING:
     from google import genai
@@ -281,7 +283,7 @@ def _no_wait_retrying() -> AsyncRetrying:
         A policy allowing ``RETRY_ATTEMPTS`` attempts and no sleeping.
 
     """
-    return _build_retrying(
+    return build_gemini_retrying(
         RagasConfig(
             turns_max=10,
             contexts_max=20,

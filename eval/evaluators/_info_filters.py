@@ -16,14 +16,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from eval._utils import json_detail_metric, truncate
+from eval.core.utils import json_detail_metric, truncate
 from eval.evaluators._common import get_example_turns, iter_turn_outputs
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
 
-    from eval.config import EvalConfig
-    from eval.models import TurnOutput
+    from eval.core.models import TurnOutput
+    from eval.experiment.config import EvalConfig
 
 # ParsedItem constraint fields (every field but `query`).
 _FILTER_KEYS = (

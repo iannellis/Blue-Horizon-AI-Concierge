@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from eval._utils import json_value
+from eval.core.utils import json_value
 from eval.evaluators._common import get_example_turns, iter_turn_outputs
 
 if TYPE_CHECKING:

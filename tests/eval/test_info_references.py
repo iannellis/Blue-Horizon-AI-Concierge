@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from eval.core.models import TurnOutput
 from eval.evaluators._info_references import (
     _build_reference_candidate_text,
     _normalize_text,
@@ -21,11 +22,10 @@ from eval.evaluators._info_references import (
     eval_info_reference_subset,
     split_reference_snippets,
 )
-from eval.models import TurnOutput
 from tests.eval.conftest import make_example, make_run
 
 if TYPE_CHECKING:
-    from eval.config import EvalConfig
+    from eval.experiment.config import EvalConfig
 
 # ---------------------------------------------------------------------------
 # Helpers for constructing minimal mock objects

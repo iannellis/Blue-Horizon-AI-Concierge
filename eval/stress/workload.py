@@ -17,14 +17,14 @@ from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from blue_horizon.config import load_app_config
-from eval.langsmith_target import EvalCaptureCallback
-from eval.models import (
+from eval.core.capture import EvalCaptureCallback
+from eval.core.models import (
     SEARCH_TOOL,
     ToolSummaryEntry,
     detect_propose_confirm,
     validate_list,
 )
-from eval.orchestration import (
+from eval.core.orchestration import (
     auto_confirm_pending_proposal,
     extract_assistant_text_from_result,
 )
@@ -32,7 +32,7 @@ from eval.stress.models import OperationBuildResult, UserState
 
 if TYPE_CHECKING:
     from blue_horizon.agents.orchestration import OrchestrationManager
-    from eval.config import StressConfig
+    from eval.stress.config import StressConfig
 
 logger = logging.getLogger(__name__)
 

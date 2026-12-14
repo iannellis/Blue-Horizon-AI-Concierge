@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from eval.core.models import ToolSummaryEntry, detect_propose_confirm
 from eval.evaluators import _booking
 from eval.evaluators._booking import (
     ClaimsSuccessPayload,
@@ -33,14 +34,13 @@ from eval.evaluators._booking import (
     _score_outcome_match,
     _score_unbacked_success_claims,
 )
-from eval.models import ToolSummaryEntry, detect_propose_confirm
 from tests.eval.conftest import make_example, make_run
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from unittest.mock import AsyncMock
 
-    from eval.config import EvalConfig
+    from eval.experiment.config import EvalConfig
 
 
 def _make_cfg(*, json_value_max: int = 10_000, judge_model: str = "m") -> EvalConfig:

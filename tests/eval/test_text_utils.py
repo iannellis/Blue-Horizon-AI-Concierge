@@ -1,4 +1,4 @@
-"""Tests for eval/langsmith_target/_text_utils.py secret redaction."""
+"""Tests for the secret redaction in `eval.core.utils`."""
 
 # ruff: noqa: S101
 
@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from eval.langsmith_target._text_utils import _redact_secrets, preview
+from eval.core.utils import _redact_secrets, preview
 
 if TYPE_CHECKING:
     import pytest

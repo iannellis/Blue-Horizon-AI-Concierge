@@ -18,15 +18,15 @@ if TYPE_CHECKING:
 from langchain_core.messages import ToolMessage
 from pydantic import BaseModel, ValidationError
 
-from eval._utils import json_safe
-from eval.langsmith_target._text_utils import (
+from eval.core.models import CONFIRM_TOOL, PROPOSE_ACTIONS, SEARCH_TOOL
+from eval.core.utils import (
     get_tool_name,
     input_keys,
+    json_safe,
     preview,
 )
-from eval.models import CONFIRM_TOOL, PROPOSE_ACTIONS, SEARCH_TOOL
 
-_ROUTE_KEY = "route"  # key from orchestration.py
+ROUTE_KEY = "route"  # graph state key set in blue_horizon.agents.orchestration.factory
 
 
 def _parse_tool_message_content(output: Any) -> Any:  # noqa: ANN401
@@ -192,8 +192,8 @@ class EvalCaptureCallback(AsyncCallbackHandler):
             return
 
         # Capture orchestration router decision.
-        if _ROUTE_KEY in outputs:
-            route_val = outputs.get(_ROUTE_KEY)
+        if ROUTE_KEY in outputs:
+            route_val = outputs.get(ROUTE_KEY)
             if isinstance(route_val, str):
                 self.route_pred = route_val
             return
@@ -558,7 +558,7 @@ class EvalCaptureCallback(AsyncCallbackHandler):
         than folded into `assistant_text`: in the real app this receipt is a
         distinct, app-authored chat message that appears *after* the
         assistant's own turn (see
-        `eval.orchestration.auto_confirm_pending_proposal`), never something
+        `eval.core.orchestration.auto_confirm_pending_proposal`), never something
         the model itself said or could have referenced.
 
         Args:

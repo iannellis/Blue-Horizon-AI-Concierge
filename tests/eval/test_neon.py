@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx2
 import pytest
 
-from eval.config import NeonConfig
-from eval.neon import (
+from eval.core.config import NeonConfig
+from eval.core.neon import (
     _find_branch,
     _restore_branch,
     _wait_for_operation,
@@ -175,7 +175,7 @@ class TestRestoreBranch:
     def test_retries_on_423_then_succeeds(self) -> None:
         """A 423 on the first attempt triggers a retry that succeeds on 200."""
         client = self._make_client([423, 200])
-        with patch("eval.neon.asyncio.sleep", new_callable=AsyncMock):
+        with patch("eval.core.neon.asyncio.sleep", new_callable=AsyncMock):
             _run_restore(client)
         assert client.post.call_count == _LOCK_RETRY_ATTEMPTS_TWO
 
@@ -183,7 +183,7 @@ class TestRestoreBranch:
         """HTTPStatusError is raised when every attempt returns 423."""
         client = self._make_client([423, 423])
         with (
-            patch("eval.neon.asyncio.sleep", new_callable=AsyncMock),
+            patch("eval.core.neon.asyncio.sleep", new_callable=AsyncMock),
             pytest.raises(httpx2.HTTPStatusError),
         ):
             _run_restore(client, lock_retry_attempts=_LOCK_RETRY_ATTEMPTS_TWO)
@@ -193,7 +193,7 @@ class TestRestoreBranch:
         """asyncio.sleep is called with lock_retry_delay_s between 423 retries."""
         client = self._make_client([423, 200])
         sleep_mock = AsyncMock()
-        with patch("eval.neon.asyncio.sleep", sleep_mock):
+        with patch("eval.core.neon.asyncio.sleep", sleep_mock):
             _run_restore(client, lock_retry_delay_s=5.0)
         sleep_mock.assert_called_once_with(5.0)
 
@@ -238,7 +238,7 @@ class TestWaitForOperation:
     def test_returns_once_finished(self) -> None:
         """Polling stops as soon as the operation reports 'finished'."""
         client = self._make_client(["running", "finished"])
-        with patch("eval.neon.asyncio.sleep", new_callable=AsyncMock):
+        with patch("eval.core.neon.asyncio.sleep", new_callable=AsyncMock):
             asyncio.run(
                 _wait_for_operation(
                     client,
@@ -286,7 +286,7 @@ class TestWaitForOperations:
         """Every operation with an id is passed to _wait_for_operation."""
         wait_mock = AsyncMock()
         client = MagicMock()
-        with patch("eval.neon._wait_for_operation", wait_mock):
+        with patch("eval.core.neon._wait_for_operation", wait_mock):
             asyncio.run(
                 _wait_for_operations(
                     client,
@@ -314,9 +314,9 @@ class TestResetBranch:
         find_mock = AsyncMock(return_value=(_BRANCH_ID, _PARENT_ID))
         restore_mock = AsyncMock()
         with (
-            patch("eval.neon._find_branch", find_mock),
-            patch("eval.neon._restore_branch", restore_mock),
-            patch("eval.neon.httpx2.AsyncClient") as mock_client_cls,
+            patch("eval.core.neon._find_branch", find_mock),
+            patch("eval.core.neon._restore_branch", restore_mock),
+            patch("eval.core.neon.httpx2.AsyncClient") as mock_client_cls,
         ):
             mock_client_cls.return_value.__aenter__ = AsyncMock(
                 return_value=MagicMock(),

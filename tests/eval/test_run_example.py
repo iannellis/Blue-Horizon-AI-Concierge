@@ -9,12 +9,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 from langchain_core.messages import AIMessage
 
-from eval.langsmith_target import target
+from eval.experiment import target
 
 if TYPE_CHECKING:
     import pytest
 
-    from eval.langsmith_target._callback import EvalCaptureCallback
+    from eval.core.capture import EvalCaptureCallback
 
 _REFUSAL = "I'm sorry, I cannot help with that query."
 

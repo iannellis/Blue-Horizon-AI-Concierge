@@ -19,7 +19,7 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
-from eval.db_invariants import find_overlapping_booking_rooms
+from eval.core.db import find_overlapping_booking_rooms
 from tests.booking.conftest import (
     DUMMY_TOTAL_AMOUNT,
     cancel_hand_inserted_booking,

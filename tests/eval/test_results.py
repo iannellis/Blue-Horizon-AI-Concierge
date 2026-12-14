@@ -1,4 +1,4 @@
-"""Tests for eval/_result_utils.py row building, reading and summary helpers."""
+"""Tests for eval/experiment/results row building, reading and summary helpers."""
 
 # ruff: noqa: S101
 
@@ -9,14 +9,12 @@ from typing import TYPE_CHECKING
 
 from langsmith.evaluation.evaluator import EvaluationResult
 
-from eval._result_utils import (
-    SummaryContext,
-    build_results_row,
+from eval.experiment.results.latency import (
     compute_latency_summary,
     format_latency_table,
-    iter_result_rows,
-    summarize_results,
 )
+from eval.experiment.results.rows import build_results_row, iter_result_rows
+from eval.experiment.results.summary import SummaryContext, summarize_results
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -34,7 +32,7 @@ def _feedback_item(
     Matches what a LangSmith ``EvaluationResult`` actually persists as: a
     plain ``{"key": ..., "score": ..., "value": ..., "comment": ...}`` dict,
     since ``json_safe`` now checks for ``model_dump()`` before treating the
-    model as a bare iterable (see ``eval._utils.json_safe``).
+    model as a bare iterable (see ``eval.core.utils.json_safe``).
 
     Args:
         key: Metric key name.

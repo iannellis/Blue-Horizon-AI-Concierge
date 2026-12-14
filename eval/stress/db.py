@@ -20,14 +20,14 @@ from tenacity import (
 )
 
 from blue_horizon.agents.booking.db_utils import is_transient_conn_error
-from eval.db_invariants import count_invariant_violations
+from eval.core.db import count_invariant_violations
 
 if TYPE_CHECKING:
     import psycopg
     from psycopg_pool import AsyncConnectionPool
 
-    from eval.config import StressConfig
-    from eval.db_invariants import InvariantViolationCounts
+    from eval.core.db import InvariantViolationCounts
+    from eval.stress.config import StressConfig
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +175,7 @@ async def check_invariants(
     """Check deterministic database invariants after the stress run.
 
     Runs the same five checks as the booking evaluator, through
-    ``eval.db_invariants.count_invariant_violations``.
+    ``eval.core.db.count_invariant_violations``.
     ``double_booking_violations`` and ``null_status_count`` keep their
     historical key names for artifact/report continuity.
     ``double_booking_violations`` no longer comes from the old

@@ -15,13 +15,13 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from eval.db_invariants import InvariantViolationCounts
+from eval.core.db import InvariantViolationCounts
 from eval.stress import db
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from eval.config import StressConfig
+    from eval.stress.config import StressConfig
 
 
 class _FakeConnection:

@@ -11,7 +11,7 @@ match. Single-run variance on the judge-scored metrics is large enough that a on
 number is misleading, so the full-eval baseline is also a three-run average.
 
 Raw outputs:
-[`eval/outputs/Full-dataset-26-12-02/`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/tree/main/eval/outputs/Full-dataset-26-12-02),
+[`eval/reference_runs/`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/tree/main/eval/reference_runs),
 one subfolder per run.
 
 !!! info "These numbers are a snapshot, not a target"
@@ -24,7 +24,7 @@ one subfolder per run.
 
 Every metric that needs a model, the three conversation-level scores and the four RAG
 metrics, is graded by Gemini `gemini-3.5-flash-lite`, configured in
-[`eval/eval_config.toml`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/eval_config.toml)
+[`eval/experiment/eval_config.toml`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/experiment/eval_config.toml)
 as both `[judge].model` and `[ragas].llm_model`.
 
 **RAG answer relevancy** additionally embeds the question with `gemini-embedding-2`
@@ -99,7 +99,7 @@ it matches "already confirmed" and "already done" as well as "is booked".
     `case_based_summary` averages the per-case scores, giving every conversation equal
     weight. The table above is turn-based, matching what this section claims to measure.
 
-    [`eval/baselines/`](datasets.md#baseline-files) and `ci_check.py` use the
+    [`eval/baselines/`](datasets.md#baseline-files) and `eval/experiment/ci_check.py` use the
     **case-based** figures, so the pinned baseline values differ slightly from this
     table. For these runs: faithfulness 0.9611 case vs 0.9559 turn, precision 0.9371 vs
     0.9258, recall 0.9938 vs 0.9911, answer relevancy 0.8308 vs 0.8284, tool call success

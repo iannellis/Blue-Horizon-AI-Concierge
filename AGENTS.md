@@ -125,10 +125,12 @@ is dismantling a guarantee.
 | `blue_horizon/logging_setup.py` | `configure_logging()` and `log_context()`, which puts `thread_id` and `customer_id` on every log line in a turn; ships records to Axiom when `AXIOM_API_KEY` and `AXIOM_DATASET` are set |
 | `blue_horizon/load_data/` | PostgreSQL loaders (`booking_pgsql.py`, whose pure DataFrame preparation lives in `booking_prepare.py`, and `information_pgsql.py`, which builds the pgvector `info_docs` table and runs after it), `common.py` (infrastructure both loaders share: `repo_root`, `get_pgsql_conn_string`, `regrant_booking_agent_role`, `read_pickle_dataframe`), plus `schema.sql`, `maintenance_booking_guard.sql`, and `regrant_booking_agent_role.sql` |
 | `eval/` | LangSmith harness, evaluators, full and smoke datasets, concurrency stress test |
-| `eval/neon.py` | Neon branch reset utility, called by the eval and stress harnesses and by CI through `python -m eval.neon`; not imported anywhere under `blue_horizon/` |
-| `eval/eval_db.py` | `use_eval_database()`, which points a harness run at the `PGSQL_*_EVAL_DB_URL` branch and refuses to run without both, and `open_pool()` |
-| `eval/orchestration.py` | Harness driver for `OrchestrationManager`: start and wait for readiness, auto-confirm proposals through `ProposalStore.confirm()`, read a turn's reply; shared by the LangSmith target and the stress test |
-| `eval/models.py` | Typed eval wire format (`TurnOutput`, `ToolSummaryEntry`, `ExampleTurn`), parsed once per evaluator |
+| `eval/core/neon.py` | Neon branch reset utility, called by the eval and stress harnesses and by CI through `python -m eval.core.neon`; not imported anywhere under `blue_horizon/` |
+| `eval/core/db.py` | `use_eval_database()`, which points a harness run at the `PGSQL_*_EVAL_DB_URL` branch and refuses to run without both, `open_pool()`, and the shared DB invariant queries |
+| `eval/core/orchestration.py` | Harness driver for `OrchestrationManager`: start and wait for readiness, auto-confirm proposals through `ProposalStore.confirm()`, read a turn's reply; shared by the LangSmith target and the stress test |
+| `eval/core/models.py` | Typed eval wire format (`TurnOutput`, `ToolSummaryEntry`, `ExampleTurn`), parsed once per evaluator |
+| `eval/experiment/` | LangSmith harness (`python -m eval.experiment`): runner, target, `ci_check`, dataset upload, and `eval_config.toml` |
+| `eval/reference_runs/` | Committed reference run outputs; `eval/outputs/` is gitignored scratch where new runs write |
 | `tests/` | Mirrors the package layout; `db_integration` marker for DB-backed tests |
 
 ## Read before changing
@@ -197,7 +199,7 @@ Gotchas that have each cost real debugging time:
   contain an unescaped `&` that backgrounds the assignment. Use a line-by-line `read` and
   `export` loop.
 - **Editing `eval/datasets/*.jsonl` does not update the hosted LangSmith dataset** that
-  `run_experiment.py` actually reads. Patch the hosted example with
+  `eval/experiment/runner.py` actually reads. Patch the hosted example with
   `client.update_example` too.
 - **The stress run resets its Neon branch before opening any connection,** because a
   reset under open connections drops them.

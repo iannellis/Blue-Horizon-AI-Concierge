@@ -14,11 +14,11 @@ from langsmith import env as ls_env
 
 from blue_horizon.agents.prompt_utils import load_packaged_text, prompt_resource_path
 from blue_horizon.config import app_config_source_text
-from eval.config import eval_config_source_text
+from eval.experiment.config import eval_config_source_text
 
 if TYPE_CHECKING:
     from blue_horizon.config import AppConfig
-    from eval.config import EvalConfig
+    from eval.experiment.config import EvalConfig
 
 
 def build_metadata(

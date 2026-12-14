@@ -1,6 +1,6 @@
 """Driving an OrchestrationManager from a harness.
 
-Shared by the LangSmith target (`eval.langsmith_target`) and the stress test
+Shared by the LangSmith target (`eval.experiment.target`) and the stress test
 (`eval.stress`), which both talk to an `OrchestrationManager` directly with no
 FastAPI app in between. Three jobs live here:
 
@@ -35,7 +35,7 @@ from blue_horizon.agents.booking.receipts import (
 from blue_horizon.agents.orchestration import OrchestrationManager
 
 if TYPE_CHECKING:
-    from eval.langsmith_target import EvalCaptureCallback
+    from eval.core.capture import EvalCaptureCallback
 
 
 async def start_orchestration(

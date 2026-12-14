@@ -676,7 +676,7 @@ def read_packaged_toml(
 ) -> str:
     """Read raw TOML source text from an explicit path or a packaged resource.
 
-    Shared by `blue_horizon.config` and `eval.config`, whose TOML loaders were
+    Shared by `blue_horizon.config` and `eval.stress.config`, whose TOML loaders were
     previously identical copies of this function differing only in which
     package/resource they defaulted to.
 

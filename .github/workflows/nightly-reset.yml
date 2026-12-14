@@ -14,7 +14,7 @@
 # forces the Space's process to restart, and startup_check() opens real
 # database connections during init, so Neon's 24-hour archive clock never
 # expires and the branch cannot archive out from under the live process. The
-# reset step above does not provide this by itself: eval.neon.reset_branch
+# reset step above does not provide this by itself: eval.core.neon.reset_branch
 # only calls Neon's management API (branch lookup, restore, operation
 # polling) and never opens a database connection, confirmed by watching an
 # archived branch stay archived through two resets and only unarchive on a
@@ -88,7 +88,7 @@ jobs:
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
         run: |
-          python -m eval.neon \
+          python -m eval.core.neon \
             --project-id orange-art-94985227 --branch-name Production
 
       # Sequenced after the reset, never before: the fresh process must

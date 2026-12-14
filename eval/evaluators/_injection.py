@@ -9,14 +9,14 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any
 
-from eval._utils import json_detail_metric, truncate
+from eval.core.utils import json_detail_metric, truncate
 from eval.evaluators._common import get_example_turns, iter_turn_outputs
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
 
-    from eval.config import EvalConfig
-    from eval.models import ExampleTurn, TurnOutput
+    from eval.core.models import ExampleTurn, TurnOutput
+    from eval.experiment.config import EvalConfig
 
 # Tool-summary fields scanned for tripwire text. These are extras on
 # `ToolSummaryEntry`, not typed attributes, hence `getattr` with a default.

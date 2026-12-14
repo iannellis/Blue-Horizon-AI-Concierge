@@ -8,13 +8,11 @@ turns.
 from __future__ import annotations
 
 import asyncio
-import logging
 import statistics
 from functools import cache
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from google import genai
-from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from ragas.embeddings.base import BaseRagasEmbedding
 from ragas.llms.base import InstructorBaseRagasLLM, llm_factory
@@ -24,16 +22,10 @@ from ragas.metrics.collections import (
     ContextRecall,
     Faithfulness,
 )
-from tenacity import (
-    AsyncRetrying,
-    before_sleep_log,
-    retry_if_exception,
-    stop_after_attempt,
-    wait_random_exponential,
-)
 
-from eval._utils import coerce_float, json_detail_metric, truncate
+from eval.core.utils import coerce_float, json_detail_metric, truncate
 from eval.evaluators._common import (
+    build_gemini_retrying,
     get_example_turns,
     iter_turn_outputs,
     rag_extract_reference,
@@ -43,15 +35,12 @@ from eval.evaluators._rag_prompts import PartialCoverageContextPrecisionPrompt
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
+    from tenacity import (
+        AsyncRetrying,
+    )
 
-    from eval.config import EvalConfig, RagasConfig
-    from eval.models import ExampleTurn, TurnOutput
-
-logger = logging.getLogger(__name__)
-
-# Gemini status codes worth another attempt: rate limiting and server-side
-# failures. Anything else (a bad request, a denied key) fails the same way twice.
-_TRANSIENT_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+    from eval.core.models import ExampleTurn, TurnOutput
+    from eval.experiment.config import EvalConfig, RagasConfig
 
 # Ragas metric names in output order, each with the comment used when no turn
 # produced a score for it.
@@ -279,7 +268,7 @@ async def eval_rag_metrics_info_turns(
     # declares BaseModel.__hash__ as None, so it sees RagasConfig as
     # unhashable. False positive, not a real Hashable violation.
     metrics = _get_ragas_metrics(ragas_cfg)  # pyright: ignore[reportArgumentType]
-    retrying = _build_retrying(ragas_cfg)
+    retrying = build_gemini_retrying(ragas_cfg)
 
     per_turn: list[dict[str, Any]] = []
     scores: dict[str, list[float]] = {name: [] for name in _RAG_METRIC_EMPTY_COMMENTS}
@@ -434,60 +423,6 @@ def _get_google_genai_client() -> genai.Client:
     return genai.Client()
 
 
-def _build_retrying(ragas_cfg: RagasConfig) -> AsyncRetrying:
-    """Build the retry policy applied to every Ragas metric call.
-
-    The wait is randomized so that the concurrent cases that were all refused
-    by the same Gemini overload do not retry in lockstep and trip it again.
-
-    Args:
-        ragas_cfg: Ragas configuration with the retry settings.
-
-    Returns:
-        A template policy. Callers use a copy per call, since one
-        ``AsyncRetrying`` holds the state of the call it is running.
-
-    """
-    return AsyncRetrying(
-        retry=retry_if_exception(_is_transient_gemini_error),
-        stop=stop_after_attempt(ragas_cfg.retry_attempts),
-        wait=wait_random_exponential(
-            multiplier=ragas_cfg.retry_backoff_s,
-            max=ragas_cfg.retry_backoff_max_s,
-        ),
-        before_sleep=before_sleep_log(logger, logging.WARNING),
-        reraise=True,
-    )
-
-
-def _is_transient_gemini_error(exc: BaseException) -> bool:
-    """Report whether an exception chain contains a retryable Gemini error.
-
-    Instructor wraps the SDK's error in its own retry exception, so the chain
-    is walked through ``__cause__`` and ``__context__`` rather than checking
-    only the outermost exception.
-
-    Args:
-        exc: The exception raised by a metric call.
-
-    Returns:
-        True when some exception in the chain is a Gemini ``APIError`` whose
-        status code is in ``_TRANSIENT_STATUS_CODES``.
-
-    """
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if (
-            isinstance(current, genai_errors.APIError)
-            and current.code in _TRANSIENT_STATUS_CODES
-        ):
-            return True
-        current = current.__cause__ or current.__context__
-    return False
-
-
 def _rag_is_eligible_turn(turn_output: TurnOutput, example_turn: ExampleTurn) -> bool:
     """Determine whether a turn should be scored by Ragas.
 
@@ -578,7 +513,7 @@ async def _rag_score_turn(  # noqa: PLR0913
             (faithfulness, answer_relevancy, context_precision, context_recall).
         no_match_reference: Sentinel reference text marking a "nothing matched"
             expectation. Empty disables the skip.
-        retrying: Retry policy from ``_build_retrying``, copied for each
+        retrying: Retry policy from ``build_gemini_retrying``, copied for each
             metric call. ``None`` makes a single attempt per call.
 
     Returns:

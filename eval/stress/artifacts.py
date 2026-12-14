@@ -13,7 +13,7 @@ from collections import Counter
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from eval.config import StressConfig
+    from eval.stress.config import StressConfig
 
 logger = logging.getLogger(__name__)
 

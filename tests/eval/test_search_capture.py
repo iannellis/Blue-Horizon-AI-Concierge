@@ -17,7 +17,7 @@ from typing import Any
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel
 
-from eval.langsmith_target._callback import EvalCaptureCallback
+from eval.core.capture import EvalCaptureCallback
 
 
 class _Args(BaseModel):

@@ -130,7 +130,7 @@ changes (detect changed paths)
    |
    +-- eval ...................... eval/ or blue_horizon/ changed; needs: db-integration-tests
    |      resets the branch again, runs the smoke eval,
-   |      then ci_check against the pinned baseline
+   |      then eval.experiment.ci_check against the pinned baseline
    |
    +-- deploy .................... needs: all three above passed or skipped
           pushes an orphan commit to the HuggingFace Space
@@ -159,9 +159,9 @@ concluding the eval is fine.
 
 | Workflow | Trigger | Config | Baseline |
 |---|---|---|---|
-| `ci.yml` (smoke eval) | Push to `main` | `eval_config.toml`, `--dataset smoke` | `hotel_agent_eval_smoke_baseline.json` |
-| `eval_full.yml` (full eval) | Manual | `eval_config.toml`, `--dataset full` | `hotel_agent_eval_full_baseline.json` |
-| `stress.yml` | Manual | `stress_config.toml` | None |
+| `ci.yml` (smoke eval) | Push to `main` | `eval/experiment/eval_config.toml`, `--dataset smoke` | `hotel_agent_eval_smoke_baseline.json` |
+| `eval_full.yml` (full eval) | Manual | `eval/experiment/eval_config.toml`, `--dataset full` | `hotel_agent_eval_full_baseline.json` |
+| `stress.yml` | Manual | `eval/stress/stress_config.toml` | None |
 | `nightly-reset.yml` | Daily (scheduled for 04:00 UTC), or manual | None | None |
 | `docs.yml` | Push to `main` touching `docs/`, `mkdocs.yml`, or `blue_horizon/` | None | None |
 

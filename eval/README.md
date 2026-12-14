@@ -12,12 +12,12 @@ instance; the eval and stress runs additionally reset a Neon branch to its paren
 baseline before every run, via the Neon management API, so each run starts from
 identical room inventory and results stay comparable. That step needs `NEON_API_KEY`
 and the `[neon]` section of the eval config (project id and branch name), and it is
-driven by `neon.py`.
+driven by `core/neon.py`.
 
 Pointing these harnesses at a plain PostgreSQL server does not work by simply omitting
 the key: without a restore-to-baseline step, bookings committed by one run persist and
 change what the next run can book, so scores drift for reasons unrelated to the agent.
-Running elsewhere means replacing `neon.reset_branch` with an equivalent
+Running elsewhere means replacing `core.neon.reset_branch` with an equivalent
 baseline restore.
 
 Also required: LangSmith (datasets and tracing), an OpenAI key for the agents and
@@ -43,16 +43,16 @@ The source for those pages is in [`docs/evaluation/`](../docs/evaluation/).
 
 ```bash
 # Smoke eval -- the CI gate
-python -m eval.run_experiment --dataset smoke
+python -m eval.experiment --dataset smoke
 
 # Full eval
-python -m eval.run_experiment --dataset full
+python -m eval.experiment --dataset full
 
 # Fast routing check (no LangSmith traces while [experiment].upload_results is false)
-python -m eval.run_experiment --dataset full --router-only
+python -m eval.experiment --dataset full --router-only
 
 # Compare a completed run against its baseline
-python -m eval.ci_check eval/outputs/<experiment_name>/results.jsonl
+python -m eval.experiment.ci_check eval/outputs/<experiment_name>/results.jsonl
 
 # Concurrency stress test
 python -m eval.stress

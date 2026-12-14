@@ -1,4 +1,4 @@
-"""Tests for eval/run_experiment.py helper functions."""
+"""Tests for eval/experiment/runner.py and local_runner.py helper functions."""
 
 # ruff: noqa: S101
 
@@ -11,11 +11,9 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from eval.config import load_eval_config
-from eval.run_experiment import (
-    _parse_args,
-    _score_example_locally,
-)
+from eval.experiment.config import load_eval_config
+from eval.experiment.local_runner import _score_example_locally
+from eval.experiment.runner import _parse_args
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
@@ -33,7 +31,7 @@ def test_defaults_run_smoke_dataset_with_packaged_config(
     monkeypatch.setattr(sys, "argv", ["run_experiment"])
     args = _parse_args()
     assert args.dataset == "smoke"
-    assert args.config == "eval/eval_config.toml"
+    assert args.config == "eval/experiment/eval_config.toml"
 
 
 def test_unknown_dataset_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -56,7 +54,7 @@ def test_dataset_role_sets_experiment_names(dataset: str) -> None:
         dataset: Dataset role passed to ``load_eval_config``.
 
     """
-    cfg = load_eval_config("eval/eval_config.toml", dataset)
+    cfg = load_eval_config("eval/experiment/eval_config.toml", dataset)
     assert cfg.experiment.dataset_name == f"BlueHorizonEval_{dataset}"
     assert cfg.experiment.experiment_prefix == f"hotel-agent-eval-{dataset}"
     assert cfg.experiment.run_notes == f"{dataset.capitalize()} dataset"

@@ -260,7 +260,7 @@ the full set only.
 ### Uploading a dataset to LangSmith
 
 ```bash
-python -m eval.create_langsmith_dataset \
+python -m eval.experiment.dataset \
   --dataset-name "BlueHorizonEval_smoke" \
   --cases-path eval/datasets/hotel_agent_eval_smoke.jsonl
 ```
@@ -271,7 +271,7 @@ hosted dataset with `--append`. It uploads every case in the file it is given an
 skip cases already hosted, so pass a file holding only the new cases:
 
 ```bash
-python -m eval.create_langsmith_dataset \
+python -m eval.experiment.dataset \
   --dataset-name "BlueHorizonEval_full" \
   --cases-path new_cases.jsonl \
   --append
@@ -283,7 +283,7 @@ ran against, so earlier experiments keep their results under the same name. Upda
 ties a baseline to a dataset size any more.
 
 !!! warning "Local JSONL and the hosted dataset drift"
-    `run_experiment.py` reads examples from the **hosted LangSmith dataset**, not from
+    `eval/experiment/runner.py` reads examples from the **hosted LangSmith dataset**, not from
     the local JSONL. Editing `eval/datasets/*.jsonl` does not change what a run
     actually executes. Patch the hosted example too, via `client.update_example`, or
     re-upload.
@@ -347,7 +347,7 @@ skip, applied per segment instead of per turn.
 ## Baseline files
 
 Each baseline JSON file records the metric values from a reference run and the minimum
-thresholds `ci_check.py` uses:
+thresholds `eval/experiment/ci_check.py` uses:
 
 ```json
 {
@@ -377,7 +377,6 @@ import json
 from collections import defaultdict
 from contextlib import suppress
 
-from eval._result_utils import normalize_feedback
 
 RESULTS = "eval/outputs/<experiment_name>/results.jsonl"
 SKIP = {"route_confusions","judge_raw_json","info_reference_subset_failures",
@@ -394,7 +393,7 @@ scores = defaultdict(list)
 with open(RESULTS, encoding="utf-8") as f:
     for line in f:
         case = json.loads(line.strip())
-        for key, entry in normalize_feedback(case.get("evaluators") or {}).items():
+        for key, entry in (case.get("evaluators") or {}).items():
             score = entry.get("score")
             if key not in SKIP and score is not None:
                 with suppress(TypeError, ValueError):

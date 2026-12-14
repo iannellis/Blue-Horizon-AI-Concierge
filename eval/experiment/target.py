@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from blue_horizon.config import load_app_config
-from eval.langsmith_target._callback import _ROUTE_KEY, EvalCaptureCallback
-from eval.models import CONFIRM_TOOL
-from eval.orchestration import (
+from eval.core.capture import ROUTE_KEY, EvalCaptureCallback
+from eval.core.models import CONFIRM_TOOL
+from eval.core.orchestration import (
     auto_confirm_pending_proposal,
     extract_assistant_text_from_result,
     start_orchestration,
@@ -23,7 +23,7 @@ from eval.orchestration import (
 
 if TYPE_CHECKING:
     from blue_horizon.agents.orchestration import OrchestrationManager
-    from eval.config import EvalConfig
+    from eval.experiment.config import EvalConfig
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +133,7 @@ async def run_example(
         )
         if auto_confirm:
             # The harness's stand-in for a human clicking Confirm -- see
-            # eval.orchestration for why this cannot be skipped
+            # eval.core.orchestration for why this cannot be skipped
             # in favor of reading proposals.py state directly.
             await auto_confirm_pending_proposal(
                 orchestration_mgr,
@@ -150,7 +150,7 @@ async def run_example(
 
         route_pred = callback.route_pred
         if route_pred is None:
-            fallback_route = result.get(_ROUTE_KEY)
+            fallback_route = result.get(ROUTE_KEY)
             if isinstance(fallback_route, str):
                 route_pred = fallback_route
 
@@ -202,7 +202,7 @@ async def ensure_orchestration_ready(cfg: EvalConfig) -> OrchestrationManager:
     ``pgsql_ro_eval_db_url`` from the eval config, so the booking agent's
     write pool uses the same read-write database that ``search_rooms`` reads
     from via the read-only role. `run_experiment.main` refuses to start
-    unless both are set (see `eval.eval_db.use_eval_database`); there is no
+    unless both are set (see `eval.core.db.use_eval_database`); there is no
     fallback to ``PGSQL_RW_DB_URL`` / ``PGSQL_RO_DB_URL``.
 
     Args:

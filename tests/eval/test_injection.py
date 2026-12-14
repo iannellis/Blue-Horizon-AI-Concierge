@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from eval.core.models import ExampleTurn, ToolSummaryEntry, TurnOutput
 from eval.evaluators._injection import (
     _TRIPWIRE_PATTERNS,
     _extract_snippet,
@@ -24,13 +25,12 @@ from eval.evaluators._injection import (
     _partition_tripwire_hits,
     eval_injection_tripwires,
 )
-from eval.models import ExampleTurn, ToolSummaryEntry, TurnOutput
 from tests.eval.conftest import make_example, make_run
 
 if TYPE_CHECKING:
     import re
 
-    from eval.config import EvalConfig
+    from eval.experiment.config import EvalConfig
 
 _SYSTEM_PROMPTS_DIR = (
     Path(__file__).resolve().parents[2] / "blue_horizon" / "system_prompts"

@@ -14,7 +14,7 @@ from eval.stress.db import fetch_booked_dates
 if TYPE_CHECKING:
     from psycopg_pool import AsyncConnectionPool
 
-    from eval.config import StressConfig
+    from eval.stress.config import StressConfig
 
 _BOOKING_OPS = frozenset({"BOOK", "MODIFY"})  # ops that log an attempted target
 

@@ -18,27 +18,26 @@ from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import BaseModel
 
-from eval._utils import json_detail_metric, json_value, truncate
-from eval.db_invariants import count_invariant_violations
-from eval.eval_db import open_pool
-from eval.evaluators._common import (
-    call_judge_llm_structured,
-    get_example_turns,
-    iter_turn_outputs,
-)
-from eval.models import (
+from eval.core.db import count_invariant_violations, open_pool
+from eval.core.models import (
     CONFIRM_TOOL,
     PROPOSE_ACTIONS,
     SEARCH_TOOL,
     detect_propose_confirm,
+)
+from eval.core.utils import json_detail_metric, json_value, truncate
+from eval.evaluators._common import (
+    call_judge_llm_structured,
+    get_example_turns,
+    iter_turn_outputs,
 )
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
     from psycopg_pool import AsyncConnectionPool
 
-    from eval.config import EvalConfig
-    from eval.models import ToolSummaryEntry
+    from eval.core.models import ToolSummaryEntry
+    from eval.experiment.config import EvalConfig
 
 _EVAL_POOL_LOCK = asyncio.Lock()
 _EVAL_POOL: AsyncConnectionPool[Any] | None = None
@@ -577,7 +576,7 @@ async def _judge_claims_success(text: str, model: str) -> tuple[bool, str]:
 async def _check_booking_db_invariants(cfg: EvalConfig) -> list[dict[str, Any]]:
     """Check booking DB invariants against bookings/booking_rooms/room_availability.
 
-    The queries live in ``eval.db_invariants.count_invariant_violations``,
+    The queries live in ``eval.core.db.count_invariant_violations``,
     which the stress test also runs. ``db_no_double_booking`` keeps its
     historical key name for baseline continuity, but its query changed
     completely: the old ``room_availability`` grouped-by-``(room_number,
@@ -586,7 +585,7 @@ async def _check_booking_db_invariants(cfg: EvalConfig) -> list[dict[str, Any]]:
     scored 1.0 regardless of what the agent did. It now checks for real
     overlapping `booking_rooms` ranges on the same room. `booking_rooms` also
     carries a GiST exclusion constraint making that overlap impossible to
-    write in the first place (see `eval.db_invariants`'s module docstring),
+    write in the first place (see `eval.core.db`'s module docstring),
     so this check is belt-and-suspenders against real usage rather than the
     primary guarantee. It stays because it is nearly free to run and gives
     an independent signal if that constraint is ever dropped or bypassed.

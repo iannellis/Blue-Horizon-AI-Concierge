@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from eval._utils import (
+from eval.core.utils import (
     coerce_float,
     json_safe,
     json_value,

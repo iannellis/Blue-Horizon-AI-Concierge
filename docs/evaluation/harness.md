@@ -8,19 +8,26 @@ retrieval quality, and concurrency stress testing.
 
 ```
 eval/
-├── run_experiment.py           # Main evaluation runner (LangSmith aevaluate)
-├── ci_check.py                 # Baseline comparison tool for CI
-├── create_langsmith_dataset.py # Upload JSONL cases to a LangSmith dataset
-├── config.py                   # Pydantic config models and TOML loader
-├── neon.py                     # Neon branch reset (also a CLI: python -m eval.neon)
-├── eval_db.py                  # Eval DB URL override and pool helper
-├── orchestration.py            # Start an OrchestrationManager, auto-confirm, read replies
-├── db_invariants.py            # Shared DB invariant queries
-├── _result_utils.py            # Result aggregation and latency utilities
-├── _utils.py                   # Shared helpers (json_safe, truncate, …)
-├── run_metadata.py             # Git, config, and prompt hashes for the run metadata
-├── models.py                   # Typed eval wire format (TurnOutput, ExampleTurn, …)
-├── analyze_results.py          # Ad-hoc results analysis script
+├── core/                       # Shared by the experiment and stress harnesses
+│   ├── config.py               # Eval DB, Neon, and orchestration settings
+│   ├── neon.py                 # Neon branch reset (also a CLI: python -m eval.core.neon)
+│   ├── db.py                   # Eval DB URL override, pool helper, shared DB invariant queries
+│   ├── orchestration.py        # Start an OrchestrationManager, auto-confirm, read replies
+│   ├── capture.py              # EvalCaptureCallback, the per-turn capture handler
+│   ├── models.py               # Typed eval wire format (TurnOutput, ExampleTurn, …)
+│   └── utils.py                # Shared helpers (json_safe, truncate, …)
+│
+├── experiment/                 # LangSmith harness (python -m eval.experiment)
+│   ├── runner.py               # Main evaluation runner (LangSmith aevaluate)
+│   ├── local_runner.py         # Local run without uploading to LangSmith
+│   ├── target.py               # Target function called per example by aevaluate
+│   ├── config.py               # Pydantic config models and TOML loader
+│   ├── eval_config.toml        # Config for the smoke and full evals
+│   ├── ci_check.py             # Baseline comparison tool for CI
+│   ├── dataset.py              # Upload JSONL cases to a LangSmith dataset
+│   ├── metadata.py             # Git, config, and prompt hashes for the run metadata
+│   ├── analyze_results.py      # Ad-hoc results analysis script
+│   └── results/                # Result rows, latency, and summary aggregation
 │
 ├── evaluators/                 # One module per evaluator
 │   ├── _common.py              # Helpers shared by the evaluators
@@ -36,12 +43,12 @@ eval/
 │   ├── _info_filters.py        # Info agent expected filter extraction
 │   └── _latency.py             # Per-turn wall-clock latency
 │
-├── langsmith_target/           # Target function called per example by aevaluate
-│
 ├── stress/                     # Concurrent booking stress test
 │   ├── __main__.py             # Entry point: python -m eval.stress
 │   ├── runner.py               # Async workload driver
 │   ├── workload.py             # Operation mix (BOOK / MODIFY / CANCEL)
+│   ├── config.py               # Stress config models and TOML loader
+│   ├── stress_config.toml      # Config for the stress test
 │   ├── db.py                   # DB invariant checks
 │   ├── reconciliation.py       # Post-run reconciliation
 │   ├── artifacts.py            # Log + summary writers
@@ -56,8 +63,7 @@ eval/
 │   ├── hotel_agent_eval_smoke_baseline.json  # CI smoke eval thresholds
 │   └── hotel_agent_eval_full_baseline.json   # Full eval thresholds
 │
-├── eval_config.toml            # Config for the smoke and full evals
-└── stress_config.toml          # Config for the stress test
+└── reference_runs/             # Committed reference run outputs (eval/outputs/ is gitignored scratch)
 ```
 
 ## Prerequisites
@@ -67,7 +73,7 @@ eval/
     any PostgreSQL instance, but the eval and stress harnesses reset a database branch
     to its parent baseline **before every run**, so that each run starts from identical
     inventory and results are comparable across runs. That reset goes through the Neon
-    management API, driven by `eval/neon.py` and the `[neon]` section of
+    management API, driven by `eval/core/neon.py` and the `[neon]` section of
     the eval config, which names the project id and the branch to restore.
 
     Consequences of pointing the harness at a plain PostgreSQL server:
@@ -76,7 +82,7 @@ eval/
     - Even with the reset stubbed out, results drift between runs, because bookings
       committed by one run remain and change what the next run can book.
 
-    Running elsewhere means replacing `eval.neon.reset_branch` with an
+    Running elsewhere means replacing `eval.core.neon.reset_branch` with an
     equivalent restore-to-baseline step, not merely skipping it. Note also that the
     branch named in the config is reset *in place*, which is why
     `PGSQL_ROOT_PARENT_DB_URL` is a separate variable that must never point at it. See
@@ -93,7 +99,7 @@ eval/
 | `PGSQL_RO_EVAL_DB_URL` | Yes | Read-only (`bh_agent_ro`) connection string for the eval DB, used exclusively by `search_rooms` |
 | `NEON_API_KEY` | Yes | Neon management API key (branch reset) |
 
-`run_experiment` refuses to start unless both `PGSQL_*_EVAL_DB_URL` variables are set,
+`eval.experiment` refuses to start unless both `PGSQL_*_EVAL_DB_URL` variables are set,
 rather than falling back to `PGSQL_RW_DB_URL`/`PGSQL_RO_DB_URL`, which a local `.env`
 points at Production.
 
@@ -111,10 +117,10 @@ nothing to validate against and fails with a pydantic `ValidationError`.
 
 ## Configuration
 
-`eval_config.toml` serves both datasets. The `--dataset smoke|full` flag picks a
+`eval_config.toml` (in `eval/experiment/`) serves both datasets. The `--dataset smoke|full` flag picks a
 `[datasets.<role>]` table, which supplies the LangSmith dataset name, the experiment
 prefix, and the run notes. Keys that equal their model default are omitted from the TOML
-and `stress_config.toml`; the defaults live in `eval/config.py`. Most keys are
+and `stress_config.toml`; the defaults live in `eval/core/config.py`, `eval/experiment/config.py`, and `eval/stress/config.py`. Most keys are
 self-explanatory caps on what is stored or passed to the judge. The ones with non-obvious consequences:
 
 **`[neon].http_timeout_s`** (default 30) is the timeout for each request to the Neon
@@ -156,7 +162,7 @@ call; a skipped case instead lowers the metric's `n`.
 Used as a CI gate on every push to `main`:
 
 ```bash
-python -m eval.run_experiment --dataset smoke
+python -m eval.experiment --dataset smoke
 ```
 
 ### Full eval
@@ -164,7 +170,7 @@ python -m eval.run_experiment --dataset smoke
 Run manually for comprehensive quality checks:
 
 ```bash
-python -m eval.run_experiment --dataset full
+python -m eval.experiment --dataset full
 ```
 
 Both commands write results to `eval/outputs/<experiment_name>/`:
@@ -180,14 +186,14 @@ Logs are written to `eval/logs/<experiment_name>.log` and mirrored to stdout.
 | Flag | Description |
 |---|---|
 | `--dataset {smoke,full}` | Dataset to evaluate. Defaults to `smoke`, the CI gate. |
-| `--config PATH` | TOML config to use. Defaults to `eval/eval_config.toml`. |
+| `--config PATH` | TOML config to use. Defaults to `eval/experiment/eval_config.toml`. |
 | `--case-id CASE_ID` | Restrict the run to one dataset `case_id` (e.g. `case_0117`). May be passed multiple times. |
 | `--router-only` | Run only the `eval_routing_accuracy` evaluator, skipping every other evaluator including the LLM judge and Ragas metrics. Useful for a fast, judge-free routing check. |
 
 A quick routing check over the full dataset:
 
 ```bash
-python -m eval.run_experiment --dataset full --router-only
+python -m eval.experiment --dataset full --router-only
 ```
 
 !!! note "Why `upload_results = false` bypasses `aevaluate` entirely"
@@ -207,9 +213,9 @@ python -m eval.run_experiment --dataset full --router-only
 ### Pipeline overview
 
 ```
-run_experiment.py
+eval/experiment/runner.py
 │
-├── neon.reset_branch()  ← reset Neon branch to clean snapshot
+├── core.neon.reset_branch()  ← reset Neon branch to clean snapshot
 │
 └── aevaluate(run_example, evaluators=[...])
     │
@@ -230,7 +236,7 @@ run_experiment.py
 
 A single `OrchestrationManager` is started once at the beginning of the run and shared
 across all concurrent `run_example` calls via an async lock. It is started by
-`eval/orchestration.py`'s `start_orchestration`, the same helper the
+`eval/core/orchestration.py`'s `start_orchestration`, the same helper the
 [stress test](stress-test.md) uses. This matches how the agent
 runs in production and avoids re-initializing the LangGraph graph, database pools, and
 embeddings client for every example.
@@ -319,14 +325,14 @@ override changes behavior without changing the commit.
 ## Checking results against a baseline
 
 ```bash
-python -m eval.ci_check eval/outputs/<experiment_name>/results.jsonl
+python -m eval.experiment.ci_check eval/outputs/<experiment_name>/results.jsonl
 ```
 
 Uses `eval/baselines/hotel_agent_eval_smoke_baseline.json` by default. For the full
 baseline:
 
 ```bash
-python -m eval.ci_check eval/outputs/<experiment_name>/results.jsonl \
+python -m eval.experiment.ci_check eval/outputs/<experiment_name>/results.jsonl \
   --baseline eval/baselines/hotel_agent_eval_full_baseline.json
 ```
 

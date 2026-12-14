@@ -12,15 +12,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from eval._utils import json_detail_metric, truncate
+from eval.core.models import SEARCH_TOOL
+from eval.core.utils import json_detail_metric, truncate
 from eval.evaluators._common import get_example_turns, iter_turn_outputs
-from eval.models import SEARCH_TOOL
 
 if TYPE_CHECKING:
     from langsmith.schemas import Example, Run
 
-    from eval.config import EvalConfig
-    from eval.models import ExampleTurn, TurnOutput
+    from eval.core.models import ExampleTurn, TurnOutput
+    from eval.experiment.config import EvalConfig
 
 # A larger requested limit is clamped to the same maximum, so an expected
 # limit is a floor rather than an exact value.

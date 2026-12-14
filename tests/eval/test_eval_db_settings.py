@@ -1,4 +1,4 @@
-"""Tests for the eval database URL overrides in `eval.config`.
+"""Tests for the eval database URL overrides in `eval.core.config`.
 
 No database connection is required: only environment parsing is exercised.
 """
@@ -9,13 +9,16 @@ from __future__ import annotations
 
 import os
 from types import SimpleNamespace
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from pydantic import ValidationError
 
-from eval.config import EvalConfig, EvalDbSettings
-from eval.eval_db import use_eval_database
+from eval.core.config import EvalDbSettings
+from eval.core.db import use_eval_database
+
+if TYPE_CHECKING:
+    from eval.experiment.config import EvalConfig
 
 _OVERRIDE_VARS = ("PGSQL_RW_EVAL_DB_URL", "PGSQL_RO_EVAL_DB_URL")
 

@@ -7,8 +7,11 @@ import sys
 from pathlib import Path
 from typing import SupportsFloat, cast
 
-from eval._result_utils import iter_result_rows, load_feedback_value_records
-from eval._utils import truncate
+from eval.core.utils import truncate
+from eval.experiment.results.rows import (
+    iter_result_rows,
+    load_feedback_value_records,
+)
 
 JUDGE_QUALITY_THRESHOLD = 4.0
 SNIPPET_TRUNCATE_LEN = 120

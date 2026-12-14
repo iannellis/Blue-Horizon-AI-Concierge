@@ -18,7 +18,7 @@ from tests.eval.conftest import make_example, make_run
 
 if TYPE_CHECKING:
 
-    from eval.config import EvalConfig
+    from eval.experiment.config import EvalConfig
 
 def _make_cfg(
     *,

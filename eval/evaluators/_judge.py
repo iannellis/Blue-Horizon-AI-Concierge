@@ -11,21 +11,21 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 from pydantic import BaseModel, Field
 
-from eval._utils import json_value, truncate
+from eval.core.utils import json_value, truncate
 from eval.evaluators._common import (
+    build_gemini_retrying,
     call_judge_llm_structured,
     get_example_turns,
     iter_turn_outputs,
 )
-from eval.evaluators._rag import _build_retrying
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from langsmith.schemas import Example, Run
 
-    from eval.config import EvalConfig, EvaluatorLimitsConfig
-    from eval.models import ExampleTurn, ToolSummaryEntry, TurnOutput
+    from eval.core.models import ExampleTurn, ToolSummaryEntry, TurnOutput
+    from eval.experiment.config import EvalConfig, EvaluatorLimitsConfig
 
 
 class RubricScore(BaseModel):
@@ -141,7 +141,7 @@ async def eval_llm_rubrics(
 
     # A failure that outlasts the retries propagates, so the run omits this
     # case's judge metrics instead of recording a fake 0.0.
-    payload = await _build_retrying(cfg.ragas).copy()(
+    payload = await build_gemini_retrying(cfg.ragas).copy()(
         call_judge_llm_structured,
         prompt=prompt,
         model=model,

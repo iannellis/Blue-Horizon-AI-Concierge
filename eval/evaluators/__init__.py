@@ -6,7 +6,7 @@ arguments, reference subset matching, booking outcomes with database invariant
 checks, turn latency, LLM-as-judge rubric evaluation, and RAG metrics scoring.
 
 The evaluators are designed to emit LangSmith-compatible dicts and work with
-the compact run outputs produced by the evaluation target in eval/langsmith_target.
+the compact run outputs produced by the evaluation target in `eval.experiment.target`.
 """
 
 from __future__ import annotations

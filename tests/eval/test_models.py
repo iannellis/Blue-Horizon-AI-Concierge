@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from eval.models import ExampleTurn, ToolSummaryEntry, TurnOutput, validate_list
+from eval.core.models import ExampleTurn, ToolSummaryEntry, TurnOutput, validate_list
 
 _MATCHING_COUNT = 3
 _K_VALUE = 5

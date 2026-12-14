@@ -12,7 +12,7 @@ import asyncio
 from uuid import uuid4
 
 from blue_horizon.agents.information.models import ParsedItem
-from eval.langsmith_target import EvalCaptureCallback
+from eval.core.capture import EvalCaptureCallback
 
 
 def test_parse_node_output_becomes_parser_entry_with_items() -> None:

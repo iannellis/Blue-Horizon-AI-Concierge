@@ -8,12 +8,12 @@ state.
 python -m eval.stress
 ```
 
-It reads `eval/stress_config.toml` and takes no arguments. `PGSQL_RW_EVAL_DB_URL` and
+It reads `eval/stress/stress_config.toml` and takes no arguments. `PGSQL_RW_EVAL_DB_URL` and
 `PGSQL_RO_EVAL_DB_URL` are required: the run refuses to start without them rather than
 falling back to `PGSQL_RW_DB_URL` / `PGSQL_RO_DB_URL`, which a local `.env` points at
 Production.
 
-It drives the agent through the same `eval/orchestration.py` helpers as the LangSmith
+It drives the agent through the same `eval/core/orchestration.py` helpers as the LangSmith
 harness: `start_orchestration` starts the `OrchestrationManager`, and
 `auto_confirm_pending_proposal` confirms each proposal as a guest clicking Confirm would.
 
@@ -36,7 +36,7 @@ of 10 room and date targets to force contention. Every operation went through th
 propose-then-auto-confirm path, the harness's stand-in for a human clicking Confirm, so
 this exercises real commits under load rather than just proposals.
 
-Run of 2026-12-03, in `eval/outputs/stress_20261204_024117/` (the directory name is in
+Run of 2026-12-03, in `eval/reference_runs/stress_20261204_024117/` (the directory name is in
 UTC). Overall status **PASS**. It is the first run since the write path started locking
 booked rooms and cancelled or modified nights in one fixed order, refusing a retried
 trim, and refusing a second concurrent turn on one thread, and since the stress test
@@ -121,7 +121,7 @@ overlapping pair, and it recorded zero violations. Its detection query was alrea
 real `booking_rooms` self-join rather than the tautological `room_availability` grouping
 it replaced, so that zero is meaningful.
 
-Superseded runs' artifacts are not kept in `eval/outputs/`: each new run replaces the
+Superseded runs' artifacts are not kept in `eval/reference_runs/`: each new run replaces the
 last, on the reasoning that superseded results stay available in git history rather than
 cluttering the output directory. Retrieve them with
 `git show 0e2e46a^:eval/outputs/stress_20260810_011711/stress_summary.json` (2026-08-10),
@@ -169,7 +169,7 @@ calls each turn now adds. The 2026-12-03 run's 11.2 s is within noise of it.
 
 The stress run checks the same five invariants as the eval harness's
 `eval_booking_outcome_and_invariants`, through the shared
-[`eval/db_invariants.py`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/db_invariants.py),
+[`eval/core/db.py`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/core/db.py),
 and reports one count per check under `invariants` in `stress_summary.json`. The run
 passes its invariants only when all five are zero.
 
@@ -183,7 +183,7 @@ passes its invariants only when all five are zero.
 
 Stress summaries written before December 2026 report only the first two. The other
 three were added when the stress test and the eval harness moved onto one shared set
-of queries in `eval/db_invariants.py`.
+of queries in `eval/core/db.py`.
 
 ### Double-booking violations
 
@@ -205,7 +205,7 @@ drifted out of sync - `write_ops` catches it and turns it into the same clean
 ### The detection query's own history
 
 The violation check queries `booking_rooms` directly, via the shared
-[`eval/db_invariants.py`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/db_invariants.py)
+[`eval/core/db.py`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/core/db.py)
 helper that the eval harness also uses.
 
 An earlier version instead grouped `room_availability` by `(room_id, date)`. That was a

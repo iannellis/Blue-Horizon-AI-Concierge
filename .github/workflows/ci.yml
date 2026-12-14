@@ -181,7 +181,7 @@ jobs:
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
         run: |
-          python -m eval.neon \
+          python -m eval.core.neon \
             --project-id orange-art-94985227 --branch-name Development
 
       - name: Run DB-backed tests
@@ -234,7 +234,7 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PGSQL_RW_EVAL_DB_URL: ${{ secrets.PGSQL_RW_EVAL_DB_URL }}
           PGSQL_RO_EVAL_DB_URL: ${{ secrets.PGSQL_RO_EVAL_DB_URL }}
-        run: python -m eval.run_experiment --dataset smoke
+        run: python -m eval.experiment --dataset smoke
 
       - name: Check results against baseline
         run: |
@@ -243,7 +243,7 @@ jobs:
             echo "ERROR: No eval output directory found." >&2
             exit 1
           fi
-          python -m eval.ci_check "${RESULTS_DIR}results.jsonl"
+          python -m eval.experiment.ci_check "${RESULTS_DIR}results.jsonl"
 
       - name: Upload eval logs
         if: always()

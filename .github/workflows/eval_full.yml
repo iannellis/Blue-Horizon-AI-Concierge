@@ -2,7 +2,7 @@
 #
 # Triggered manually via the GitHub Actions "Run workflow" button.
 # Results are compared against the full-dataset baseline, and uploaded to LangSmith
-# only when [experiment].upload_results is true in eval/eval_config.toml.
+# only when [experiment].upload_results is true in eval/experiment/eval_config.toml.
 #
 # Secrets this workflow reads, all scoped to the Testing environment:
 #   LANGSMITH_API_KEY    - LangSmith API key for dataset loading and tracing.
@@ -61,7 +61,7 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PGSQL_RW_EVAL_DB_URL: ${{ secrets.PGSQL_RW_EVAL_DB_URL }}
           PGSQL_RO_EVAL_DB_URL: ${{ secrets.PGSQL_RO_EVAL_DB_URL }}
-        run: python -m eval.run_experiment --dataset full
+        run: python -m eval.experiment --dataset full
 
       - name: Check results against baseline
         run: |
@@ -70,7 +70,7 @@ jobs:
             echo "ERROR: No eval output directory found." >&2
             exit 1
           fi
-          python -m eval.ci_check "${RESULTS_DIR}results.jsonl" \
+          python -m eval.experiment.ci_check "${RESULTS_DIR}results.jsonl" \
             --baseline eval/baselines/hotel_agent_eval_full_baseline.json
 
       - name: Upload eval logs

@@ -3,32 +3,22 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
-import inspect
 import json
 import logging
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from dotenv import load_dotenv
 from langsmith import Client
 from langsmith.evaluation import aevaluate
 
 from blue_horizon.config import load_app_config
-from eval._result_utils import (
-    SummaryContext,
-    build_error_summary,
-    build_results_row,
-    compute_latency_summary,
-    format_latency_table,
-    summarize_results,
-)
-from eval._utils import configure_run_logging, json_safe
-from eval.config import load_eval_config
-from eval.eval_db import use_eval_database
+from eval.core.db import use_eval_database
+from eval.core.neon import reset_branch
+from eval.core.utils import configure_run_logging, json_safe
 from eval.evaluators import (
     eval_booking_expected_search,
     eval_booking_outcome_and_invariants,
@@ -41,17 +31,28 @@ from eval.evaluators import (
     eval_routing_accuracy,
     eval_turn_latency,
 )
-from eval.langsmith_target import run_example
-from eval.neon import reset_branch
-from eval.run_metadata import build_metadata
+from eval.experiment.config import load_eval_config
+from eval.experiment.local_runner import run_locally
+from eval.experiment.metadata import build_metadata
+from eval.experiment.results.latency import (
+    compute_latency_summary,
+    format_latency_table,
+)
+from eval.experiment.results.rows import build_results_row
+from eval.experiment.results.summary import (
+    SummaryContext,
+    build_error_summary,
+    summarize_results,
+)
+from eval.experiment.target import run_example
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
 
-    from langsmith.schemas import Example, Run
+    from langsmith.schemas import Example
 
-    from eval.config import EvalConfig
+    from eval.experiment.config import EvalConfig
 
 load_dotenv()
 
@@ -216,7 +217,7 @@ async def _reset_eval_database(cfg: EvalConfig) -> None:
     """Reset the eval database's Neon branch to its parent baseline.
 
     The ``PGSQL_RW_EVAL_DB_URL``/``PGSQL_RO_EVAL_DB_URL`` override
-    (``eval.eval_db.use_eval_database``) is applied separately near the top
+    (``eval.core.db.use_eval_database``) is applied separately near the top
     of ``main()``, because every ``load_app_config()`` call needs it before
     this reset runs.
 
@@ -277,7 +278,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--config",
         metavar="PATH",
-        default="eval/eval_config.toml",
+        default="eval/experiment/eval_config.toml",
         help="Path to a TOML configuration file (default: %(default)s).",
     )
     parser.add_argument(
@@ -308,134 +309,6 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-@dataclass(frozen=True)
-class _LocalRun:
-    """Minimal local stand-in for a LangSmith ``Run``, holding only outputs.
-
-    Evaluators only ever read ``run.outputs`` (see
-    ``eval.evaluators._common``), so this needs no other fields;
-    ``eval._result_utils`` reads it with ``getattr(run, key, None)``.
-
-    Attributes:
-        outputs: The target function's output payload for one example.
-
-    """
-
-    outputs: dict[str, object]
-
-
-async def _run_locally(
-    cfg: EvalConfig,
-    examples: list[Example],
-    evaluators: list[Any],
-) -> list[dict[str, object]]:
-    """Run the target and evaluators for every example with no LangSmith tracing.
-
-    Unlike ``aevaluate(..., upload_results=False)`` -- which still traces
-    every target run because the installed LangSmith SDK's ``_aforward``
-    helper hardcodes ``tracing_context(enabled=True)`` regardless of that
-    parameter -- this calls ``run_example`` directly with no tracing wrapper
-    at all, so zero requests reach LangSmith's trace-ingestion endpoint.
-
-    Args:
-        cfg: Loaded evaluation configuration.
-        examples: Dataset examples to evaluate.
-        evaluators: Evaluator callables (a mix of sync and async).
-
-    Returns:
-        Result-row dicts in the same shape ``build_results_row`` produces
-        for `aevaluate`-backed runs.
-
-    """
-    semaphore = asyncio.Semaphore(cfg.experiment.max_concurrency)
-
-    async def _run_one(example: Example) -> dict[str, object]:
-        async with semaphore:
-            return await _run_and_score_example_locally(cfg, example, evaluators)
-
-    return list(await asyncio.gather(*(_run_one(example) for example in examples)))
-
-
-async def _run_and_score_example_locally(
-    cfg: EvalConfig,
-    example: Example,
-    evaluators: list[Any],
-) -> dict[str, object]:
-    """Run one dataset example and score it, entirely outside LangSmith tracing.
-
-    Args:
-        cfg: Loaded evaluation configuration.
-        example: Dataset example to run.
-        evaluators: Evaluator callables (a mix of sync and async).
-
-    Returns:
-        A result-row dict built via ``build_results_row``.
-
-    """
-    error: str | None = None
-    run_output: dict[str, object] = {}
-    try:
-        run_output = await run_example(dict(example.inputs or {}), cfg=cfg)
-    except Exception as exc:  # captured as a per-example error, not raised
-        error = str(exc)
-        logger.exception("Error running example %r locally.", example.id)
-
-    local_run = _LocalRun(outputs=run_output)
-    feedback: list[dict[str, object]] = []
-    if error is None:
-        # Evaluators only read `.outputs`, so `_LocalRun` satisfies `Run`
-        # structurally; the cast documents that deliberate stand-in.
-        feedback = await _score_example_locally(
-            cast("Run", local_run), example, evaluators,
-        )
-
-    result: dict[str, object] = {
-        "example": example,
-        "run": local_run,
-        "feedback": feedback,
-        "error": error,
-    }
-    return build_results_row(result)
-
-
-async def _score_example_locally(
-    run: Run,
-    example: Example,
-    evaluators: list[Any],
-) -> list[dict[str, object]]:
-    """Apply every evaluator to one run/example pair and flatten their results.
-
-    An evaluator that raises is logged and contributes no feedback for this
-    example, as under ``aevaluate``. One failed judge call then leaves a gap
-    in that metric's mean instead of ending the whole run.
-
-    Args:
-        run: Local ``Run`` stand-in for the completed target execution.
-        example: Dataset example being scored.
-        evaluators: Evaluator callables (a mix of sync and async).
-
-    Returns:
-        Flat list combining every evaluator's per-metric feedback dicts.
-
-    """
-    feedback: list[dict[str, object]] = []
-    for evaluator in evaluators:
-        try:
-            response = evaluator(run, example)
-            if inspect.isawaitable(response):
-                response = await response
-        except Exception:  # an evaluator failure skips its metrics only
-            logger.exception(
-                "Evaluator %r failed on example %r; its metrics are omitted.",
-                getattr(evaluator, "func", evaluator),
-                example.id,
-            )
-            continue
-        if isinstance(response, list):
-            feedback.extend(response)
-    return feedback
-
-
 async def _run_and_write_results(  # noqa: PLR0913
     cfg: EvalConfig,
     artifacts: RunArtifacts,
@@ -462,7 +335,7 @@ async def _run_and_write_results(  # noqa: PLR0913
         metadata: Metadata for LangSmith experiment tracking and the summary.
         started_at: Timestamp when the experiment was started. When
             ``cfg.experiment.upload_results`` is off, ``aevaluate`` is
-            bypassed entirely via ``_run_locally`` so no LangSmith trace
+            bypassed entirely via ``run_locally`` so no LangSmith trace
             requests are made.
 
     Raises:
@@ -474,7 +347,7 @@ async def _run_and_write_results(  # noqa: PLR0913
     caught_exc: BaseException | None = None
     try:
         if not cfg.experiment.upload_results:
-            result_rows = await _run_locally(cfg, examples, evaluators)
+            result_rows = await run_locally(cfg, examples, evaluators)
         else:
             target = partial(run_example, cfg=cfg)
             results = await aevaluate(
@@ -577,8 +450,3 @@ async def main() -> None:
         metadata=metadata,
         started_at=started_at,
     )
-
-
-if __name__ == "__main__":
-    # psycopg's async mode rejects the Proactor loop Windows uses by default.
-    asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)

@@ -11,8 +11,8 @@ import pytest
 
 from blue_horizon.agents.booking import proposals as proposals_module
 from blue_horizon.agents.booking import write_ops
-from eval import orchestration as eval_orchestration
-from eval.orchestration import auto_confirm_pending_proposal
+from eval.core import orchestration as eval_orchestration
+from eval.core.orchestration import auto_confirm_pending_proposal
 
 _THREAD_ID = "thread-1"
 _REFUSAL = "Room 726 is not available for every night requested."

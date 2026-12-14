@@ -6,7 +6,7 @@ JSON file.  Exits with code 0 when all checks pass, 1 when any fail.
 
 Usage::
 
-    python -m eval.ci_check <results.jsonl> [--baseline PATH]
+    python -m eval.experiment.ci_check <results.jsonl> [--baseline PATH]
 
 """
 
@@ -21,12 +21,12 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from eval._result_utils import (
+from eval.core.utils import coerce_float
+from eval.experiment.results.latency import (
     compute_latency_summary,
     format_latency_table,
-    iter_result_rows,
 )
-from eval._utils import coerce_float
+from eval.experiment.results.rows import iter_result_rows
 
 _DEFAULT_BASELINE = (
     Path(__file__).parent / "baselines" / "hotel_agent_eval_smoke_baseline.json"
@@ -86,7 +86,7 @@ def _collect_scores(results_path: Path) -> dict[str, list[float]]:
     Each line in the file is a JSON object representing one evaluated case,
     whose ``evaluators`` field maps each metric key to its payload.  Only
     finite numeric ``score`` values are collected (see
-    ``eval._utils.coerce_float``); keys the baseline does not name are
+    ``eval.core.utils.coerce_float``); keys the baseline does not name are
     collected too but never read.
 
     Args:

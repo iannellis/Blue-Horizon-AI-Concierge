@@ -1870,3 +1870,18 @@ The image installs with `uv sync --frozen --no-default-groups --group api --grou
 Both requirements files and the export script are gone, and `uv.lock` is the only pinned
 list. The cost is that `uv sync` now needs `--group api` to run the app.
 
+
+### The eval package is two harnesses on a shared core
+
+The stress test had its own package, but the LangSmith experiment harness was seven
+modules in the root of `eval/`, beside the modules both harnesses share. Nothing in the
+layout said which harness a file belonged to, and the shared capture callback lived
+inside the LangSmith target package, so `eval.orchestration` and the target imported each
+other (hidden behind `TYPE_CHECKING`). `eval/` now has three packages: `core/` for what
+both harnesses use (config, capture callback, wire models, orchestration driver, database
+access, Neon reset), `experiment/` for the LangSmith harness and the CLIs that read its
+results, and `stress/`. Each harness owns its own config section and TOML file, and
+`core/` imports neither harness. Committed reference runs moved to
+`eval/reference_runs/`, and `eval/outputs/` became ignored scratch output, so a local run
+can no longer be committed by accident. The run command changed from
+`python -m eval.run_experiment` to `python -m eval.experiment`.

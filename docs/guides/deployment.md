@@ -162,7 +162,7 @@ concluding the eval is fine.
 | `ci.yml` (smoke eval) | Push to `main` | `eval/experiment/eval_config.toml`, `--dataset smoke` | `hotel_agent_eval_smoke_baseline.json` |
 | `eval_full.yml` (full eval) | Manual | `eval/experiment/eval_config.toml`, `--dataset full` | `hotel_agent_eval_full_baseline.json` |
 | `stress.yml` | Manual | `eval/stress/stress_config.toml` | None |
-| `nightly-reset.yml` | Daily (scheduled for 04:00 UTC), or manual | None | None |
+| `nightly-reset.yml` | Daily at 09:00 UTC, dispatched by a Cloudflare Worker cron trigger; or manual | None | None |
 | `docs.yml` | Push to `main` touching `docs/`, `mkdocs.yml`, or `blue_horizon/` | None | None |
 
 All evaluation workflows upload `eval/logs/` and `eval/outputs/` as downloadable

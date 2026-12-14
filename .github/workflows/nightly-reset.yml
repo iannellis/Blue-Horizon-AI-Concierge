@@ -1,6 +1,15 @@
 # Nightly Production reset for Blue Horizon AI Concierge.
 #
-# Runs on a schedule, once a day. Two things happen, in this order:
+# Runs once a day at 09:00 UTC (the middle of the night across the US),
+# started through workflow_dispatch by a Cloudflare Worker cron trigger
+# (nightly-reset-trigger, in the owner's Cloudflare account) rather than by a
+# `schedule:` trigger. GitHub queues scheduled runs at low priority, and they
+# started hours late, often in the middle of the US day while guests were
+# using the Space. A dispatched run starts within seconds. The Worker holds a
+# fine-grained token with Actions read/write on this repository only, as an
+# encrypted secret.
+#
+# Two things happen, in this order:
 #   1. Reset the Production Neon branch to its parent baseline, replenishing
 #      room availability that the day's demo bookings used up.
 #   2. Restart the HuggingFace Space, so the in-process state that has no
@@ -27,12 +36,13 @@
 # A dead man's switch (https://healthchecks.io or equivalent) is pinged on
 # success, and explicitly on failure too. This is the piece neither a failed
 # GitHub Actions run (which already emails on its own) nor an in-Space job
-# can provide: proof that the job was invoked at all. Two things silently
-# stop a schedule: GitHub disables `cron:`-triggered workflows in public
-# repositories after 60 days with no repository activity, and this repo is
-# public; and a rotated/expired NEON_API_KEY could make a step a silent
-# no-op depending on how it fails. A watchdog that expects a daily ping and
-# alerts on its absence catches both.
+# can provide: proof that the job was invoked at all. Several things can
+# silently stop it: the Worker's GitHub token expiring or being revoked, the
+# Worker or its cron trigger being removed, and a rotated/expired
+# NEON_API_KEY making a step a silent no-op depending on how it fails. A
+# watchdog that expects a daily ping and alerts on its absence catches all
+# of them. (Dispatched runs are not subject to GitHub's rule that disables
+# `cron:` workflows in public repositories after 60 days of inactivity.)
 #
 # Secrets this job reads:
 #   NEON_API_KEY         - Neon management API key for the branch reset. This one
@@ -56,11 +66,8 @@
 name: Nightly Production reset
 
 on:
+  # Dispatched daily at 09:00 UTC by the Cloudflare Worker described above.
   workflow_dispatch:
-  schedule:
-    # 04:00 UTC daily - doesn't actually run at that time. Tends to be hours later,
-    # so testing different times. Goal is to run in the middle of the night US time.
-    - cron: "37 3 * * *"
 
 jobs:
   nightly-reset:

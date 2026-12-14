@@ -1885,3 +1885,21 @@ results, and `stress/`. Each harness owns its own config section and TOML file, 
 `eval/reference_runs/`, and `eval/outputs/` became ignored scratch output, so a local run
 can no longer be committed by accident. The run command changed from
 `python -m eval.run_experiment` to `python -m eval.experiment`.
+
+
+### The nightly reset is dispatched by an external cron, not GitHub's scheduler
+
+`nightly-reset.yml` used a `schedule:` trigger. GitHub queues scheduled runs at low
+priority, and the reset routinely started hours late, often in the middle of the US day,
+restarting the Space while guests were using it. Moving the cron minute off the hour did
+not help. A Cloudflare Worker cron trigger now calls the workflow's `workflow_dispatch`
+endpoint at 09:00 UTC, and a dispatched run starts within seconds. The `schedule:` block
+is gone rather than kept as a backup, because its late run would still restart the Space
+mid-day.
+
+The Worker was chosen over a hosted cron service such as cron-job.org because a
+fine-grained token cannot be limited to one workflow: Actions write on the repository can
+dispatch the stress test and the full eval, which spend real API money. A Worker secret is
+encrypted and cannot be read back, while a hosted cron service stores the token as a
+plain request header. The healthcheck ping still catches the trigger stopping, now from an
+expired token or a removed Worker rather than GitHub's 60-day inactivity rule.

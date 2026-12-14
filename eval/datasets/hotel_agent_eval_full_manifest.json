@@ -2,18 +2,19 @@
   "dataset_file": "eval/datasets/hotel_agent_eval_full.jsonl",
   "num_cases": 255,
   "distribution": {
-    "info_only": 84,
-    "rooms_only": 98,
-    "mixed": 73
+    "info_only": 81,
+    "rooms_only": 103,
+    "mixed": 66,
+    "refuse_only": 5
   },
   "turn_counts": {
     "total_turns": 595,
-    "info_turns": 220,
-    "rooms_turns": 324,
+    "info_turns": 219,
+    "rooms_turns": 323,
     "refuse_turns": 45,
     "split_turns": 8,
     "labeled_filter_turns": 43,
-    "labeled_search_turns": 37
+    "labeled_search_turns": 36
   },
   "refuse_coverage": {
     "cases_with_refuse_turns": 45,
@@ -28,8 +29,8 @@
     "min_price": 0,
     "max_price": 39,
     "max_notice_hours": 31,
-    "min_duration_minutes": 31,
-    "max_duration_minutes": 40
+    "min_duration_minutes": 36,
+    "max_duration_minutes": 41
   },
   "sanity_checks": {
     "turns_expected_route_invalid": 0,
@@ -216,7 +217,6 @@
     "case_ids_with_booking_required_constraints": [
       "case_0005",
       "case_0023",
-      "case_0025",
       "case_0045",
       "case_0156"
     ],

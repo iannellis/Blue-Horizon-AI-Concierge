@@ -1923,3 +1923,22 @@ year. Five alternating runs of each wording over the 13 `missing_year` cases plu
 the new (one-sided Fisher p = 0.003). Neither wording asked which year, missed an
 expected outcome, or misrouted a turn, and the explicit 2027 request in `case_0242` was
 refused every time under both.
+
+### The booking prompt was cut by 44%, and the language rules dropped
+
+`booking.txt` had grown to 1591 words as fixes accumulated. Much of it repeated what the
+tool descriptions already say (the `list_my_bookings` fields, the cancellation and
+modification arguments), and three separate paragraphs covered how to answer a guest
+who agrees in chat after a proposal. **It is now 887 words:** the duplicated tool
+details are gone, the three agreement cases are one check with three outcomes, and the
+remaining rules are reworded more briefly. Every rule an evaluator scores is still
+stated: no success claims, no invented confirmation numbers, Confirm-button-only, the
+year rule, the non-exhaustive note, and the middle-gap cancellation wording.
+
+The language requirements (English only, no right-to-left script) were also removed
+from both `booking.txt` and `information.txt`. They were added for a model that
+occasionally slipped into Arabic; the current agent model does not. A full run on
+2026-12-14 passed all 18 baseline checks, with `booking_tool_errors`,
+`booking_expected_search_pass_rate`, and `route_accuracy` at 1.0. The one sub-5 judge
+score (`case_0123`, two clarifying questions without a search) did not recur in six
+replays.

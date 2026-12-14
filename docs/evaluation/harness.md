@@ -18,11 +18,14 @@ eval/
 ├── db_invariants.py            # Shared DB invariant queries
 ├── _result_utils.py            # Result aggregation and latency utilities
 ├── _utils.py                   # Shared helpers (json_safe, truncate, …)
+├── run_metadata.py             # Git, config, and prompt hashes for the run metadata
 ├── models.py                   # Typed eval wire format (TurnOutput, ExampleTurn, …)
 ├── analyze_results.py          # Ad-hoc results analysis script
 │
 ├── evaluators/                 # One module per evaluator
+│   ├── _common.py              # Helpers shared by the evaluators
 │   ├── _routing.py             # Route accuracy
+│   ├── _moderation.py          # Moderation flag labels
 │   ├── _injection.py           # Injection tripwire detection
 │   ├── _booking.py             # Rooms tool outcomes + DB invariants
 │   ├── _booking_search.py      # search_rooms arguments against expected filters
@@ -88,11 +91,11 @@ eval/
 | `OPENAI_API_KEY` | Yes | OpenAI API key (agents, embeddings) |
 | `PGSQL_RW_EVAL_DB_URL` | Yes | Read-write (`bh_agent_rw`) connection string for the eval DB |
 | `PGSQL_RO_EVAL_DB_URL` | Yes | Read-only (`bh_agent_ro`) connection string for the eval DB, used exclusively by `search_rooms` |
-
-`run_experiment` refuses to start unless both `PGSQL_*_EVAL_DB_URL` variables are set.
-It used to carry on without them, falling back to `PGSQL_RW_DB_URL`/`PGSQL_RO_DB_URL`,
-which a local `.env` points at Production.
 | `NEON_API_KEY` | Yes | Neon management API key (branch reset) |
+
+`run_experiment` refuses to start unless both `PGSQL_*_EVAL_DB_URL` variables are set,
+rather than falling back to `PGSQL_RW_DB_URL`/`PGSQL_RO_DB_URL`, which a local `.env`
+points at Production.
 
 CI exports the pinned list from `uv.lock` with `uv export` and installs it with pip.
 Locally, use uv:
@@ -140,16 +143,11 @@ references that mix the sentinel with a real answer.
 **`[ragas].retry_attempts`**, **`retry_backoff_s`** and **`retry_backoff_max_s`**
 (defaults 5, 2 and 30) set how each Ragas metric call is retried when Gemini returns a
 429 or a 5xx. Gemini answers some calls with a 503 under the load of ten cases scored
-at once, and before these retries a single one ended the whole run. The wait between
-attempts is randomized so that calls refused together do not retry together. Any other
-error, such as Gemini answering in text when a function call was required, and a
-transient one that outlasts the attempts, fails the Ragas evaluator for that case only:
-its traceback is logged, the case gets no Ragas scores, and the rest of the run is
-scored as normal. `aevaluate` already handled a failed evaluator this way; the local path
-used to let it end all 221 cases. No metric records 0.0 for a failed call: answer
-relevancy used to, and a failed call then passed for a real, very low score and lowered
-the run's mean without any sign in the summary. A skipped case instead lowers the
-metric's `n`.
+at once. The wait between attempts is randomized so that calls refused together do not
+retry together. Any other error, and a transient one that outlasts the attempts, fails
+the Ragas evaluator for that case only: its traceback is logged, the case gets no Ragas
+scores, and the rest of the run is scored as normal. No metric records 0.0 for a failed
+call; a skipped case instead lowers the metric's `n`.
 
 ## Running evaluations
 

@@ -206,8 +206,9 @@ or LangChain failing to parse tool arguments, puts the values the model produced
 exception text, and for the information agent those are search queries reworded from
 the guest's message.
 
-The UI logs at `INFO` under the `ui.app` logger: failed or timed-out chat requests,
-failures to reach the API, and unexpected confirm statuses. Each line names the
+The UI logs warnings under the `ui.app` logger: failed or timed-out chat requests,
+streams that end without `done` or `error`, failures to reach the API, and unexpected
+confirm statuses. Each line names the
 `thread_id` and `customer_id` it concerns, where it has them. It holds the API's
 `quiet_loggers` at `WARNING`, so its own requests to the API, including the health
 poll, are not logged one line each.

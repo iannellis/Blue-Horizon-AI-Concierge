@@ -50,8 +50,8 @@ baseline that CI can fail on.
   that it is already warm.
 - **Neon suspends compute after roughly 300 seconds of inactivity.** The connection
   pool's `max_idle_s` is set to 240 to drop stale connections before the server kills
-  them, and real DB-backed reads use a 20-second timeout rather than the health check's
-  3 seconds.
+  them, and the UI's data fetches use a 20-second timeout rather than the health
+  check's 3 seconds.
 - **The database must be resettable.** Anyone can click a button and put the demo back
   to a known state, which means Neon branch resets are a first-class operation and
   nothing may hold a `booking_id` across one.

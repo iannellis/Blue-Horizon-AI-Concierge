@@ -21,8 +21,8 @@ fields and is typed by the one `LlmConfig` model.
 | `[logging]` | The API's root log level, the third-party loggers kept quiet, and the endpoint and batching for log shipping to Axiom |
 | `[mcp_server.rate_limit]` | The MCP server's request rate, shared by all callers |
 
-Neon branch management (project ID, branch name, reset tuning) lives entirely in
-`eval/`, not here - the serving app has no Neon management awareness. See
+Neon branch management (project ID, branch name) lives entirely in `eval/`, not here;
+the serving app has no Neon management awareness. See
 [Evaluation](../evaluation/harness.md#prerequisites).
 
 ## Notable settings
@@ -34,8 +34,6 @@ The value is sized against the OpenAI project's rate limits of 10M tokens and 10
 requests per minute. A turn makes four or five model calls of roughly 20k input tokens
 in total and takes about 5 seconds, so 25 concurrent turns come to about 6M tokens per
 minute, leaving room for longer turns and for the embedding calls that share the quota.
-The eval judge runs on Gemini outside this semaphore, so its rate limits do not bear on
-this value.
 
 **`max_output_tokens`** in `[orchestration.llm]` (default 1000), `[info.llm]`, and
 `[booking.llm]` (default 8000 each) caps the tokens one model response may generate,
@@ -153,8 +151,8 @@ because that pool connects as the read-only `bh_agent_ro` role, so there is no w
 it that a retry could duplicate.
 
 **`[booking.proposals].ttl_s`** (default 1800) purges unconfirmed proposals only;
-confirmed ones stay in memory until the process restarts. A proposal reserves no inventory, so expiry costs a guest nothing beyond having to ask
-again. Thirty minutes is long enough for a guest to step away before confirming.
+confirmed ones stay in memory until the process restarts. A proposal reserves no inventory, so expiry costs a guest nothing beyond asking again.
+Thirty minutes is long enough to step away before confirming.
 
 **`[booking.limits].max_room_nights_per_guest`** (default 60) is the most room-nights
 one guest may hold across bookings made in the last `room_night_window_hours`
@@ -237,10 +235,9 @@ an operator raises the limit, and the UI shows it without a Send again button. S
 [Orchestration](../architecture/orchestration.md#failed-turns).
 
 **`[orchestration.messages].failed`** is shown while readiness is `FAILED`: the last
-startup attempt was classified permanent. Unlike `.unavailable` (shown for `STARTING`,
-carrying no retry instruction because recovery is expected on its own), this string must
-not offer a retry affordance the guest cannot act on - the process itself keeps
-retrying regardless, but nothing the guest does changes that.
+startup attempt was classified permanent. Unlike `.unavailable` (shown for `STARTING`),
+it must not offer a retry the guest cannot act on. The process keeps retrying
+regardless, but nothing the guest does changes that.
 
 **`[logging].level`** (default `INFO`) sets the API's root log level. `INFO` is the level
 the log is designed to be audited at; see
@@ -322,7 +319,7 @@ covers both processes when running locally.
 | `GOOGLE_CLIENT_ID` | Google OAuth client ID, enabling the login gate in the UI |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth client secret (required when `GOOGLE_CLIENT_ID` is set) |
 | `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET` | Hugging Face OAuth credentials, offering Hugging Face sign-in. Injected by the Space platform because of `hf_oauth: true`; set them by hand only to test locally |
-| `COOKIE_SECRET` | Secret used to sign the Streamlit auth session cookie (required when OAuth is enabled) |
+| `COOKIE_SECRET` | Secret used to sign the Streamlit auth session cookie. When unset, `deploy/generate_secrets.py` derives one from an OAuth client secret |
 | `AXIOM_API_KEY` | Axiom API token with ingest permission. The API and the UI ship their logs to Axiom only when this and `AXIOM_DATASET` are both set. `tests/conftest.py` blanks it, so test runs never ship |
 | `AXIOM_DATASET` | Axiom dataset the API and the UI ship their logs to |
 

@@ -55,8 +55,8 @@ rows, an exact scan is effectively instant, and an index would only add recall e
 
 An overview question such as "what services do you offer?" names no topic, so top-k
 retrieval can only return a few arbitrary items. To answer it in full, `startup_check`
-reads every amenity `category` and service `service_type` from `info_docs` (the two
-`SELECT DISTINCT` lists, combined with `UNION`) and renders them into the respond prompt
+reads every amenity `category` and service `service_type` from `info_docs` (one
+`UNION` query) and renders them into the respond prompt
 as `$catalog_categories`. For an overview question the prompt lists those names instead
 of cards. When the guest stated a feeling ("I'm bored") instead of asking, the list is
 preceded by one sentence that answers it and names the few entries that suit it best.
@@ -145,8 +145,6 @@ available nearby.
 
 ## Merge, formerly rerank
 
-The merge node was originally named `rerank`, which overstated what it does. It merges
-the three sources' results, deduplicates them, and applies the context ceiling. It does
-not run a cross-encoder or any second-stage relevance model. The rename was cosmetic but
-worth doing: a node named `rerank` invites a reader to assume a reranking model is in
-the retrieval path when none is.
+The merge node was originally named `rerank`, which overstated what it does: it
+merges the three sources' results, deduplicates them, and applies the context ceiling.
+There is no cross-encoder or other second-stage relevance model.

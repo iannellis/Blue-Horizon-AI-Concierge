@@ -6,8 +6,8 @@ application runs a fixed, read-only query. It never writes.
 
 ## The model proposes, the application decides
 
-This is the central design constraint of the whole system, and it is enforced in four
-independent places rather than by instructing the model to behave.
+The central design constraint, enforced in four independent places rather than by
+instructing the model to behave.
 
 ### 1. Two database roles
 
@@ -81,10 +81,10 @@ own prompt too. Internal identifiers, the room-level status, the
 rate columns, and renovation dates are never selected.
 
 This bounds what one search can cost. The free-form `run_sql` tool it replaced capped
-rows, not size: a single aggregated row could carry millions of characters. It also
-keeps the rules in code rather than in the prompt, which matters for any client that
-brings its own prompt, such as the [MCP server](#mcp-server). `search.py` imports
-nothing from LangChain so that such a server can wrap it directly.
+rows, not size: a single aggregated row could carry millions of characters. The fixed
+query also keeps the limits in code rather than in the prompt, so they still apply to a
+client that brings its own prompt, such as the [MCP server](#mcp-server). `search.py`
+imports nothing from LangChain so that server can wrap it directly.
 
 How a search is run is in `search_runner.search_rooms_with_retry`, which takes the
 read-only pool and its settings as arguments, so the agent and an MCP server share it.
@@ -118,10 +118,6 @@ limit message as the agent's reply, which would reach the guest as an ordinary a
 The raised `ModelCallLimitExceededError` instead fails the turn as `internal` (see
 [Orchestration](orchestration.md#failed-turns)).
 
-The grant in layer 1 is still the guarantee that search cannot write. The fixed query
-and the read-only transaction each search runs in are what the model can actually
-reach.
-
 ### 3. The propose/confirm flow
 
 To book, cancel, or modify, the agent calls a `propose_*` tool. That tool prices and
@@ -134,9 +130,8 @@ never writes; the commit re-validates and re-prices under lock.
 window before pricing, and refuse with the same message `search_rooms` gives
 (`search.date_window_problem`). When the same dates a year earlier or later fit the
 window, that message names them and tells the model to use them if the guest gave no
-year; otherwise it says no other year fits. Without the check, a wrong year reached pricing as missing
-nights and came back as "not available for every night requested", which reads as the
-room being taken.
+year; otherwise it says no other year fits. Without it, a wrong year came back as "not
+available for every night requested", which reads as the room being taken.
 
 The UI renders a confirmation dialog built strictly from the *proposal's own stored
 fields*, never from the model's chat text. Only a guest clicking **Confirm** calls
@@ -250,8 +245,8 @@ defenses hold.
 | `propose_modification` | None (in-process) | A proposal id, or a refusal past the [room-night limit](#room-night-limit) |
 
 `list_my_bookings` takes its `customer_id` from `RunnableConfig`, injected by the
-server. The parameter is invisible to the model, so the model cannot ask for another
-guest's reservations by passing a different id.
+server and invisible to the model, so the model cannot ask for another guest's
+reservations.
 
 ## MCP server
 
@@ -262,13 +257,11 @@ agent's pieces rather than copying them: `build_search_args_model` for the argum
 `SEARCH_TOOL_DESCRIPTION` for the tool description, and `search_rooms_with_retry` to run
 the search. A client therefore gets the same validation, result cap, and guidance as the
 booking agent, with none of the booking prompt. The server prefixes the description with
-the hotel's name. The agent's copy needs none, since the concierge serves only this hotel.
-Without the name, a client asked to search Blue Horizon's rooms has nothing tying the
-request to this tool, and searches the web. The prefix also gives the demo's calendar
+the hotel's name, since without it a client has nothing tying "search Blue Horizon's
+rooms" to this tool and searches the web. The prefix also gives the demo's calendar
 window, read from the database at startup, and says to treat those dates as open
-whatever today's date is. The agent's prompt carries its own rules for the window and
-never gives it today's date, but a client usually knows the date, and without that note
-it treats a window that has passed as unbookable.
+whatever today's date is; a client usually knows the date, and otherwise treats a
+window that has passed as unbookable.
 
 It connects only through `PGSQL_RO_DB_URL`. At startup it checks those credentials,
 reads the room vocabularies and room count that the argument model is built from, and

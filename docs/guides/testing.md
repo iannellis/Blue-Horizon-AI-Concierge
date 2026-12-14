@@ -54,15 +54,18 @@ for the incident that surfaced this.
 
 ```
 tests/
+  agents/         # Shared agent helpers: lifecycle guard, LLM construction, prompts
   api/            # FastAPI endpoints, content negotiation, SSE events
   booking/        # write_ops, proposals, room search, DB invariants, role privileges
   information/    # Parser, retrieval, graph nodes
   orchestration/  # Router and manager
-  load_data/      # Pure pandas helpers: overlap resolution, clamping, customer ranking
+  load_data/      # Loaders: pure pandas helpers, overlap resolution, customer ranking
+  mcp_server/     # The MCP server's tool and rate limit
   deploy/         # generate_secrets.py
   eval/           # Evaluator and harness unit tests
   ui/             # Streamlit app behavior
   conftest.py     # The Production-branch guard
+  test_config.py, test_logging_setup.py
 ```
 
 ## Linting and type checking

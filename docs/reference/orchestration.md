@@ -16,6 +16,10 @@
 
 ::: blue_horizon.agents.orchestration.resources
 
+## Moderation
+
+::: blue_horizon.agents.orchestration.moderation
+
 ## Formatting
 
 ::: blue_horizon.agents.orchestration.formatting

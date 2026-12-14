@@ -117,7 +117,7 @@ runs the startup database reads and builds the tool schema.
 ## Continuous integration
 
 [`.github/workflows/ci.yml`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/.github/workflows/ci.yml)
-runs on every push to `main` that touches relevant paths. It is path-filtered, so an
+runs on every push to `main` that touches relevant paths, or manually. It is path-filtered, so an
 eval-only change does not rebuild the container and a docs-only change runs nothing.
 
 ```
@@ -162,14 +162,16 @@ concluding the eval is fine.
 | `ci.yml` (smoke eval) | Push to `main` | `eval_config.toml`, `--dataset smoke` | `hotel_agent_eval_smoke_baseline.json` |
 | `eval_full.yml` (full eval) | Manual | `eval_config.toml`, `--dataset full` | `hotel_agent_eval_full_baseline.json` |
 | `stress.yml` | Manual | `stress_config.toml` | None |
-| `docs.yml` | Push to `main` touching `docs/` or `mkdocs.yml` | None | None |
+| `nightly-reset.yml` | Daily (scheduled for 04:00 UTC), or manual | None | None |
+| `docs.yml` | Push to `main` touching `docs/`, `mkdocs.yml`, or `blue_horizon/` | None | None |
 
 All evaluation workflows upload `eval/logs/` and `eval/outputs/` as downloadable
 artifacts. The smoke eval blocks the deploy job on failure.
 
 ### Required secrets and variables
 
-Secrets, set on the `CI` environment:
+Secrets. `HF_TOKEN` and `HEALTHCHECK_PING_URL` are on the `Production` environment,
+`NEON_API_KEY` is repository-level, and the rest are on `Testing`:
 
 | Secret | Purpose |
 |---|---|
@@ -180,17 +182,18 @@ Secrets, set on the `CI` environment:
 | `PGSQL_RW_EVAL_DB_URL` | Development branch, read-write role |
 | `PGSQL_RO_EVAL_DB_URL` | Development branch, read-only role |
 | `PGSQL_ROOT_EVAL_DB_URL` | Development branch, schema owner. Optional; the one test needing it skips gracefully |
-| `HF_TOKEN` | HuggingFace write token |
+| `HF_TOKEN` | HuggingFace write token (deploy, nightly Space restart) |
+| `HEALTHCHECK_PING_URL` | Dead man's switch pinged by the nightly reset |
 
-Variables: `LANGSMITH_TRACING`, `LANGCHAIN_PROJECT`, `HF_SPACE`.
+The one variable is `HF_SPACE` (`Production` environment). `LANGSMITH_TRACING` and
+`LANGCHAIN_PROJECT` are set in each eval workflow's own `env:` block.
 
 ## Updating dependencies
 
 `uv.lock` is the only pinned list. The `Dockerfile` installs the `api` and `ui` groups
 from it with `uv sync --frozen --no-default-groups`, which leaves out `fastmcp`, and
-Prefect Horizon runs a plain `uv sync`. CI exports its list at install time with
-`uv export` for the `api`, `ui`, `eval`, and `mcp` groups (`mcp` lets the DB tests import
-the MCP server). After changing dependencies in `pyproject.toml`, run `uv lock` and commit
+Prefect Horizon runs a plain `uv sync`. CI runs `uv export` at install time for the `api`,
+`ui`, `eval`, and `mcp` groups (`mcp` lets the DB tests import the MCP server). After changing dependencies in `pyproject.toml`, run `uv lock` and commit
 `uv.lock` with it.
 
 Put a package the MCP server imports in the base dependencies, and one only the API,
@@ -214,7 +217,7 @@ uv run mkdocs serve
 Then open `http://127.0.0.1:8000`.
 
 `.github/workflows/docs.yml` builds the site and publishes it to GitHub Pages on every
-push to `main` that touches `docs/`, `mkdocs.yml`, or the Python package. The Pages
+push to `main` that touches `docs/`, `mkdocs.yml`, or `blue_horizon/`. The Pages
 source must be set to **GitHub Actions** in the repository settings.
 
 mkdocstrings reads the source statically via [griffe](https://mkdocstrings.github.io/griffe/)

@@ -35,8 +35,8 @@ twice in one turn.
 
 Refusals never reach a sub-agent. They return `[orchestration.messages].refusal`
 verbatim, so a refusal costs the router's and the check's parallel LLM calls rather than
-a full pipeline: this is why the refuse route's p95 latency is roughly a quarter of the
-other two.
+a full pipeline: this is why the refuse route's p95 latency is roughly a fifth of the
+info and booking routes'.
 
 ### Injection check
 
@@ -235,7 +235,7 @@ information answer still reads `[orchestration.messages].database_unavailable`.
 read the failure copy rather than the reply that described it. A failed information
 part leaves the booking part's proposal confirmable.
 
-`finalize` then removes the failed turn from history entirely. The manager reads
+A failed turn is removed from history entirely by `finalize`. The manager reads
 `turn_error` from `finalize`'s own output, emits an `error` event instead of `done`, and
 invalidates any proposal the turn created. `moderate_message` clears `turn_error`,
 `injection_error`, and `flagged` at the start of every turn, so a failure or flag still
@@ -256,10 +256,9 @@ resend fails the same way until the limit is raised.
 The two `unavailable` rows cover the two ways a booking tool reports an outage.
 `list_my_bookings` and the `propose_*` tools raise `BookingUnavailableError`, which
 `create_agent` does not catch, so it escapes the booking agent. `search_rooms` instead returns
-its outage as a result, so the second row discards a reply the agent did produce. After a database
-outage the model writes its own account of it, which would reach the guest as an
-ordinary answer, free to invite a retry in its own words, and without the Send again
-button. The booking node reads the `error_kind` of its part's `search_rooms` results,
+its outage as a result, so the second row discards a reply the agent did produce: left
+alone, the model's own account of the outage would reach the guest as an ordinary
+answer, free to invite a retry, and without the Send again button. The booking node reads the `error_kind` of its part's `search_rooms` results,
 never the reply text, and only results since the turn's own guest message count.
 
 A router or sub-agent exception whose cause chain contains a `BookingUnavailableError` or
@@ -267,8 +266,7 @@ a network failure (a LangChain `ModelConnectionError` or `ModelTimeoutError`, or
 `OSError` such as a failed DNS lookup) is logged as one warning line naming the root
 cause. Any other exception is logged at ERROR with its full traceback.
 
-Two things follow. A failure can no longer reach a client looking like an ordinary
-reply, which is what previously kept the UI from offering its Send again button. And the
+A failure therefore cannot reach a client looking like an ordinary reply, and the
 router never reads an apology in history as something the concierge said. See
 [API Reference](../api.md#streaming-events) for the event shape, and
 [Design Decisions](../design-decisions.md#a-failed-turn-was-reported-as-a-successful-one)

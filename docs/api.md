@@ -88,9 +88,9 @@ data: {"type": "done", "response": "I've put together a request for you to revie
 | `done` | Final assistant response for a turn that completed |
 | `error` | The turn did not complete; ends the stream in place of `done` |
 
-A `proposal` event appears after a `propose_*` tool call, carrying the same fields the
-confirmation dialog renders. `summary` is action-shaped (`book`, `cancel`, or `modify`)
-and is **never** derived from the assistant's own text.
+A `proposal` event carries the fields the confirmation dialog renders. Its `summary` is
+action-shaped (`book`, `cancel`, or `modify`) and is **never** derived from the
+assistant's own text.
 
 A turn that does not complete ends with an `error` event instead of `done`, never both.
 That covers a router or sub-agent timeout or exception, a turn that produced no reply,
@@ -151,9 +151,9 @@ The flow:
 4. The response carries the confirmation number and the receipt text. The application
    also writes that receipt into the LangGraph thread, so the agent's next turn knows
    what happened. A replayed confirm (`already_confirmed: true`) returns the same receipt
-   but does not write it into the thread a second time. A `409` refusal is written into the thread the same way, as a note
-   beginning "Not confirmed:", so the agent does not go on pointing the guest at a
-   proposal that no longer exists.
+   but does not write it into the thread a second time. A `409` refusal is written into
+   the thread the same way, as a note beginning "Not confirmed:", so the agent does not
+   go on pointing the guest at a proposal that no longer exists.
 
 Or the guest declines, and the client calls `POST /v1/booking/dismiss`.
 

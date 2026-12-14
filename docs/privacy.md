@@ -39,7 +39,7 @@ needs it.
 
 ### Bookings
 
-Each visitor is assigned a fictional guest at random. Bookings you make are stored
+Each visitor is assigned a fictional guest. Bookings you make are stored
 under that guest in the demo's database, which is reset to its original state every
 night.
 

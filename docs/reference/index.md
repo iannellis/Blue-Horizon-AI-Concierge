@@ -7,7 +7,7 @@ API documentation generated from the source's Google-style docstrings.
 | [Orchestration](orchestration.md) | `agents.orchestration.*`, `agents.exceptions`, `agents.prompt_utils` |
 | [Information agent](information.md) | `agents.information.*` |
 | [Booking agent](booking.md) | `agents.booking.*` |
-| [API and config](api.md) | `api.app`, `config`, `neon`, `load_data.*` |
+| [API and config](api.md) | `api.app`, `config`, `logging_setup`, `load_data.*` |
 
 These pages are generated statically by
 [mkdocstrings](https://mkdocstrings.github.io/) via

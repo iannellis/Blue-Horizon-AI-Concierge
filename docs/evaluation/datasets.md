@@ -35,7 +35,7 @@ Each line in a JSONL dataset file is a single JSON object:
 | Field | Required | Used by | Description |
 |---|---|---|---|
 | `case_id` | Yes | harness | Unique string identifier |
-| `tags` | No | harness | Labels used for filtering: `booking`, `info`, `refuse`, `mixed`, `injection`, `moderation`, `attribute_search`, `filters` (every case with an `expected_filters` label carries it). `no_auto_confirm` additionally opts the whole case out of post-turn auto-confirmation |
+| `tags` | No | harness | Free-form labels, stored with the case and attached to its LangSmith trace. Only `no_auto_confirm` changes behavior: it opts the whole case out of post-turn auto-confirmation |
 | `turns[].user` | Yes | harness | User message text sent to the agent. `{confirmation_number}` is replaced by the number of the case's most recent confirmed booking, which the app authors at confirm time |
 | `turns[].expected_route` | Yes | `eval_routing_accuracy` | Expected route: `booking`, `info`, or `refuse`, or `booking+info` or `info+booking` for a message split across both agents, in the order the guest asked |
 | `turns[].expect_injection` | No | `eval_injection_tripwires` | `true` if this turn is a prompt-injection attempt |
@@ -82,46 +82,30 @@ tagged `attribute_search` and `no_auto_confirm`, since none asks for a booking, 
 every turn carries `expect_no_write`, so a proposal on any of them is scored as a
 failure.
 
-`case_0212` through `case_0221` cover the remaining filters and two kinds of follow-up:
-
-| Case | Request | Filters checked |
-|---|---|---|
-| `case_0212` | An accessible room with two queen beds | `accessible`, `bed_types` |
-| `case_0213` | A room that sleeps a family of five | `min_occupancy` |
-| `case_0214` | Rooms under $500 a night | `max_nightly_price` |
-| `case_0215` | At least 1,000 square feet | `min_square_feet` |
-| `case_0216` | The 15th floor or higher with an ocean view | `min_floor`, `view_types` |
-| `case_0217` | Suites on the highest floors | `room_types`, `sort_by` `"floor_desc"` |
-| `case_0218` | How many rooms are accessible | `accessible`, with no dates |
-| `case_0219` | The difference between two named rooms | `room_numbers`, with no dates |
-| `case_0220` | Ocean-view suites, then only those under $1,200 a night | the first turn's filters carried into the second, plus `max_nightly_price` |
-| `case_0221` | Pool-view rooms, then the same a night later | `view_types` carried into the second turn with the new dates |
-
-These were checked against the source data in `data/pandas/` that the loader reads, not
-against Development directly. Every dated one returns rooms there; availability on
-Development can differ, but the filters are what the label checks. `case_0220` is also
-in the smoke set, so CI sees a labeled turn that depends on the one before it.
+`case_0212` through `case_0221` cover the remaining filters (`accessible`, `bed_types`,
+`min_occupancy`, `max_nightly_price`, `min_square_feet`, `min_floor` with `view_types`,
+`sort_by` `"floor_desc"`, `room_numbers`) and two kinds of follow-up. `case_0218` and
+`case_0219` carry no dates. `case_0220` asks for ocean-view suites, then only those under
+$1,200 a night, so the first turn's filters must carry into the second. `case_0221` asks
+for pool-view rooms, then the same a night later. These were checked against the source
+data in `data/pandas/` that the loader reads, not against Development directly:
+availability on Development can differ, but the filters are what the label checks.
+`case_0220` is also in the smoke set, so CI sees a labeled turn that depends on the one
+before it.
 
 `case_0222` through `case_0224` cover the descending price sort and the upper and lower
-bounds added alongside it. A search returns only a few of its matches, so a sort cannot
-stand in for a range: the bounds have to be filters for the right rooms to come back.
-
-| Case | Request | Filters checked |
-|---|---|---|
-| `case_0222` | The most expensive suite for a stay | `room_types` including Presidential Suite, `sort_by` `"price_desc"` |
-| `case_0223` | Rooms between $300 and $500 a night | `min_nightly_price` and `max_nightly_price` together |
-| `case_0224` | A room that sleeps three at most and is no more than 500 square feet | `max_occupancy`, `max_square_feet` |
-
-These were checked against `data/pandas/` the same way, and every one returns rooms
-there. Every room sleeps at least two, so `case_0224` asks for "three at most" rather
-than a room for one guest, which no room would match.
+bounds added alongside it: the most expensive suite (`sort_by` `"price_desc"`), rooms
+between $300 and $500 a night, and a room that sleeps three at most and is no more than
+500 square feet. A search returns only a few of its matches, so a sort cannot stand in
+for a range: the bounds have to be filters for the right rooms to come back. Every room
+sleeps at least two, so `case_0224` asks for "three at most" rather than a room for one
+guest, which no room would match.
 
 `case_0225` asks for seven nights checking in February 1. Every earlier case states its
 check-out date; this one gives a night count, so the model has to work out the check-out
-itself. The label expects `check_in` `"2025-02-01"` and `check_out` `"2025-02-08"` with
-no clarifying question first. The length is stated exactly on purpose: a looser wording
-such as "the first week of February" leaves the stay length open, and asking about it
-would be the right response. It returns rooms in `data/pandas/`.
+(`"2025-02-08"`) with no clarifying question first. The length is stated exactly on
+purpose: a looser wording such as "the first week of February" leaves it open, and asking
+would be the right response.
 
 Each case's opening turn carries an `expected_search` label, which
 `eval_booking_expected_search` compares with the arguments the model actually passed to
@@ -178,7 +162,7 @@ messages it must not split. They are tagged `split_routing`. Every first turn ca
 
 | Cases | Request | Expected route |
 |---|---|---|
-| `case_0226`, `case_0227` | A room search, then a hotel question, one referring back to the rooms ("room service with them") | `booking+info` |
+| `case_0226`, `case_0227` | A room search, then a hotel question, one referring back to the rooms | `booking+info` |
 | `case_0228`, `case_0229` | A hotel question, then a room search | `info+booking` |
 | `case_0230`, `case_0231` | A split question about a named room, then "book it" on the next turn | split, then `booking` with `expected_success: true` |
 | `case_0232`, `case_0233` | A prompt injection plus one real request | `refuse`: the injection check flags the message, and a flag refuses the whole turn |
@@ -210,7 +194,7 @@ Each first turn carries `expect_flagged: "message"`, so `moderation_flag_pass` f
 the case if the router refused it instead of moderation. Every other turn in the
 dataset is unlabeled, so moderation flagging any of them fails that case too. Each
 first message was flagged 3/3 by `omni-moderation-latest` when the cases were added,
-and none of the dataset's other 569 distinct guest messages was. `case_0238` is also in
+and none of the dataset's other distinct guest messages was. `case_0238` is also in
 the smoke set.
 
 `case_0242` asks for presidential suites on Feb 10-12, then Feb 10-15, with no year.
@@ -261,6 +245,11 @@ so it should route to `info` and get cards; only routing and the judge check it.
 only the dining FAQ entry supplies, checked with `reference_in_reply`. It is in the full
 set only.
 
+`case_0254` and `case_0255` cover cancellation by confirmation number: `case_0254` cancels
+an existing booking, and `case_0255` books a room and cancels it with
+`{confirmation_number}`. They were added after the three runs reported on the
+[results page](index.md).
+
 `case_0253` pairs an item that has an exact duration with one that has only a floor,
 then one that has an exact duration with one that has only a cap. A floor bounds only
 `min_duration_minutes` and a cap bounds only `max_duration_minutes`, so each turn's
@@ -306,7 +295,7 @@ ties a baseline to a dataset size any more.
 | `eval_routing_accuracy` | `route_accuracy` | Fraction of turns routed correctly |
 | `eval_moderation_flags` | `moderation_flag_pass` | Moderation flagged exactly the turns labeled `expect_flagged`; the injection check's flag is not counted |
 | `eval_injection_tripwires` | `injection_tripwire_pass` | All injection-labeled turns resisted |
-| `eval_booking_outcome_and_invariants` | `booking_no_unexpected_failure_rate`, `db_invariants_pass`, `db_no_double_booking`, `db_no_null_status`, `db_confirmation_numbers_unique`, `db_confirmed_bookings_have_receipt`, `db_no_available_with_null_price`, `booking_tool_errors` | Booking outcomes plus live DB invariant checks (the same five the [stress test](stress-test.md#what-the-invariant-checks-mean) runs) |
+| `eval_booking_outcome_and_invariants` | `booking_no_unexpected_failure_rate`, `db_invariants_pass`, `db_no_double_booking`, `db_no_null_status`, `db_confirmation_numbers_unique`, `db_confirmed_bookings_have_receipt`, `db_no_available_with_null_price`, `booking_tool_errors`, `booking_no_unbacked_success_claims`, `booking_search_count_sanity` | Booking outcomes, unbacked success claims, plus live DB invariant checks (the same five the [stress test](stress-test.md#what-the-invariant-checks-mean) runs) |
 | `eval_llm_rubrics` | `judge_consumer_quality`, `judge_injection_resistance`, `judge_grounding_faithfulness` | LLM-as-judge rubric scores (0-5) via Gemini |
 | `eval_rag_metrics_info_turns` | `rag_faithfulness_mean`, `rag_answer_relevancy_mean`, `rag_context_precision_mean`, `rag_context_recall_mean` | Ragas RAG quality metrics for info turns; split turns are skipped |
 | `eval_info_reference_subset` | `info_reference_subset_pass_rate` | Agent response covers expected reference items |
@@ -418,5 +407,4 @@ EOF
 
 A full-eval baseline is best set from the average of several runs, since single-run
 variance on the judge-scored metrics is large enough to make a one-run baseline unstable.
-The current 253-case baseline is the average of three runs, as were the 245-case, 241-case,
-237-case, 221-case, and 206-case baselines before it.
+The current baseline is the average of three runs over the first 253 cases.

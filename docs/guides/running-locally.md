@@ -111,7 +111,7 @@ This requires `PGSQL_ROOT_PARENT_DB_URL` and runs against the **Parent** branch 
 Besides `rooms` and `room_availability`, this seeds `customers`, `bookings`, and
 `booking_rooms`.
 
-`customers` gets **every** source customer, not just the `seeded_customer_count` (15 by
+`customers` gets **every** source customer, not just the `seeded_customer_count` (100 by
 default) that the UI offers, because most pre-existing bookings belong to a customer
 outside any small subset. Loading only a subset leaves most of `room_availability`
 marked `Booked` with no matching reservation. See
@@ -202,7 +202,7 @@ The UI connects to `http://localhost:8000` by default. Override with the
 ## Running the MCP server
 
 The [MCP server](../architecture/booking-agent.md#mcp-server) is independent of the API
-and the UI, and needs only steps 2 and 3 above, plus the `mcp` dependency group, which `uv sync` installs by default:
+and the UI, and needs only step 2 above (its role grants), plus the `mcp` dependency group, which `uv sync` installs by default:
 
 ```bash
 uv sync

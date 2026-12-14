@@ -1,14 +1,14 @@
 # Evaluation results
 
-Metrics collected over the 253-case dataset,
-[`eval/datasets/hotel_agent_eval_full.jsonl`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/datasets/hotel_agent_eval_full.jsonl).
+Metrics collected over the first 253 cases of the full dataset,
+[`eval/datasets/hotel_agent_eval_full.jsonl`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/datasets/hotel_agent_eval_full.jsonl),
+which has 255 cases now.
 
 **Every figure below is the mean of three full runs** on 2026-12-01, with the observed
 range across those runs given alongside. All three ran the same agent models, prompts,
 and configuration: the prompt and config hashes recorded in each run's `summary.json`
 match. Single-run variance on the judge-scored metrics is large enough that a one-run
-number is misleading, which is why the repository's full-eval baseline is also set from
-a three-run average rather than a single run.
+number is misleading, so the full-eval baseline is also a three-run average.
 
 Raw outputs:
 [`eval/outputs/Full-dataset-26-12-02/`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/tree/main/eval/outputs/Full-dataset-26-12-02),
@@ -22,15 +22,14 @@ one subfolder per run.
 
 ## What grades what
 
-Every metric that requires a model judge or scorer - all three conversation-level scores
-plus the four RAG metrics - is graded by Gemini `gemini-3.5-flash-lite`, configured in
+Every metric that needs a model, the three conversation-level scores and the four RAG
+metrics, is graded by Gemini `gemini-3.5-flash-lite`, configured in
 [`eval/eval_config.toml`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/eval_config.toml)
 as both `[judge].model` and `[ragas].llm_model`.
 
-**RAG answer relevancy** additionally embeds the question with the Gemini
-`gemini-embedding-2` model (`[ragas].embedding_model`) to compare it against the query
-Ragas regenerates from the answer. It is the only metric in this run that consumes an
-embedding model rather than pure LLM judging.
+**RAG answer relevancy** additionally embeds the question with `gemini-embedding-2`
+(`[ragas].embedding_model`) to compare it against the query Ragas regenerates from the
+answer. It is the only metric that uses an embedding model.
 
 The remaining per-turn metrics - route accuracy, booking outcomes, info filters and
 reference checks - are deterministic, code-based checks with no model in the loop.
@@ -109,11 +108,6 @@ it matches "already confirmed" and "already done" as well as "is booked".
     1.0 both ways. The conversation-level judge scores above are case-based already, and
     match the baseline exactly.
 
-    Before these runs, a case with no turn scored for a RAG metric got 0.0 for that metric
-    instead of no score, so the case-based precision mean counted every case whose info
-    turns all had the "nothing matched" reference as a 0.0. That held the 241-case
-    baseline's precision at 0.891. The turn-based figure was never affected.
-
 **Route accuracy** measures how often the router correctly dispatches to the information
 or booking agent, both, or refuses. Of 759 conversations (253 cases, three runs), five
 turns were misrouted, all to booking. `case_0248`'s "What can I book here for under
@@ -134,7 +128,7 @@ then matched the labels on every turn except four whose refusal comes from the
 moderation check or the injection gate rather than the router.
 
 **Booking - expected search pass rate** checks the arguments of `search_rooms` calls on
-the 37 turns labeled with an `expected_search`: the attribute-search cases `case_0207`
+the 36 turns labeled with an `expected_search`: the attribute-search cases `case_0207`
 through `case_0225`, the split-routing cases that search, the missing-year case
 `case_0242`, and the named-room comparison `case_0243`. Every labeled turn passed in all
 three runs. The labels accept only the

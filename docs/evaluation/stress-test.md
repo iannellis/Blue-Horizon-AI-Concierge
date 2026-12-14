@@ -77,21 +77,14 @@ that an operation finishing before it had already won. 25 lost at confirm after 
 proposal (21 bookings, all on hot slots, and 4 modifications), and the rest were
 refused before any proposal was made.
 
-The conflict rate is back within the 2026-08 to 2026-10 range after the 2026-11-11 run
-sat six points above it. The workload drew the same 169 bookings as on 2026-11-11, and
-138 of them targeted a hot slot, against 142. The difference came from the rest of the
-mix: 25 cancels against 20 freed more hot slots for a later guest to win, so 20 hot-slot
-bookings won, against 17. Bookings into other slots won 31 of 31, against 26 of 27, and
-modifies conflicted less (40 of 56, against 48 of 61).
-
 !!! note "A 2026-10-16 run failed reconciliation"
     The first of two 2026-10-16 runs reconciled 26 of 27 expected bookings. No write was wrong.
     A confirm that lost its race retired the proposal but left nothing in the thread, so
     when the guest asked again the agent told them to press a Confirm button that no
     longer existed. The harness then counted that reply as a success. Both are fixed: a
     refused confirm now writes an app-authored note into the thread, and the harness
-    counts a success only when a confirm succeeded. The 2026-10-16 run in the table
-    below is the rerun. See
+    counts a success only when a confirm succeeded. The 2026-10-16 column in the
+    table below is the rerun. See
     [Design Decisions](../design-decisions.md#a-refused-confirm-left-the-agent-pointing-at-a-dead-proposal).
 
 !!! note "89 conflicts were flagged as suspicious"
@@ -115,11 +108,8 @@ modifies conflicted less (40 of 56, against 48 of 61).
     was done by hand.
 
     The count is higher than in the runs before 2026-10-16 (13 to 18) partly by
-    construction. The harness now counts any operation with no successful confirm as a
-    conflict, including one where the agent asked a clarifying question, so more
-    operations are candidates. It rose from 51 to 89 despite fewer conflicts because
-    more slots were released: 41 successful cancels and moves away from a booked room,
-    against 33 on 2026-11-11.
+    construction: the harness now counts any operation with no successful confirm as a
+    conflict, including one where the agent asked a clarifying question.
 
 ### What the earlier runs show
 
@@ -166,7 +156,7 @@ behavioral change: the workload re-randomizes its hot targets and its operation 
 run. The 2026-11-11 run's six-point move is the same variance: its mix had more
 bookings drawing a hot slot than 2026-10-16's (142, against 115), and a hot slot can be
 won only once unless a cancel frees it. The 2026-12-03 run's return to 36.8% is that
-variance running the other way, as described above.
+variance running the other way.
 
 The 2026-09-15 run's latency was nearly three times the others' under the same workload,
 concurrency, and models. With the 2026-10-16 run back at 16.3 s, that run looks like an
@@ -265,7 +255,8 @@ much as it checks the agent.
 
 ## Failure log
 
-`stress_failures.jsonl` flags any `search_rooms` call that returned an error, which is
-not the same thing as a connectivity failure. A correctly-refused conflict is not a
+`stress_failures.jsonl` holds every operation with a Python-level error, an `error`
+outcome, or any `search_rooms` call that returned an error, which is not the same thing
+as a connectivity failure. A correctly-refused conflict is not a
 failure; a search with invalid arguments that the agent corrected on retry will still
 appear there. Each operation's search calls are logged under `search_calls`.

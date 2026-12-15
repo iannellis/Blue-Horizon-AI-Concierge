@@ -36,46 +36,49 @@ of 10 room and date targets to force contention. Every operation went through th
 propose-then-auto-confirm path, the harness's stand-in for a human clicking Confirm, so
 this exercises real commits under load rather than just proposals.
 
-Run of 2026-12-03, in `eval/reference_runs/stress_20261204_024117/` (the directory name is in
-UTC). Overall status **PASS**. It is the first run since the write path started locking
-booked rooms and cancelled or modified nights in one fixed order, refusing a retried
-trim, and refusing a second concurrent turn on one thread, and since the stress test
-moved onto the eval harness's five shared invariant checks. Every reply was a proposal
-or a "this room isn't available" refusal.
+Run of 2026-12-14, in `eval/reference_runs/stress_20261215_052020/` (the directory name is in
+UTC). Overall status **PASS**. It is the first run since the booking prompt was cut from
+1591 to 887 words and its year rule rewritten (see
+[Design Decisions](../design-decisions.md#the-booking-prompt-was-cut-by-44-and-the-language-rules-dropped)).
+Every reply was a proposal or a "this room isn't available" refusal; none was a
+clarifying question or a database error.
 
 | Result | Value |
 |--------|-------|
 | Operations completed (of 250) | 250 (0 errored) |
-| Successful bookings/modifies/cancels | 92 (36.8%) |
-| Correctly-refused conflicts | 158 (63.2%) |
+| Successful bookings/modifies/cancels | 80 (32.0%) |
+| Correctly-refused conflicts | 170 (68.0%) |
 | Double-booking violations | 0 |
 | Reservations with null status | 0 |
 | Duplicate confirmation numbers | 0 |
 | Bookings missing a confirmation number | 0 |
 | Available nights without a price | 0 |
-| Expected bookings confirmed in DB | 26 / 26 |
-| Wall-clock elapsed | 73.1 s (3.42 ops/s) |
-| Per-operation latency (mean / median / p95) | 11.2 s / 11.4 s / 14.2 s |
+| Expected bookings confirmed in DB | 22 / 22 |
+| Wall-clock elapsed | 69.9 s (3.58 ops/s) |
+| Per-operation latency (mean / median / p95) | 11.6 s / 11.8 s / 14.0 s |
 
 Per-operation latency here is far higher than the
 [single-turn eval latency](index.md#latency-end-to-end-ms) because each stress operation
 is a full propose-then-confirm round trip under 50-way concurrency against the same
 `llm_concurrency` semaphore, not one turn on an idle system. It measures saturation
 behavior, not the latency a guest experiences. The server logs show it directly: of a
-mean 11.1 s turn, 5.1 s (46%) was spent waiting for one of the 25 semaphore slots,
-unchanged from 4.9 s of 10.6 s on 2026-11-11. In the 2026-10-16 run, with 15 slots, the
-wait was 10.9 s of a 16.2 s turn (67%).
+mean 11.5 s turn, 5.3 s (46%) was spent waiting for one of the 25 semaphore slots,
+the same share as the 5.1 s of 11.1 s on 2026-12-03. In the 2026-10-16 run, with 15
+slots, the wait was 10.9 s of a 16.2 s turn (67%).
 
 The high conflict rate is expected and by design. With 80% of operations targeting the
 same 10 hot slots, most of them are *supposed* to lose the race. What matters is that
 they lose it cleanly: a refusal a guest can understand, not a partial write or a raw
-database error.
+database error. The split between successes and conflicts moves from run to run with
+how the random workload lands on the hot slots (92 and 158 on 2026-12-03).
 
-Every one of the 158 conflicts lost to an earlier winner. Replaying the operations log
-in completion order, each refused booking or modification asked for at least one night
-that an operation finishing before it had already won. 25 lost at confirm after a
-proposal (21 bookings, all on hot slots, and 4 modifications), and the rest were
-refused before any proposal was made.
+Every one of the 170 conflicts lost to another guest. Replaying the operations log, each
+refused booking or modification asked for at least one night that another guest held at
+some point while the refused turn was running. 42 lost at confirm after a proposal (39
+bookings and 3 modifications, all on hot slots), and the rest were refused before any
+proposal was made. Checked only against the state when each turn finished, 15 of them
+look unexplained: the nights were released by a cancel or modify that landed while the
+refused turn was still running, after its search had seen them taken.
 
 !!! note "A 2026-10-16 run failed reconciliation"
     The first of two 2026-10-16 runs reconciled 26 of 27 expected bookings. No write was wrong.
@@ -87,29 +90,27 @@ refused before any proposal was made.
     table below is the rerun. See
     [Design Decisions](../design-decisions.md#a-refused-confirm-left-the-agent-pointing-at-a-dead-proposal).
 
-!!! note "89 conflicts were flagged as suspicious"
+!!! note "27 conflicts were flagged as suspicious"
     Reconciliation flags a conflict as *suspicious* when none of the nights it targeted
     are booked in the final database state, which can mean the agent refused a room that
     was actually available. It can also happen legitimately, when a booking was made and
-    then cancelled later in the same run, so the signal is informational rather than a
-    failure, and the run passed reconciliation.
+    then cancelled or moved later in the same run, so the signal is informational rather
+    than a failure, and the run passed reconciliation.
 
-    None of the 89 is an over-refusal. Replaying the operations log, applying each
-    successful book, modify, and cancel in completion order, reproduces exactly 89
-    conflicts whose nights end the run free, and every one of them targeted nights that
-    an earlier operation had won and a later one released. The summary's 10 detailed
-    entries (capped by `reconcile_max_detail`) show the pattern: nine target room 109,
-    2025-04-26 to 04-28, the most contended slot with 27 attempts. Three guests won it in
-    turn. The first modified the stay to another room, and the second and third each
-    cancelled, so it ended free and every refusal against it in between reads as
-    suspicious. Telling that apart from an over-refusal inside the harness would need
-    the reconciliation pass to check nights against the state at the time of the
-    operation rather than the final state. That is not implemented; the replay above
-    was done by hand.
+    None of the 27 is an over-refusal: the replay above accounts for every conflict. The
+    summary's 10 detailed entries (capped by `reconcile_max_detail`) split evenly between
+    two hot slots, room 808 on 2025-04-26 to 04-28 and room 326 on 2025-04-23 to 04-25.
+    Room 808's shows the pattern: one guest booked it, then modified the stay to another
+    room; a second guest modified into it three seconds later and later moved out too, so
+    it ended free and every refusal against it in between reads as suspicious. Telling
+    that apart from an over-refusal inside the harness would need the reconciliation
+    pass to check nights against the state at the time of the operation rather than the
+    final state. That is not implemented; the replay above was done by hand.
 
-    The count is higher than in the runs before 2026-10-16 (13 to 18) partly by
-    construction: the harness now counts any operation with no successful confirm as a
-    conflict, including one where the agent asked a clarifying question.
+    The count was 89 on 2026-12-03 and 13 to 18 before 2026-10-16. It depends on how
+    many hot slots end the run free, and since 2026-10-16 the harness counts any
+    operation with no successful confirm as a conflict, including one where the agent
+    asked a clarifying question.
 
 ### What the earlier runs show
 
@@ -129,23 +130,25 @@ cluttering the output directory. Retrieve them with
 (2026-08-23), and
 `git show 6b7397f:eval/outputs/stress_20260915_174520/stress_summary.json` (2026-09-15),
 `git show 891779f:eval/outputs/stress_20261016_204228/stress_summary.json`
-(2026-10-16), and
+(2026-10-16),
 `git show bc5b381:eval/outputs/stress_20261111_203349/stress_summary.json`
-(2026-11-11).
+(2026-11-11), and
+`git show 7d97e14:eval/reference_runs/stress_20261204_024117/stress_summary.json`
+(2026-12-03).
 
-| | 2026-08-10 | 2026-08-23 | 2026-09-15 | 2026-10-16 | 2026-11-11 | 2026-12-03 |
-|---|---|---|---|---|---|---|
-| GiST constraint present | no | yes | yes | yes | yes | yes |
-| Search tool | `run_sql` | `run_sql` | `run_sql` | `search_rooms` | `search_rooms` | `search_rooms` |
-| `llm_concurrency` | 15 | 15 | 15 | 15 | 25 | 25 |
-| Successes | 98 (39.2%) | 88 (35.2%) | 90 (36.0%) | 91 (36.4%) | 76 (30.4%) | 92 (36.8%) |
-| Conflicts | 152 (60.8%) | 162 (64.8%) | 160 (64.0%) | 159 (63.6%) | 174 (69.6%) | 158 (63.2%) |
-| Errors | 0 | 0 | 0 | 0 | 0 | 0 |
-| Double-booking violations | 0 | 0 | 0 | 0 | 0 | 0 |
-| Other invariant violations | n/a | n/a | n/a | n/a | n/a | 0 |
-| Reconciliation | 26 / 26 | 22 / 22 | 24 / 24 | 29 / 29 | 23 / 23 | 26 / 26 |
-| Suspicious conflicts | 18 | 14 | 13 | 31 | 51 | 89 |
-| Mean per-operation latency | 15.0 s | 15.5 s | 43.8 s | 16.3 s | 10.7 s | 11.2 s |
+| | 2026-08-10 | 2026-08-23 | 2026-09-15 | 2026-10-16 | 2026-11-11 | 2026-12-03 | 2026-12-14 |
+|---|---|---|---|---|---|---|---|
+| GiST constraint present | no | yes | yes | yes | yes | yes | yes |
+| Search tool | `run_sql` | `run_sql` | `run_sql` | `search_rooms` | `search_rooms` | `search_rooms` | `search_rooms` |
+| `llm_concurrency` | 15 | 15 | 15 | 15 | 25 | 25 | 25 |
+| Successes | 98 (39.2%) | 88 (35.2%) | 90 (36.0%) | 91 (36.4%) | 76 (30.4%) | 92 (36.8%) | 80 (32.0%) |
+| Conflicts | 152 (60.8%) | 162 (64.8%) | 160 (64.0%) | 159 (63.6%) | 174 (69.6%) | 158 (63.2%) | 170 (68.0%) |
+| Errors | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Double-booking violations | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Other invariant violations | n/a | n/a | n/a | n/a | n/a | 0 | 0 |
+| Reconciliation | 26 / 26 | 22 / 22 | 24 / 24 | 29 / 29 | 23 / 23 | 26 / 26 | 22 / 22 |
+| Suspicious conflicts | 18 | 14 | 13 | 31 | 51 | 89 | 27 |
+| Mean per-operation latency | 15.0 s | 15.5 s | 43.8 s | 16.3 s | 10.7 s | 11.2 s | 11.6 s |
 
 The 2026-08-10 run is the stronger evidence that the application-level locking is
 correct on its own. The later runs' zeros are expected rather than informative, since
@@ -156,14 +159,15 @@ behavioral change: the workload re-randomizes its hot targets and its operation 
 run. The 2026-11-11 run's six-point move is the same variance: its mix had more
 bookings drawing a hot slot than 2026-10-16's (142, against 115), and a hot slot can be
 won only once unless a cancel frees it. The 2026-12-03 run's return to 36.8% is that
-variance running the other way.
+variance running the other way, and the 2026-12-14 run's 32.0% is the same again.
 
 The 2026-09-15 run's latency was nearly three times the others' under the same workload,
 concurrency, and models. With the 2026-10-16 run back at 16.3 s, that run looks like an
 outlier, most likely provider-side, rather than a regression. Its cause was never
 isolated. The 2026-11-11 run's drop to 10.7 s follows the semaphore wait, which fell
 from 10.9 s to 4.9 s with 25 slots instead of 15, despite the moderation and injection
-calls each turn now adds. The 2026-12-03 run's 11.2 s is within noise of it.
+calls each turn now adds. The 2026-12-03 run's 11.2 s and the 2026-12-14 run's 11.6 s are within
+noise of it.
 
 ## What the invariant checks mean
 

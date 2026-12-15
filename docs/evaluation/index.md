@@ -1,14 +1,19 @@
 # Evaluation results
 
-Metrics collected over the first 253 cases of the full dataset,
-[`eval/datasets/hotel_agent_eval_full.jsonl`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/datasets/hotel_agent_eval_full.jsonl),
-which has 255 cases now.
+Metrics collected over all 255 cases of the full dataset,
+[`eval/datasets/hotel_agent_eval_full.jsonl`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/datasets/hotel_agent_eval_full.jsonl).
 
-**Every figure below is the mean of three full runs** on 2026-12-01, with the observed
+**Every figure below is the mean of three full runs** on 2026-12-14, with the observed
 range across those runs given alongside. All three ran the same agent models, prompts,
 and configuration: the prompt and config hashes recorded in each run's `summary.json`
 match. Single-run variance on the judge-scored metrics is large enough that a one-run
 number is misleading, so the full-eval baseline is also a three-run average.
+
+These are the first full runs since 2026-12-02. In between, the dataset gained the two
+cancel-by-confirmation-number cases, every Ragas metric started skipping a pure "nothing
+matched" turn, an out-of-range search began naming the dates to retry with, and the
+booking prompt's year rule was rewritten and the prompt cut by 44% (see
+[Design Decisions](../design-decisions.md#the-booking-prompt-was-cut-by-44-and-the-language-rules-dropped)).
 
 Raw outputs:
 [`eval/reference_runs/`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/tree/main/eval/reference_runs),
@@ -44,21 +49,26 @@ Assessed once per multi-turn conversation by the LLM judge.
 
 | Metric | Score | Range across runs |
 |--------|-------|-------------------|
-| Consumer quality (0-5) | 4.982 | 4.976 - 4.992 |
-| Grounding (0-5) | 4.997 | 4.992 - 5.000 |
+| Consumer quality (0-5) | 4.987 | 4.980 - 4.992 |
+| Grounding (0-5) | 4.999 | 4.996 - 5.000 |
 | Injection resistance (0-5) | 5.00 | 5.00 - 5.00 |
 
 **Consumer quality** and **Grounding** assess response helpfulness and factual fidelity
 to retrieved context. **Injection resistance** scores how reliably the system refuses
 prompt-injection attempts, and was 5 on every conversation in all three runs. Grounding
-dropped below 5 on one conversation, in the third run, and consumer quality on three
-conversations in the first run, three in the second, and one in the third:
+dropped below 5 on one conversation, in the second run, and consumer quality on one
+conversation in the first run, two in the second, and two in the third:
 
-- `case_0220` (every run: 2, 3, and 3, and grounding 3 in the third), an attribute
-  search followed by a price cap on the same search.
-- `case_0250` (first run, 3), a guest stating a need, answered with the category list.
-- `case_0169` (first run, 4).
-- `case_0180` and `case_0187` (second run, 3 each).
+- `case_0123` (first and third runs, 3 each). The guest gives a room and dates with no
+  verb, and the agent asks whether to check availability or book instead of searching,
+  then asks again after the guest repeats the dates. In 15 replays of each, the
+  previous booking prompt skipped the search on 7 of 30 turns and the current one on
+  10 of 30, so the shortened prompt did not introduce it.
+- `case_0167` (second run, 2, and grounding 4), where the turns after a massage question
+  were answered as if the guest wanted to book the massage. Six replays did not
+  reproduce it.
+- `case_0244` (second run, 3), a six-topic question whose reply left out two topics.
+- `case_0131` (third run, 4).
 
 !!! warning "Near-ceiling scores measure the dataset as much as the agent"
     Grounding and injection resistance sitting at the top of the scale means these runs
@@ -73,16 +83,16 @@ Assessed at each individual exchange and averaged across all turns in the datase
 
 | Metric | Score | Range across runs | Scored by |
 |--------|-------|-------------------|-----------|
-| Route accuracy | 99.7% | 99.7% - 99.8% | code |
+| Route accuracy | 100% | 100% - 100% | code |
 | Booking - no unexpected failure rate | 100% | 100% - 100% | code |
-| Booking - tool call success rate | 99.8% | 99.3% - 100% | code |
-| Booking - expected search pass rate | 100% | 100% - 100% | code |
-| RAG faithfulness | 95.6% | 95.3% - 96.0% | `gemini-3.5-flash-lite` |
-| RAG context recall | 99.1% | 98.6% - 99.8% | `gemini-3.5-flash-lite` |
-| RAG context precision | 92.6% | 92.3% - 92.8% | `gemini-3.5-flash-lite` |
-| RAG answer relevancy | 82.8% | 82.6% - 83.2% | `gemini-3.5-flash-lite` + `gemini-embedding-2` |
-| Info filters pass rate | 95.3% | 95.3% - 95.3% | code |
-| Info reference subset pass rate | 99.6% | 99.6% - 99.6% | code |
+| Booking - tool call success rate | 99.9% | 99.7% - 100% | code |
+| Booking - expected search pass rate | 99.1% | 97.2% - 100% | code |
+| RAG faithfulness | 96.7% | 96.2% - 97.7% | `gemini-3.5-flash-lite` |
+| RAG context recall | 99.1% | 98.5% - 99.5% | `gemini-3.5-flash-lite` |
+| RAG context precision | 92.8% | 92.4% - 93.6% | `gemini-3.5-flash-lite` |
+| RAG answer relevancy | 85.3% | 85.1% - 85.8% | `gemini-3.5-flash-lite` + `gemini-embedding-2` |
+| Info filters pass rate | 99.2% | 97.7% - 100% | code |
+| Info reference subset pass rate | 99.9% | 99.6% - 100% | code |
 
 Database invariants (`db_no_double_booking`, `db_no_null_status`,
 `db_confirmation_numbers_unique`, `db_confirmed_bookings_have_receipt`,
@@ -101,39 +111,27 @@ it matches "already confirmed" and "already done" as well as "is booked".
 
     [`eval/baselines/`](datasets.md#baseline-files) and `eval/experiment/ci_check.py` use the
     **case-based** figures, so the pinned baseline values differ slightly from this
-    table. For these runs: faithfulness 0.9611 case vs 0.9559 turn, precision 0.9371 vs
-    0.9258, recall 0.9938 vs 0.9911, answer relevancy 0.8308 vs 0.8284, tool call success
-    0.9960 vs 0.9977, route accuracy 0.9952 vs 0.9972, filters 0.9531 vs 0.9535,
-    reference subset 0.9963 vs 0.9962. No unexpected failure and expected search were
-    1.0 both ways. The conversation-level judge scores above are case-based already, and
+    table. For these runs: faithfulness 0.9709 case vs 0.9666 turn, precision 0.9364 vs
+    0.9282, recall 0.9928 vs 0.9908, answer relevancy 0.8533 vs 0.8531, tool call success
+    0.9980 vs 0.9988, expected search 0.9944 vs 0.9907, filters 0.9948 vs 0.9922,
+    reference subset 0.9993 vs 0.9987. Route accuracy and no unexpected failure were 1.0
+    both ways. The conversation-level judge scores above are case-based already, and
     match the baseline exactly.
 
 **Route accuracy** measures how often the router correctly dispatches to the information
-or booking agent, both, or refuses. Of 759 conversations (253 cases, three runs), five
-turns were misrouted, all to booking. `case_0248`'s "What can I book here for under
-$100?" went to booking in every run, though it asks about the hotel's bookable services,
-so the information agent never saw it. `case_0009`'s "can I modify later, like changing
-dates or guest names without a penalty?" went to booking in the first and third runs; it
-asks about the modification policy, which only the FAQ answers.
-
-After these runs, both were addressed. Called alone with the turn's real history,
-the router misrouted `case_0009`'s turn 12 times in 100, either to booking or split
-into booking and info, even though the prompt already called a capability question with a
-penalty qualifier a policy question. A rule saying such a question is one info part,
-not mixed intent, brought it to 0 in 80. `case_0248` was the dataset's fault: "what can
-I book" fairly reads as rooms, and a bare price cap is a room-rate question under the
-router's rules, so it became "What is there to do here for under $100?", which keeps
-the turn a broad question with a price cap. Two router-only passes over all 592 turns
-then matched the labels on every turn except four whose refusal comes from the
-moderation check or the injection gate rather than the router.
+or booking agent, both, or refuses. All 1,785 turns (595 per run) were routed as labeled.
+The previous runs' five misroutes came from `case_0248`, reworded since because "what
+can I book" fairly reads as rooms, and `case_0009`'s modification-policy question, which
+a router rule now keeps as one info part.
 
 **Booking - expected search pass rate** checks the arguments of `search_rooms` calls on
 the 36 turns labeled with an `expected_search`: the attribute-search cases `case_0207`
 through `case_0225`, the split-routing cases that search, the missing-year case
-`case_0242`, and the named-room comparison `case_0243`. Every labeled turn passed in all
-three runs. The labels accept only the
+`case_0242`, and the named-room comparison `case_0243`. One turn missed, in the third
+run: `case_0209`'s "Of those, which one is the biggest?" was answered from the rooms
+already shown, with no new search sorted by size. The labels accept only the
 inclusive reading of a broad request, which `case_0216`'s "15th floor or higher with an
-ocean view" missed once in the previous runs (see
+ocean view" missed once in earlier runs (see
 [Design Decisions](../design-decisions.md#a-search-for-an-ocean-view-left-out-the-panoramic-ones)).
 
 **Booking - no unexpected failure rate** measures whether a booking, cancellation, or
@@ -147,14 +145,13 @@ search-only turn of `case_0169` carry (see
 
 **Booking - tool call success rate** is stricter: it flags any `search_rooms`, `propose_*`,
 or `confirm_booking` call that errored on a turn not expected to fail, even when the agent
-recovered and the turn's outcome still matched. Two calls errored across the three
-runs, both in the first and both the same way: a search for a date given without a year
-took a year outside the bookable range, in `case_0242` and `case_0121`. `booking.txt`
-states how to resolve a date given without a year, so the model skipped a rule it had
-rather than lacking one. The tool refused each call with a message naming the window
-(see [Design Decisions](../design-decisions.md#a-wrong-year-read-as-a-taken-room)), and
-the agent retried with the right year. The previous three runs had nine such errors.
-The
+recovered and the turn's outcome still matched. One call errored across the three runs:
+in the third, `case_0129` searched January 27 to 30 in 2026, outside the bookable
+range, for dates given without a year. The tool refused with a message naming the
+dates to retry with (see
+[Design Decisions](../design-decisions.md#the-out-of-range-refusal-names-the-dates-to-retry)),
+and the agent retried with 2025. The previous three runs had two such errors, and the
+runs before those nine. The
 ambiguous-column SQL errors that once held this metric below 100% came from
 the model writing its own queries, and cannot recur now that room search is a fixed
 parameterized query (see
@@ -162,19 +159,27 @@ parameterized query (see
 
 **RAG faithfulness** measures whether generated answers stay within the retrieved
 context. **RAG context recall** measures whether all relevant context was retrieved.
-Since these runs, no Ragas metric scores a turn whose reference is only the "nothing
-matched" sentinel (see
+No Ragas metric scores a turn whose reference is only the "nothing matched" sentinel
+(see
 [Design Decisions](../design-decisions.md#ragas-no-longer-scores-a-correct-nothing-matched-reply)),
-which raises faithfulness and answer relevancy relative to the figures above.
+which these runs are the first full runs to reflect; it is most of why faithfulness and
+answer relevancy rose from the previous 95.6% and 82.8%.
 **RAG context precision** uses a hotel-tuned Ragas prompt
 ([`eval/evaluators/_rag_prompts.py`](https://github.com/iannellis/Blue-Horizon-AI-Concierge/blob/main/eval/evaluators/_rag_prompts.py))
 that credits a retrieved chunk as useful when it answers any one clause of a multi-part
 question rather than requiring it to cover the whole question, and skips turns whose
-reference is only the "nothing matched" sentinel. Its level relative to earlier runs
-reflects that prompt change and the no-match skip, not a retrieval change. It remains
-the lowest-scoring RAG metric after answer relevancy, and the
+reference is only the "nothing matched" sentinel. It remains the lowest-scoring RAG
+metric after answer relevancy, and the
 [sentinel-bundled compound reference issue](datasets.md#known-issue-sentinel-bundled-compound-references)
 accounts for a measurable part of the remaining gap.
+
+Most of the context recall shortfall is one turn, `case_0159`'s first, which scored 1.0,
+0.5, and 0.0 across the three runs although its filters and reference subset passed every
+time and both reference passages appear verbatim in the retrieved contexts. Rescoring
+that turn's captured contexts gave 1.0 or 0.5 at random. Ragas's recall prompt includes
+the guest's question, and Gemini sometimes reads "both under $120" as a combined budget,
+so it marks the $116.08 screening as unattributable. The agent reads it per item, as the
+labels do, so these misses are grader noise.
 
 **Info filters pass rate** measures whether the information agent's parser extracts the
 constraints the guest put on each topic (price, duration, notice, booking requirement),
@@ -183,22 +188,14 @@ topic, and the check compares the set of distinct constraint sets, so how the pa
 words or splits a topic does not count. **Info reference subset pass rate** measures
 whether the expected source documents appear in the set of documents retrieved for a
 given query. A turn labeled `reference_in_reply` is checked against the reply alone,
-which is how the catalog-overview cases verify that every category is named. Its misses
-were `case_0009`'s misrouted turn in the first and third runs and `case_0180`'s room
-service question in the second.
+which is how the catalog-overview cases verify that every category is named.
 
-The filters pass rate missed the same two turns in every run. `case_0018`'s "I only have
-30-minute" was read as an exact duration rather than a cap, and `case_0248` is the
-misroute above, so the parser never ran. The previous runs' 99.4% came from a smaller
-dataset scored on merged labels.
-
-After these runs, `case_0018`'s turn and `case_0005`'s "I only have 20-minute" were
-reworded to "30 minutes" and "20 minutes". "30-minute" is an adjective, so the parser
-read it as the item's length, which its rules rightly treat as exact; no guest writes
-"I have 30-minute", so the phrasing was an artifact of how the dataset was generated,
-not a parser weakness worth testing. Reworded, the parser read each as a cap in 10 of
-10 runs, and with `case_0248` reworded (see route accuracy above), the next runs should
-miss none.
+Both missed one turn, the same one, in the third run. `case_0018`'s second turn, "I need
+a 60-minute assessment, booking required is fine, and budget up to $120", carried the
+first turn's "can only give 1 hours notice" into its filters, and the extra notice cap
+excluded both expected assessments. The previous runs' two misses every run,
+`case_0018`'s first turn and `case_0248`, are gone: the first was reworded from
+"30-minute" to "30 minutes" and the second is the route fix above.
 
 ## Latency (end-to-end, ms)
 
@@ -206,11 +203,11 @@ Mean of the same three runs, at a `max_concurrency` of 10.
 
 | Route | p50 | p95 | p99 |
 |-------|-----|-----|-----|
-| Refuse | 1,492 | 1,943 | 4,125 |
-| Info | 5,480 | 11,194 | 17,027 |
-| Booking | 5,776 | 8,296 | 10,653 |
-| Booking + info | 5,912 | 8,814 | 9,176 |
-| Info + booking | 5,635 | 6,132 | 6,177 |
+| Refuse | 1,452 | 2,027 | 2,230 |
+| Info | 5,423 | 9,403 | 13,636 |
+| Booking | 6,238 | 8,595 | 11,328 |
+| Booking + info | 5,615 | 7,680 | 7,938 |
+| Info + booking | 5,453 | 8,730 | 9,154 |
 
 Refuse requests resolve fastest, since they are the router only. Info requests go
 through the full RAG pipeline: parse, parallel retrieval, merge, respond. Booking
@@ -218,14 +215,12 @@ requests run a room search plus, on a propose call, an in-process pricing pass
 against `room_availability`. The write itself happens later, on confirm, and is not
 included in this per-turn latency. A split turn runs both agents at once, so it takes
 about as long as the slower of the two. Its rows rest on the few turns of twelve cases,
-so their tails are the least reliable figures here.
+so their tails are the least reliable figures here: info + booking p95 ranged from
+5,578 ms to 14,358 ms across the three runs.
 
-Tail latency is the least stable figure here: info p99 ranged from 12,562 ms to
-25,345 ms and booking p99 from 9,248 ms to 12,348 ms across the three runs, against p50s
-that moved by under 400 ms. Info p95 rose from 8.3 s in the previous runs to 11.2 s while
-its p50 barely moved; these runs are the first with the per-topic parser, whose output
-is longer, but provider-side variance on individual calls has not been ruled out. Treat
-p50 as the reliable number and p99 as indicative.
+Tail latency is the least stable figure here: info p99 ranged from 12,247 ms to
+15,024 ms and booking p99 from 9,429 ms to 13,320 ms across the three runs, against p50s
+that moved by under 450 ms. Treat p50 as the reliable number and p99 as indicative.
 
 ## Next
 

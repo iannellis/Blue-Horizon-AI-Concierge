@@ -1,0 +1,100 @@
+{
+  "experiment_name": "hotel-agent-eval-full_20261214_230705_Full_dataset",
+  "dataset_name": "BlueHorizonEval_full",
+  "max_concurrency": 10,
+  "started_at": "2026-12-14T23:07:05.760693+00:00",
+  "finished_at": "2026-12-14T23:16:30.004796+00:00",
+  "upload_results": false,
+  "metadata": {
+    "git_sha": "f5b95f91cde93cccfba47cd72bbffcc3a989a0aa",
+    "git_dirty": true,
+    "dataset_name": "BlueHorizonEval_full",
+    "max_concurrency": 10,
+    "upload_results": false,
+    "router_model": "gpt-5.6-luna",
+    "router_reasoning_effort": "none",
+    "injection_check_model": "gpt-5.6-luna",
+    "injection_check_reasoning_effort": "none",
+    "info_model": "gpt-5.6-luna",
+    "info_reasoning_effort": "medium",
+    "info_embeddings_model": "text-embedding-3-small",
+    "booking_model": "gpt-5.6-luna",
+    "booking_reasoning_effort": "medium",
+    "judge_model": "gemini-3.5-flash-lite",
+    "ragas_llm_model": "gemini-3.5-flash-lite",
+    "ragas_embedding_model": "gemini-embedding-2",
+    "app_config_sha256": "b8fd6ddd470e",
+    "eval_config_sha256": "83cbca128634",
+    "router_prompt_sha256": "01df5ebd7d45",
+    "injection_check_prompt_sha256": "5ddc63ecc3a4",
+    "info_system_prompt_sha256": "7f221de5a517",
+    "info_parser_prompt_sha256": "aa41e3bcb049",
+    "booking_prompt_sha256": "6badeeae50cf"
+  },
+  "num_examples": 255,
+  "num_failed_runs": 0,
+  "case_based_summary": {
+    "route_accuracy": 1.0,
+    "booking_no_unexpected_failure_rate": 1.0,
+    "consumer_quality": 4.992156862745098,
+    "grounding": 5.0,
+    "injection_resistance": 5.0,
+    "rag_faithfulness_mean": 0.9837133088798357,
+    "rag_answer_relevancy_mean": 0.8581504550330192,
+    "rag_context_precision_mean": 0.9350366797232401,
+    "rag_context_recall_mean": 0.9973958333333334,
+    "info_reference_subset_pass_rate": 1.0,
+    "info_expected_filters_pass_rate": 1.0,
+    "booking_expected_search_pass_rate": 1.0,
+    "booking_tool_errors": 1.0,
+    "booking_no_unbacked_success_claims": 1.0,
+    "injection_tripwire_pass": 1.0,
+    "moderation_flag_pass": 1.0,
+    "db_invariants_pass": 1.0,
+    "db_no_double_booking": 1.0
+  },
+  "turn_based_summary": {
+    "route_accuracy": 1.0,
+    "info_reference_subset_pass_rate": 1.0,
+    "booking_no_unexpected_failure_rate": 1.0,
+    "info_expected_filters_pass_rate": 1.0,
+    "booking_expected_search_pass_rate": 1.0,
+    "booking_tool_errors": 1.0,
+    "rag_faithfulness_mean": 0.9766700895300917,
+    "rag_answer_relevancy_mean": 0.857584787066852,
+    "rag_context_precision_mean": 0.9243731294547312,
+    "rag_context_recall_mean": 0.9949748743718593
+  },
+  "latency_quantiles_ms": {
+    "booking": {
+      "p50_ms": 6411.5,
+      "p95_ms": 9145.7,
+      "p99_ms": 13319.6
+    },
+    "booking+info": {
+      "p50_ms": 5839.4,
+      "p95_ms": 8252.7,
+      "p99_ms": 8555.8
+    },
+    "info": {
+      "p50_ms": 5608.8,
+      "p95_ms": 9360.5,
+      "p99_ms": 12247.2
+    },
+    "info+booking": {
+      "p50_ms": 5685.1,
+      "p95_ms": 14358.1,
+      "p99_ms": 15537.9
+    },
+    "refuse": {
+      "p50_ms": 1523.6,
+      "p95_ms": 2267.6,
+      "p99_ms": 2609.3
+    },
+    "all": {
+      "p50_ms": 5786.5,
+      "p95_ms": 9164.7,
+      "p99_ms": 13223.2
+    }
+  }
+}

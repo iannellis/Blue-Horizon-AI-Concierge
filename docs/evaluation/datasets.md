@@ -406,4 +406,4 @@ EOF
 
 A full-eval baseline is best set from the average of several runs, since single-run
 variance on the judge-scored metrics is large enough to make a one-run baseline unstable.
-The current baseline is the average of three runs over the first 253 cases.
+The current baseline is the average of three runs over all 255 cases.

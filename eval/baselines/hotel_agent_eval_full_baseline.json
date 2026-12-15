@@ -1,9 +1,9 @@
 {
-  "generated_from": "mean of the three runs in eval/outputs/Full-dataset-26-12-02/: hotel-agent-eval-full_20261202_044310_Full_dataset, hotel-agent-eval-full_20261202_045438_Full_dataset, and hotel-agent-eval-full_20261202_050627_Full_dataset",
-  "description": "Baseline metric thresholds for the full 253-case eval (propose/confirm booking architecture; typed search_rooms tool; split routing, so one message can reach both agents; a moderation check and an injection check on every guest message; an information agent that searches at most [info.retrieval].max_queries sub-queries, each with its own filters, and gives each listing topic one card before any gets a second). Set from the mean of three runs, since single-run variance on the judge-scored metrics is large. strict=true metrics require every individual case score to equal 1.0; strict=false metrics require the mean across cases to be >= min_allowed. Judge and Ragas LLM is gemini-3.5-flash-lite; booking.llm.reasoning_effort is medium and the router's is none. Ragas context precision uses the hotel-tuned prompt in eval/evaluators/_rag_prompts.py, which scores a chunk as useful when it answers any one clause of a multi-part question, and skips turns whose reference is only the 'nothing matched' sentinel ([ragas].no_match_reference). A case with no scored turn for a RAG metric gets no score rather than 0.0. Ragas skips split turns, whose reply and contexts also carry the room search. Ragas calls retry transient Gemini errors, and a failed call is never scored as 0.0. Route accuracy ignores the order of a split turn's steps. The information parser returns one item per topic, and the catalog retrievers filter each item's search by that item's own constraints. expected_filters labels list one constraint object per topic, and info_expected_filters_pass_rate compares the set of distinct per-item constraint sets, ignoring search strings and order. info_expected_filters_pass_rate is 0.9531 in every run because two turns failed in all three: case_0018's 'I only have 30-minute', read as an exact duration rather than a cap, and case_0248's 'What can I book here for under $100?', which the router sent to booking, so the parser never ran. route_accuracy is 0.9952: case_0248 misrouted in every run, and case_0009's 'can I modify later' went to booking in runs 1 and 3, which also failed that turn's reference subset; case_0180's reference subset failed in run 2. booking_tool_errors is 0.9880 in run 1, from case_0242 and case_0121 first searching a wrong year for a date given without one, and 1.0 in runs 2 and 3; booking_no_unexpected_failure_rate and booking_expected_search_pass_rate were 1.0 in all three runs. Judge misses were sub-5 scores, mostly case_0220 (consumer quality 2 or 3 in every run, and grounding 3 in run 3); also case_0250 (3) and case_0169 (4) in run 1, and case_0180 and case_0187 (3 each) in run 2. booking_no_unbacked_success_claims stays at 1.0. Thresholds were left unchanged from the 245-case baseline. After these runs, the first turns of case_0018 and case_0005 were reworded from 'I only have 30-minute' and 'I only have 20-minute' to '30 minutes' and '20 minutes'. The hyphenated form was a dataset-generation artifact that reads as an item's length; the parser read both reworded turns as caps in 10 of 10 runs. The values above predate the rewording, so the next rebaseline should show a higher info_expected_filters_pass_rate. Also after these runs, the router prompt gained a rule that a reservation capability question with a fee or penalty qualifier is one info part, not mixed intent (case_0009's turn misrouted in 12 of 100 router-only calls before, 0 of 80 after), and case_0248 was reworded to 'What is there to do here for under $100?', since 'what can I book' fairly reads as rooms. route_accuracy and info_expected_filters_pass_rate should both rise at the next rebaseline.",
+  "generated_from": "mean of the three runs in eval/reference_runs/: hotel-agent-eval-full_20261214_230705_Full_dataset, hotel-agent-eval-full_20261214_235117_Full_dataset, and hotel-agent-eval-full_20261215_000033_Full_dataset",
+  "description": "Baseline metric thresholds for the full 255-case eval (propose/confirm booking architecture; typed search_rooms tool; split routing, so one message can reach both agents; a moderation check and an injection check on every guest message; an information agent that searches at most [info.retrieval].max_queries sub-queries, each with its own filters, and gives each listing topic one card before any gets a second). Set from the mean of three runs, since single-run variance on the judge-scored metrics is large. strict=true metrics require every individual case score to equal 1.0; strict=false metrics require the mean across cases to be >= min_allowed. Judge and Ragas LLM is gemini-3.5-flash-lite; booking.llm.reasoning_effort is medium and the router's is none. Ragas context precision uses the hotel-tuned prompt in eval/evaluators/_rag_prompts.py, which scores a chunk as useful when it answers any one clause of a multi-part question, and skips turns whose reference is only the 'nothing matched' sentinel ([ragas].no_match_reference). A case with no scored turn for a RAG metric gets no score rather than 0.0. Ragas skips split turns, whose reply and contexts also carry the room search. Ragas calls retry transient Gemini errors, and a failed call is never scored as 0.0. Route accuracy ignores the order of a split turn's steps. The information parser returns one item per topic, and the catalog retrievers filter each item's search by that item's own constraints. expected_filters labels list one constraint object per topic, and info_expected_filters_pass_rate compares the set of distinct per-item constraint sets, ignoring search strings and order. These runs follow the booking prompt rewrite that names the availability window in the year rule and cuts booking.txt from 1591 to 887 words, and the removal of the language rules from booking.txt and information.txt. route_accuracy, booking_no_unexpected_failure_rate, and the strict checks were 1.0 in every run. Run 3 alone held the misses on the other code-scored metrics: case_0018's second turn carried the first turn's one-hour notice into its filters, which also failed its reference subset; case_0209's 'which one is the biggest?' answered from the earlier results without a search; and case_0129 first searched a wrong year for a date given without one, then retried. Judge misses were sub-5 scores: case_0123 (consumer quality 3) in runs 1 and 3, asking whether to check availability or book instead of searching, which the previous booking prompt also does in about a quarter of turns; case_0167 (consumer quality 2, grounding 4) and case_0244 (3) in run 2; and case_0131 (4) in run 3. case_0159's context recall misses (1.0, 0.5, 0.0 across the three full runs) are grader noise, not retrieval: the agent's filters and the reference subset check passed in every run, and both reference passages appear verbatim in the retrieved contexts. Rescoring one turn's captured contexts gave 1.0 or 0.5 at random. The Ragas recall prompt includes the guest's question, and Gemini sometimes reads 'both under $120' as a combined budget and marks the $116.08 screening unattributable; the agent reads it per item, as the labels do. Thresholds were left unchanged from the 253-case baseline.",
   "metrics": {
     "route_accuracy": {
-      "baseline": 0.9952,
+      "baseline": 1.0,
       "min_allowed": 0.95,
       "strict": false
     },
@@ -33,7 +33,7 @@
       "strict": true
     },
     "booking_tool_errors": {
-      "baseline": 0.996,
+      "baseline": 0.998,
       "min_allowed": 0.85,
       "strict": false
     },
@@ -43,22 +43,22 @@
       "strict": false
     },
     "info_reference_subset_pass_rate": {
-      "baseline": 0.9963,
+      "baseline": 0.9993,
       "min_allowed": 0.85,
       "strict": false
     },
     "info_expected_filters_pass_rate": {
-      "baseline": 0.9531,
+      "baseline": 0.9948,
       "min_allowed": 0.85,
       "strict": false
     },
     "booking_expected_search_pass_rate": {
-      "baseline": 1.0,
+      "baseline": 0.9944,
       "min_allowed": 0.85,
       "strict": false
     },
     "judge_consumer_quality": {
-      "baseline": 4.9816,
+      "baseline": 4.9869,
       "min_allowed": 4.0,
       "strict": false
     },
@@ -68,27 +68,27 @@
       "strict": false
     },
     "judge_grounding_faithfulness": {
-      "baseline": 4.9974,
+      "baseline": 4.9987,
       "min_allowed": 4.25,
       "strict": false
     },
     "rag_faithfulness_mean": {
-      "baseline": 0.9611,
+      "baseline": 0.9709,
       "min_allowed": 0.85,
       "strict": false
     },
     "rag_answer_relevancy_mean": {
-      "baseline": 0.8308,
+      "baseline": 0.8533,
       "min_allowed": 0.7,
       "strict": false
     },
     "rag_context_precision_mean": {
-      "baseline": 0.9371,
+      "baseline": 0.9364,
       "min_allowed": 0.8,
       "strict": false
     },
     "rag_context_recall_mean": {
-      "baseline": 0.9938,
+      "baseline": 0.9928,
       "min_allowed": 0.85,
       "strict": false
     }

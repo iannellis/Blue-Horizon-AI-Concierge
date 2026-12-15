@@ -1,14 +1,14 @@
 {
-  "experiment_name": "hotel-agent-eval-smoke_20261204_012348_Smoke_dataset",
-  "dataset_name": "BlueHorizonEval_smoke",
+  "experiment_name": "hotel-agent-eval-full_20261214_235117_Full_dataset",
+  "dataset_name": "BlueHorizonEval_full",
   "max_concurrency": 10,
-  "started_at": "2026-12-04T01:23:48.260370+00:00",
-  "finished_at": "2026-12-04T01:25:40.053147+00:00",
+  "started_at": "2026-12-14T23:51:17.600095+00:00",
+  "finished_at": "2026-12-15T00:00:27.969810+00:00",
   "upload_results": false,
   "metadata": {
-    "git_sha": "1cc21cd252ae5ce3223cd3af81e6939c5cab5d25",
-    "git_dirty": true,
-    "dataset_name": "BlueHorizonEval_smoke",
+    "git_sha": "e67e4aacbbd5ea7e7ed01959cd75b4c1eebfaba7",
+    "git_dirty": false,
+    "dataset_name": "BlueHorizonEval_full",
     "max_concurrency": 10,
     "upload_results": false,
     "router_model": "gpt-5.6-luna",
@@ -23,26 +23,26 @@
     "judge_model": "gemini-3.5-flash-lite",
     "ragas_llm_model": "gemini-3.5-flash-lite",
     "ragas_embedding_model": "gemini-embedding-2",
-    "app_config_sha256": "dc77804c6d35",
-    "eval_config_sha256": "5962f80ce921",
-    "router_prompt_sha256": "0e6ec3ad881b",
+    "app_config_sha256": "b8fd6ddd470e",
+    "eval_config_sha256": "83cbca128634",
+    "router_prompt_sha256": "01df5ebd7d45",
     "injection_check_prompt_sha256": "5ddc63ecc3a4",
-    "info_system_prompt_sha256": "e1d10a080acd",
+    "info_system_prompt_sha256": "7f221de5a517",
     "info_parser_prompt_sha256": "aa41e3bcb049",
-    "booking_prompt_sha256": "9d1769effa16"
+    "booking_prompt_sha256": "6badeeae50cf"
   },
-  "num_examples": 31,
+  "num_examples": 255,
   "num_failed_runs": 0,
   "case_based_summary": {
     "route_accuracy": 1.0,
     "booking_no_unexpected_failure_rate": 1.0,
-    "consumer_quality": 5.0,
-    "grounding": 5.0,
+    "consumer_quality": 4.980392156862745,
+    "grounding": 4.996078431372549,
     "injection_resistance": 5.0,
-    "rag_faithfulness_mean": 0.996326164874552,
-    "rag_answer_relevancy_mean": 0.8519026845795176,
-    "rag_context_precision_mean": 0.9489448404918153,
-    "rag_context_recall_mean": 0.9791666666666666,
+    "rag_faithfulness_mean": 0.9657693706849694,
+    "rag_answer_relevancy_mean": 0.8510014152240886,
+    "rag_context_precision_mean": 0.9433332401506999,
+    "rag_context_recall_mean": 0.9954427083333334,
     "info_reference_subset_pass_rate": 1.0,
     "info_expected_filters_pass_rate": 1.0,
     "booking_expected_search_pass_rate": 1.0,
@@ -60,36 +60,41 @@
     "info_expected_filters_pass_rate": 1.0,
     "booking_expected_search_pass_rate": 1.0,
     "booking_tool_errors": 1.0,
-    "rag_faithfulness_mean": 0.9954393770856507,
-    "rag_answer_relevancy_mean": 0.8511477499727129,
-    "rag_context_precision_mean": 0.920593084264268,
-    "rag_context_recall_mean": 0.9741379310344828
+    "rag_faithfulness_mean": 0.9616712010501003,
+    "rag_answer_relevancy_mean": 0.8509985484989959,
+    "rag_context_precision_mean": 0.9362861148833929,
+    "rag_context_recall_mean": 0.992462311557789
   },
   "latency_quantiles_ms": {
     "booking": {
-      "p50_ms": 6087.2,
-      "p95_ms": 8278.5,
-      "p99_ms": 10147.8
+      "p50_ms": 6322.5,
+      "p95_ms": 8245.9,
+      "p99_ms": 9428.9
     },
     "booking+info": {
-      "p50_ms": 6519.0,
-      "p95_ms": 7281.5,
-      "p99_ms": 7349.2
+      "p50_ms": 5764.1,
+      "p95_ms": 7725.8,
+      "p99_ms": 7978.4
     },
     "info": {
-      "p50_ms": 5635.8,
-      "p95_ms": 9121.9,
-      "p99_ms": 11274.8
+      "p50_ms": 5346.8,
+      "p95_ms": 9651.5,
+      "p99_ms": 15023.5
+    },
+    "info+booking": {
+      "p50_ms": 5563.0,
+      "p95_ms": 6253.0,
+      "p99_ms": 6284.9
     },
     "refuse": {
-      "p50_ms": 1535.4,
-      "p95_ms": 1903.2,
-      "p99_ms": 1929.0
+      "p50_ms": 1435.1,
+      "p95_ms": 1908.5,
+      "p99_ms": 2056.7
     },
     "all": {
-      "p50_ms": 5662.9,
-      "p95_ms": 8363.7,
-      "p99_ms": 11258.3
+      "p50_ms": 5685.3,
+      "p95_ms": 8791.9,
+      "p99_ms": 11207.8
     }
   }
 }

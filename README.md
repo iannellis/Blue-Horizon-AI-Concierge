@@ -49,24 +49,24 @@ replacing the agent with a fixed LangGraph DAG removed the model's opportunity t
 misinterpret emptiness at all.
 [The full story](https://iannellis.github.io/Blue-Horizon-AI-Concierge/design-decisions/#the-information-agent-is-a-workflow-not-an-agent).
 
-**Measured, with CI that can fail on it.** A 253-case multi-turn evaluation suite scores
+**Measured, with CI that can fail on it.** A 255-case multi-turn evaluation suite scores
 routing, grounding, injection resistance, RAG quality, and booking outcomes, with pinned
 baselines a smoke eval checks on every push. A concurrency stress test drives 50
 simultaneous sessions deliberately fighting over the same 10 rooms.
 
 ## Results
 
-Mean of three full runs over the 253-case dataset, the current baseline:
+Mean of three full runs over the 255-case dataset, the current baseline:
 
 | | |
 |---|---|
-| Route accuracy | **99.7%** across 253 multi-turn cases (five misrouted turns in three runs) |
-| Consumer quality / grounding (LLM judge, 0-5) | **4.98** / **5.00** |
-| RAG faithfulness / context recall | **95.6%** / **99.1%** |
-| RAG context precision / answer relevancy | **92.6%** / **82.8%** |
-| Booking tool-call success rate | **99.8%** |
+| Route accuracy | **100%** across 255 multi-turn cases (no misrouted turns in three runs) |
+| Consumer quality / grounding (LLM judge, 0-5) | **4.99** / **5.00** |
+| RAG faithfulness / context recall | **96.7%** / **99.1%** |
+| RAG context precision / answer relevancy | **92.8%** / **85.3%** |
+| Booking tool-call success rate | **99.9%** |
 | Stress test: 250 concurrent booking ops | **0 errors** |
-| Latency p95 (info / booking) | **11.2 s** / **8.3 s** |
+| Latency p95 (info / booking) | **9.4 s** / **8.6 s** |
 
 Double-bookings do not appear in the stress test because the schema makes them
 unstorable.
